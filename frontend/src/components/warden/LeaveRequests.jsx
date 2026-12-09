@@ -3,10 +3,13 @@ import RequestActions, { requestActionsColumnWidth } from '../common/RequestActi
 import RequestReviewDialog from '../common/RequestReviewDialog';
 import { Check, RefreshCw } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Empty, Input, Select, Skeleton, Table, Tag } from 'antd';
+import { Alert, Button, Checkbox, Empty, Input, Select, Skeleton, Space, Table, Tag } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import moment from 'moment';
 import { wardenAPI } from '../../services/api';
+import { fetchMyHostelWorkflowSettings } from '../../services/workflowSettingsClient';
+import { WorkflowStepsTags, pendingPreApprovalSummary } from '../common/WorkflowStageBadge';
+import { isLeavePendingStatus } from '../../../../shared/workflowSettings.js';
 import { useAuth } from '../../context/AuthContext';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
 import { usePermissions } from '../../context/PermissionContext';
@@ -15,14 +18,18 @@ import { screenForView } from '../../../../shared/permissions.js';
 
 const statuses = {
   pending: { label: 'Pending review', color: 'warning' },
+  pending_parent: { label: 'Awaiting parent', color: 'gold' },
+  pending_tutor: { label: 'Awaiting tutor', color: 'gold' },
+  pending_warden: { label: 'Pending warden', color: 'warning' },
   approved: { label: 'Approved', color: 'success' },
   rejected: { label: 'Rejected', color: 'error' },
+  cancelled: { label: 'Cancelled', color: 'default' },
 };
 const options = [{ value: 'all', label: 'All requests' },
   ...Object.entries(statuses).map(([value, { label }]) => ({ value, label }))];
 const residentName = row => row.Student?.userName || `Resident #${row.student_id}`;
 const dateRange = row => `${moment(row.from_date).format('DD MMM YYYY')} – ${moment(row.to_date).format('DD MMM YYYY')}`;
-const statusTag = status => <Tag color={statuses[status]?.color} className={status === 'pending' ? 'request-pending-tag' : undefined}>{statuses[status]?.label || status}</Tag>;
+const statusTag = status => <Tag color={statuses[status]?.color} className={isLeavePendingStatus(status) ? 'request-pending-tag' : undefined}>{statuses[status]?.label || status}</Tag>;
 
 export default function LeaveRequests() {
   const { user } = useAuth();
@@ -40,6 +47,9 @@ export default function LeaveRequests() {
   const [selected, setSelected] = useState(null);
   const [intent, setIntent] = useState();
   const [remarks, setRemarks] = useState('');
+  const [override, setOverride] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [allowOverride, setAllowOverride] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [result, setResult] = useState('');
@@ -68,24 +78,38 @@ export default function LeaveRequests() {
     return () => { active = false; };
   }, [status, revision, staff?.id]);
 
+  useEffect(() => {
+    let active = true;
+    fetchMyHostelWorkflowSettings().then(data => {
+      if (active) setAllowOverride(Boolean(data?.configuration?.leave?.allow_warden_override));
+    });
+    return () => { active = false; };
+  }, [staff?.id]);
+
   function review(row, decision) {
     setRemarks('');
+    setOverride(false);
+    setOverrideReason('');
     setSaveError('');
     setSelected(row);
     setIntent(decision);
   }
 
   async function decide(decision) {
-    if (!selected || saving || !canDecide || selected.status !== 'pending') return;
+    if (!selected || saving || !canDecide || !isLeavePendingStatus(selected.status)) return;
     setSaving(true);
     setSaveError('');
     try {
-      await wardenAPI.approveLeave(selected.id, { status: decision, remarks: remarks.trim() });
-      setResult(`Leave request for ${residentName(selected)} ${decision}.`);
+      const response = await wardenAPI.approveLeave(selected.id, {
+        status: decision,
+        remarks: remarks.trim(),
+        ...(decision === 'approved' && override ? { override: true, override_reason: overrideReason.trim() } : {}),
+      });
+      setResult([`Leave request for ${residentName(selected)} ${decision}.`, response?.data?.gate_pass_message].filter(Boolean).join(' '));
       setSelected(null);
       refresh();
     } catch (failure) {
-      setSaveError(failure.message || 'Could not save the decision.');
+      setSaveError(failure.response?.data?.message || failure.message || 'Could not save the decision.');
     } finally {
       setSaving(false);
     }
@@ -96,12 +120,13 @@ export default function LeaveRequests() {
     { title: 'Resident', key: 'resident', render: (_, row) => <><strong>{residentName(row)}</strong>{row.Student?.roll_number && <div>{row.Student.roll_number}</div>}</> },
     { title: 'Dates', key: 'dates', render: (_, row) => <>{dateRange(row)}<div className="text-xs text-slate-500">Departure → Return</div></> },
     { title: 'Type', dataIndex: 'leave_type' },
-    { title: 'Status', dataIndex: 'status', render: statusTag },
+    { title: 'Status', dataIndex: 'status', render: (value, row) => <Space direction="vertical" size={4}>{statusTag(value)}<WorkflowStepsTags steps={row.ApprovalSteps} /></Space> },
     { title: 'Actions', key: 'action', align: 'right', width: requestActionsColumnWidth, render: (_, row) => {
-      const pending = canDecide && row.status === 'pending';
+      const pending = canDecide && isLeavePendingStatus(row.status);
+      const blockedByPre = pendingPreApprovalSummary(row).length > 0;
       return <RequestActions
         reviewLabel={`Review leave request for ${residentName(row)}`} onReview={() => review(row)}
-        onAccept={pending ? () => review(row, 'approved') : undefined}
+        onAccept={pending && !blockedByPre ? () => review(row, 'approved') : undefined}
         onReject={pending ? () => review(row, 'rejected') : undefined} />;
     } },
   ];
@@ -109,7 +134,7 @@ export default function LeaveRequests() {
   return (
     <div className="module-page">
       <RequestQueue title="Leave Requests" description="Review and manage resident leave requests." scope={hostelName}
-        pending={!loading && !error ? visible.filter(row => row.status === 'pending').length : 0}
+        pending={!loading && !error ? visible.filter(row => isLeavePendingStatus(row.status)).length : 0}
         count={!loading && !error ? visible.length : undefined} listTitle={status === 'all' ? 'All requests' : statuses[status].label}
         filters={<>
           <RequestSearch label="Search leave requests" value={search} onChange={setSearch} />
@@ -132,19 +157,43 @@ export default function LeaveRequests() {
           ['Departure', moment(selected.from_date).format('DD MMM YYYY')],
           ['Return', moment(selected.to_date).format('DD MMM YYYY')], ['Type', selected.leave_type],
         ] : []}
-        actions={canDecide && selected?.status === 'pending' && <>
+        actions={canDecide && isLeavePendingStatus(selected?.status) && <>
           {(!intent || intent === 'rejected') && <Button danger loading={intent === 'rejected' && saving}
             disabled={saving} onClick={() => decide('rejected')}>{intent ? 'Confirm rejection' : 'Reject'}</Button>}
           {(!intent || intent === 'approved') && <Button type="primary" icon={<Check size={16} aria-hidden="true" />}
+            disabled={pendingPreApprovalSummary(selected).length > 0 && !override}
             loading={saving} onClick={() => decide('approved')}>{intent ? 'Confirm acceptance' : 'Approve'}</Button>}
         </>}>
         {selected && <>
           <div><strong className="request-review-label">Reason</strong><p className="request-review-note">{selected.reason || 'No reason provided.'}</p></div>
-          {selected.status === 'pending' && canDecide ? (
-            <div><label htmlFor="leave-remarks">Warden remarks</label>
-              <Input.TextArea id="leave-remarks" placeholder="Enter your remarks..." value={remarks} disabled={saving} onChange={event => setRemarks(event.target.value)} rows={3} />
+          <WorkflowStepsTags steps={selected.ApprovalSteps} />
+          {isLeavePendingStatus(selected.status) && canDecide ? (
+            <div className="space-y-3">
+              {pendingPreApprovalSummary(selected).length > 0 && (
+                <Alert type="warning" showIcon title={`Awaiting ${pendingPreApprovalSummary(selected).join(' and ')} approval`} />
+              )}
+              {pendingPreApprovalSummary(selected).length > 0 && allowOverride && (
+                <div className="space-y-2">
+                  <Checkbox checked={override} onChange={e => setOverride(e.target.checked)}>
+                    Override pending pre-approvals (emergency)
+                  </Checkbox>
+                  {override && (
+                    <Input.TextArea
+                      placeholder="Enter emergency override reason (min 10 characters)..."
+                      value={overrideReason}
+                      disabled={saving}
+                      onChange={e => setOverrideReason(e.target.value)}
+                      rows={2}
+                    />
+                  )}
+                </div>
+              )}
+              <div>
+                <label htmlFor="leave-remarks">Warden remarks</label>
+                <Input.TextArea id="leave-remarks" placeholder="Enter your remarks..." value={remarks} disabled={saving} onChange={event => setRemarks(event.target.value)} rows={3} />
+              </div>
             </div>
-          ) : selected.status !== 'pending' && (
+          ) : !isLeavePendingStatus(selected.status) && (
             <div><strong className="request-review-label">Decision details</strong>
               {selected.ApprovedBy?.userName && <div>{selected.ApprovedBy.userName}</div>}
               <p className="request-review-note">{selected.remarks || 'No remarks recorded.'}</p>

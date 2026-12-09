@@ -2,6 +2,7 @@ import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import WorkspaceAlert from '../common/WorkspaceAlert';
 import { useWardenHostelName, wardenListPagination } from './WardenWorkspace';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -126,18 +127,13 @@ const SuspensionManagement = () => {
             <Button permissionAction="create" type="primary" icon={<Plus size={16} />}
               disabled={loading || Boolean(loadError)} onClick={() => setShowCreateModal(true)}>Add Suspension</Button>
           </>} />
-        <div className="warden-page-stack">
-        <div className="warden-stat-grid">
-          {[
-            { label: 'Total suspensions', value: suspensions.length, caption: 'All suspension records' },
-            { label: 'Active', value: suspensions.filter(record => record.status === 'active').length, caption: 'Currently active suspensions' },
-            { label: 'Completed', value: suspensions.filter(record => record.status === 'completed').length, caption: 'Completed suspension periods' },
-          ].map(stat => <div key={stat.label} className="warden-panel warden-stat">
-            <span>{stat.label}</span><strong>{loading || loadError ? '—' : stat.value}</strong><small>{stat.caption}</small>
-          </div>)}
-        </div>
-        <section className="warden-panel warden-table-panel" aria-label="Suspension records">
-          <WorkspaceToolbar className="warden-table-toolbar">
+        <section className="workspace-data-panel warden-table-panel" aria-label="Suspension records">
+          {!loading && !loadError && <WorkspaceTableSummary entries={[
+            ['Total suspensions', suspensions.length],
+            ['Active', suspensions.filter(record => record.status === 'active').length],
+            ['Completed', suspensions.filter(record => record.status === 'completed').length],
+          ]} />}
+          <WorkspaceToolbar className="workspace-data-toolbar">
             <Input aria-label="Search suspensions" placeholder="Search by student, roll number, or reason" className="workspace-search"
               prefix={<Search size={16} aria-hidden="true" />} value={searchTerm} onChange={event => setSearchTerm(event.target.value)} allowClear />
           </WorkspaceToolbar>
@@ -147,7 +143,6 @@ const SuspensionManagement = () => {
             locale={{ emptyText: loadError ? 'Suspensions could not be loaded' : searchTerm.trim() ? 'No suspensions match your search'
               : <div className="warden-empty"><ShieldCheck size={30} aria-hidden="true" /><strong>No suspensions recorded</strong><p>This hostel has no suspension records.</p></div> }} />
         </section>
-        </div>
 
         <Modal title="Review suspension" open={Boolean(selected)} width={880} footer={null} onCancel={() => setSelected(null)}>
           {selected && <Descriptions column={1} items={[

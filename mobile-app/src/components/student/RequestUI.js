@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { View, TouchableOpacity, ScrollView, Modal, StyleSheet } from 'react-native';
+import React from 'react';
+import { View, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, ChevronDown, ChevronRight, Check } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight } from 'lucide-react-native';
 import { Text } from '../common/ReferenceDesign';
 import Screen from '../common/Screen';
 import Card from '../common/Card';
 import Button from '../common/Button';
+import Dropdown from '../common/Dropdown';
 import colors from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
@@ -42,26 +43,16 @@ export function RequestNote({ icon: Icon, children }) {
 }
 
 export function RequestSelect({ label, value, options, onChange, placeholder = 'Select an option', disabled }) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open, disabled: !!disabled }}
-      disabled={disabled} onPress={() => setOpen(true)} style={[requestStyles.input, requestStyles.select]}>
-      <Text style={{ flex: 1, color: value ? colors.text : colors.mutedText, fontSize: 14 }}>{options.find(([key]) => key === value)?.[1] || placeholder}</Text>
-      <ChevronDown size={20} color={colors.text} />
-    </TouchableOpacity>
-    <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-      <View style={requestStyles.overlay}><Card accessibilityViewIsModal style={{ maxHeight: '75%', gap: 12 }}>
-        <Text accessibilityRole="header" style={requestStyles.sectionTitle}>{label}</Text>
-        <ScrollView keyboardShouldPersistTaps="handled">{options.map(([key, title]) =>
-          <TouchableOpacity key={key} accessibilityRole="button" accessibilityState={{ selected: key === value }}
-            onPress={() => { onChange(key); setOpen(false); }} style={[requestStyles.option, key === value && { backgroundColor: colors.primarySoft }]}>
-            <Text style={{ flex: 1, fontSize: 14, color: key === value ? colors.primary : colors.text }}>{title}</Text>
-            {key === value && <Check size={18} color={colors.primary} />}
-          </TouchableOpacity>)}
-        </ScrollView><Button variant="ghost" onPress={() => setOpen(false)}>Close</Button>
-      </Card></View>
-    </Modal>
-  </>;
+  return (
+    <Dropdown
+      accessibilityLabel={label}
+      value={value}
+      options={options}
+      onChange={onChange}
+      placeholder={placeholder}
+      disabled={disabled}
+    />
+  );
 }
 
 export function NewRequestCard({ icon: Icon, title, description, button, onPress }) {
@@ -109,8 +100,8 @@ export const requestStyles = StyleSheet.create({
   small: { color: colors.mutedText, fontSize: 12, lineHeight: 18 },
   note: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14, backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryTint, borderRadius: 14 },
   sectionTitle: { color: colors.text, fontSize: typography.section, fontWeight: '700' },
-  outline: { backgroundColor: colors.card, borderColor: colors.primaryTint, borderWidth: 1 },
+  outline: { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
   icon: { width: 42, height: 42, borderRadius: 12, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
-  overlay: { flex: 1, justifyContent: 'center', backgroundColor: '#00000066', padding: 24 },
+  overlay: { flex: 1, justifyContent: 'center', backgroundColor: colors.withOpacity(colors.text, 0.4), padding: 24 },
   option: { minHeight: 50, padding: 12, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
 });

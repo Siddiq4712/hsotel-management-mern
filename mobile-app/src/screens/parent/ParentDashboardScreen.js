@@ -3,18 +3,22 @@ import { useParentStudent } from '../../hooks/useParentStudent';
 import Screen from '../../components/common/Screen';
 import Button from '../../components/common/Button';
 import ReferenceHeader from '../../components/common/ReferenceHeader';
-import { SectionTitle, ui } from '../../components/common/ReferenceDesign';
-import { MetricCard, AttendanceBreakdown } from '../../components/common/DashboardSummary';
-import { Text } from "../../components/common/ReferenceDesign";
+import { SectionTitle, Text, ui } from '../../components/common/ReferenceDesign';
+import { AttendanceBreakdown } from '../../components/common/DashboardSummary';
 import Card from '../../components/common/Card';
+import HighlightCard, { highlightStyles } from '../../components/common/HighlightCard';
 import colors from '../../theme/colors';
 import React, { useState, useCallback, useMemo, useRef } from 'react';
 import { View, ScrollView, RefreshControl, ActivityIndicator, StyleSheet } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
-import { parentAPI, getDashboardResource } from '../../api/api';
+import { clearDashboardCache, parentAPI, getDashboardResource } from '../../api/api';
 import { useAuth } from '../../hooks/useAuth';
 import { Picker } from '../../components/common/Picker';
-import { Bell, LogOut, CalendarCheck, IndianRupee } from 'lucide-react-native';
+import ParentDailyAttendance from './ParentDailyAttendance';
+import ParentRequestCard, { needsParentConsent, parentRequestFields } from './ParentRequestCard';
+import ParentRequestHistory from './ParentRequestHistory';
+import { Bell, LogOut, CalendarCheck, IndianRupee, FileText } from 'lucide-react-native';
 import moment from 'moment';
 
 const ParentDashboardScreen = ({ route }) => {
@@ -22,13 +26,17 @@ const ParentDashboardScreen = ({ route }) => {
   const selection = useParentStudent();
   const { logout } = useAuth();
   const dashboardRequest = useRef(0);
-  const loadedStudent = useRef(null);
   const notificationSource = useRef(null);
   const [students, setStudents] = useState([]);
+  const [studentsStatus, setStudentsStatus] = useState('loading');
   const { selectedStudentId, setSelectedStudentId } = selection;
   const [dashboardData, setDashboardData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [failedStudentId, setFailedStudentId] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [notifications, setNotifications] = useState([]);
+  const [alertsStatus, setAlertsStatus] = useState('loading');
+  const [consentSaving, setConsentSaving] = useState(null);
+  const [requestRevision, setRequestRevision] = useState(0);
 
   const fetchStudents = useCallback(async (force = false) => {
     try {
@@ -36,27 +44,33 @@ const ParentDashboardScreen = ({ route }) => {
       const list = res.data.data || [];
       setStudents(list);
       setSelectedStudentId(current => list.some(student => String(student.userId) === String(current)) ? current : (list[0]?.userId ?? null));
+      setStudentsStatus('ready');
     } catch (err) {
       console.error(err);
+      setStudentsStatus('error');
     }
-  }, []);
+  }, [setSelectedStudentId]);
 
   const fetchDashboard = useCallback(async (force = false) => {
-    if (!selectedStudentId) { loadedStudent.current = null; setDashboardData(null); setLoading(false); return; }
+    if (section === 'requests') return;
+    if (!selectedStudentId) {
+      setDashboardData(null);
+      return;
+    }
     const request = ++dashboardRequest.current;
-    if (force === true || loadedStudent.current !== String(selectedStudentId)) setLoading(true);
+    setFailedStudentId(null);
     try {
-      const res = await getDashboardResource(`/parent/dashboard/${selectedStudentId}`, {}, { force });
+      const params = section === 'alerts' ? {} : { includeAttendanceDays: '1' };
+      const res = await getDashboardResource(`/parent/dashboard/${selectedStudentId}`, params, { force });
       if (request === dashboardRequest.current) {
-        loadedStudent.current = String(selectedStudentId);
         setDashboardData(res.data.data);
+        if (!res.data.data?.student) setFailedStudentId(selectedStudentId);
       }
     } catch (err) {
       console.error(err);
-    } finally {
-      if (request === dashboardRequest.current) setLoading(false);
+      if (request === dashboardRequest.current) setFailedStudentId(selectedStudentId);
     }
-  }, [selectedStudentId]);
+  }, [section, selectedStudentId]);
 
   const fetchNotifications = useCallback(async (force = false) => {
     try {
@@ -65,10 +79,22 @@ const ParentDashboardScreen = ({ route }) => {
         notificationSource.current = res.data.data;
         setNotifications((res.data.data || []).slice(0, 5));
       }
+      setAlertsStatus('ready');
     } catch (err) {
       console.error(err);
+      setAlertsStatus('error');
     }
   }, []);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      if (section === 'requests') setRequestRevision(value => value + 1);
+      await Promise.all([fetchStudents(true), fetchDashboard(true), fetchNotifications(true)]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   useAfterPaintFocusEffect(
     useCallback(() => {
@@ -91,48 +117,127 @@ const ParentDashboardScreen = ({ route }) => {
     }
   };
 
+  const confirmConsent = (kind, item, decision) => {
+    const agreeing = decision === 'approved';
+    const summary = parentRequestFields(kind, item).map(([label, value]) => `${label}: ${value}`).join('\n');
+    AppAlert.alert(agreeing ? 'Give consent' : 'Decline request', summary, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: agreeing ? 'Give consent' : 'Decline', onPress: async () => {
+        setConsentSaving(`${kind}-${item.id}`);
+        try {
+          if (kind === 'outpass') await parentAPI.decideOutpass(item.id, decision);
+          else if (kind === 'leave') await parentAPI.decideLeave(item.id, decision);
+          else await parentAPI.decideReduction(item.id, decision);
+          clearDashboardCache();
+          if (section === 'requests') setRequestRevision(value => value + 1);
+          else await fetchDashboard(true);
+        } catch (error) {
+          AppAlert.alert('Decision failed', error.message || 'Could not save your decision.');
+        } finally {
+          setConsentSaving(null);
+        }
+      } },
+    ]);
+  };
+
+  const renderConsentActions = (kind, item) => (
+    <View style={styles.consentActions}>
+      <Button permissionAction="edit" variant="secondary" style={styles.consentBtn} disabled={consentSaving !== null}
+        onPress={() => confirmConsent(kind, item, 'declined')}>
+        <Text style={styles.declineLabel}>Decline</Text>
+      </Button>
+      <Button permissionAction="edit" style={styles.consentBtn} loading={consentSaving === `${kind}-${item.id}`} disabled={consentSaving !== null}
+        onPress={() => confirmConsent(kind, item, 'approved')}>Give consent</Button>
+    </View>
+  );
+
   const hasCurrentStudent = dashboardData && String(dashboardData.student?.userId) === String(selectedStudentId);
+  const consentItems = hasCurrentStudent ? [
+    ['outpass', dashboardData.outpasses],
+    ['leave', dashboardData.leaves],
+    ['reduction', dashboardData.dayReductions],
+  ].flatMap(([kind, records]) => (records || []).filter(item => needsParentConsent(kind, item)).map(item => ({ kind, item }))) : [];
   const outstandingDues = useMemo(() => dashboardData ? (
     dashboardData.fees.filter(f => f.status !== 'paid').reduce((sum, f) => sum + parseFloat(f.amount), 0) +
     dashboardData.messBills.filter(b => b.status !== 'paid').reduce((sum, b) => sum + parseFloat(b.total_amount), 0)
   ).toFixed(0) : '0', [dashboardData]);
+  const attendance = hasCurrentStudent ? dashboardData.attendanceSummary : null;
+  const attendancePercent = attendance?.total ? Math.round(attendance.present / attendance.total * 100) : null;
+  const unreadCount = notifications.filter(item => item.status === 'unread').length;
 
+  const activePass = hasCurrentStudent ? (dashboardData.outpasses || []).find(pass =>
+    pass.status === 'outside' || (pass.status === 'late_return' && pass.exit_time && !pass.return_time)) : null;
   const studentName = hasCurrentStudent ? dashboardData.student?.userName : students.find(student => String(student.userId) === String(selectedStudentId))?.userName;
   const initials = (studentName || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase();
 
   return <Screen>
-    <ReferenceHeader title={section === 'attendance' ? 'Student attendance' : section === 'alerts' ? 'Alerts & notices' : 'Parent portal'} actions={<Button variant="ghost" onPress={logout} accessibilityLabel="Log out"><LogOut size={20} color={colors.mutedText} /></Button>} />
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.content}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { fetchStudents(true); fetchDashboard(true); fetchNotifications(true); }} tintColor={colors.primary} colors={[colors.primary]} />}>
-      <Card style={styles.identity}>
+    <ReferenceHeader title={{ attendance: 'Student attendance', alerts: 'Alerts & notices', requests: 'Student requests' }[section] || 'Parent portal'} actions={<Button variant="ghost" onPress={logout} accessibilityLabel="Log out"><LogOut size={20} color={colors.mutedText} /></Button>} />
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.content, styles.content]}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} />}>
+      {studentName && <HighlightCard style={styles.identity}>
         <View style={styles.identityRow}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <Text style={ui.eyebrow}>YOUR STUDENT</Text>
-            <Text accessibilityRole="header" style={styles.studentName}>{studentName || 'Student details'}</Text>
-            {hasCurrentStudent && <Text style={ui.description}>{[dashboardData.student?.roll_number, dashboardData.student?.Hostel?.name, dashboardData.room?.room_number && 'Room ' + dashboardData.room.room_number].filter(Boolean).join(' · ')}</Text>}
-          </View>
           {!!initials && <View style={styles.avatar}><Text style={styles.initials}>{initials}</Text></View>}
+          <View style={styles.identityDetails}>
+            <Text accessibilityRole="header" style={styles.studentName}>{studentName}</Text>
+            {hasCurrentStudent && <Text style={highlightStyles.detail}>{[dashboardData.student?.roll_number, dashboardData.student?.Hostel?.name, dashboardData.room?.room_number && 'Room ' + dashboardData.room.room_number].filter(Boolean).join(' · ')}</Text>}
+          </View>
         </View>
-        {students.length > 1 && <View style={styles.studentPicker}>
-          <Text style={styles.pickerLabel}>Switch student</Text>
-          <Picker accessibilityLabel="Choose linked student" selectedValue={selectedStudentId} onValueChange={setSelectedStudentId} style={{ color: colors.text }}>
-            {students.map(student => <Picker.Item key={student.userId} label={student.userName + ' · ' + (student.roll_number || 'No roll number')} value={student.userId} />)}
-          </Picker>
-        </View>}
-      </Card>
-      {section !== 'alerts' && (loading && !hasCurrentStudent ? <View style={styles.loading} accessibilityLabel="Loading student details"><ActivityIndicator color={colors.primary} size="large" /></View> : hasCurrentStudent ? <>
-        <View style={styles.metrics}>
-          <MetricCard title="Attendance" value={(dashboardData.attendanceSummary.total ? Math.round(dashboardData.attendanceSummary.present / dashboardData.attendanceSummary.total * 100) : 0) + '%'}
-            detail={dashboardData.attendanceSummary.total + ' recorded days'} icon={CalendarCheck} />
-          {section === 'overview' && <MetricCard title="Outstanding dues" value={'₹' + outstandingDues} detail="Fees & mess charges" icon={IndianRupee} tone={Number(outstandingDues) > 0 ? 'warning' : 'success'} />}
-        </View>
-        <Card style={{ gap: 14 }}>
-          <Text style={ui.sectionTitle}>Attendance breakdown</Text>
-          <AttendanceBreakdown records={{ P: dashboardData.attendanceSummary.present, A: dashboardData.attendanceSummary.absent, OD: dashboardData.attendanceSummary.od }} />
+        {hasCurrentStudent && section !== 'alerts' && !activePass &&
+          <Text style={highlightStyles.detail}>No active outpass</Text>}
+      </HighlightCard>}
+      {students.length > 1 && <View style={styles.studentPicker}>
+        <Text style={styles.pickerLabel}>Switch student</Text>
+        <Picker accessibilityLabel="Choose linked student" selectedValue={selectedStudentId} onValueChange={setSelectedStudentId}>
+          {students.map(student => <Picker.Item key={student.userId} label={student.userName + ' · ' + (student.roll_number || 'No roll number')} value={student.userId} />)}
+        </Picker>
+      </View>}
+      {section !== 'alerts' && activePass && <ParentRequestCard kind="outpass" item={activePass} title="Active outpass" />}
+      {section === 'requests' && selectedStudentId && <ParentRequestHistory
+        key={selectedStudentId} studentId={selectedStudentId} revision={requestRevision} renderActions={renderConsentActions} />}
+      {section === 'overview' && consentItems.length > 0 && <>
+        <SectionTitle title={`Waiting for your consent (${consentItems.length})`} />
+        {consentItems.map(({ kind, item }) =>
+          <ParentRequestCard key={`${kind}-${item.id}`} kind={kind} item={item}>
+            {renderConsentActions(kind, item)}
+          </ParentRequestCard>)}
+      </>}
+      {section !== 'alerts' && hasCurrentStudent && <>
+        <Card style={styles.summary}>
+          <View style={styles.summaryHeading}>
+            <View style={styles.alertIcon}><CalendarCheck size={20} color={colors.primary} /></View>
+            <View style={styles.identityDetails}>
+              <Text accessibilityRole="header" style={ui.sectionTitle}>Attendance</Text>
+              <Text style={ui.small}>{attendance?.total ? `${attendance.total} recorded days` : 'No attendance recorded yet.'}</Text>
+            </View>
+          </View>
+          {attendancePercent !== null && <>
+            <View style={styles.inline}>
+              <Text style={styles.summaryValue}>{attendancePercent}%</Text>
+              <Text style={ui.description}>present</Text>
+            </View>
+            <View style={styles.attendanceTrack}>
+              <View style={[styles.attendanceFill, { width: `${attendancePercent}%` }]} />
+            </View>
+            <AttendanceBreakdown records={{ P: attendance.present, A: attendance.absent, OD: attendance.od }} />
+          </>}
         </Card>
-      </> : <Card style={{ gap: 12 }}><Text style={ui.description}>{students.length ? 'Unable to load student details.' : 'No student mapping found'}</Text>{students.length > 0 && <Button variant="secondary" onPress={fetchDashboard}>Retry</Button>}</Card>)}
-      {section === 'alerts' && <><SectionTitle title="Alerts" action="Refresh" onPress={fetchNotifications} />
-      {notifications.length ? notifications.map(item => <Card key={item.id} style={[styles.alert, item.status === 'unread' && styles.unread]}>
+        {section === 'attendance' && <ParentDailyAttendance key={selectedStudentId}
+          records={dashboardData.attendanceDays} today={dashboardData.attendanceToday} />}
+        {section === 'overview' && <Card style={styles.summary}>
+          <View style={styles.summaryHeading}>
+            <View style={styles.alertIcon}><IndianRupee size={20} color={colors.primary} /></View>
+            <View style={styles.identityDetails}>
+              <Text accessibilityRole="header" style={ui.sectionTitle}>Outstanding dues</Text>
+              <Text style={ui.small}>Hostel fees and mess bills</Text>
+            </View>
+            <Text style={[styles.summaryValue, Number(outstandingDues) > 0 && styles.amountDue]}>₹{outstandingDues}</Text>
+          </View>
+        </Card>}
+      </>}
+      {section === 'alerts' && <><SectionTitle title={unreadCount ? `Alerts · ${unreadCount} unread` : 'Alerts'} action="Refresh" onPress={() => fetchNotifications(true)} />
+      {alertsStatus === 'loading' && <ActivityIndicator accessibilityLabel="Loading alerts" color={colors.primary} />}
+      {alertsStatus === 'error' && <Card style={styles.empty}><Text style={ui.description}>Unable to refresh alerts.</Text></Card>}
+      {notifications.map(item => <Card key={item.id} style={[styles.alert, item.status === 'unread' && styles.unread]}>
         <View style={styles.alertHeading}>
           <View style={styles.alertIcon}><Bell size={19} color={colors.primary} /></View>
           <View style={{ flex: 1, gap: 5 }}>
@@ -143,7 +248,17 @@ const ParentDashboardScreen = ({ route }) => {
         </View>
         <Text style={ui.description}>{item.message}</Text>
         {item.status === 'unread' && <Button variant="secondary" onPress={() => handleMarkRead(item.id)}>Acknowledge</Button>}
-      </Card>) : <Card style={styles.empty}><Bell size={23} color={colors.mutedText} /><Text style={ui.description}>No alerts yet.</Text></Card>}</>}
+      </Card>)}
+      {alertsStatus === 'ready' && notifications.length === 0 &&
+        <Card style={styles.empty}><Bell size={22} color={colors.mutedText} /><Text style={ui.description}>No alerts yet.</Text></Card>}
+      </>}
+      {!hasCurrentStudent && (section !== 'requests' || !selectedStudentId) && (studentsStatus === 'loading' || (selectedStudentId && failedStudentId !== selectedStudentId) ?
+        <View style={styles.loading}><ActivityIndicator accessibilityLabel="Loading student details" color={colors.primary} /></View> :
+        <Card style={styles.empty}>
+          <Text style={ui.description}>{studentsStatus === 'error' ? 'Unable to load linked students.' : selectedStudentId ? 'Unable to load student details.' : 'No students are linked to this account.'}</Text>
+          {(selectedStudentId || studentsStatus === 'error') &&
+            <Button variant="secondary" onPress={() => studentsStatus === 'error' ? fetchStudents(true) : fetchDashboard(true)}>Retry</Button>}
+        </Card>)}
       {section !== 'attendance' && hasCurrentStudent && <>
         <SectionTitle title="Hostel notices" />
         {dashboardData.notices?.length ? dashboardData.notices.slice(0, 3).map(item => <Card key={item.id} style={styles.notice}>
@@ -152,21 +267,29 @@ const ParentDashboardScreen = ({ route }) => {
             <Text style={styles.noticeMonth}>{moment(item.createdAt).format('MMM').toUpperCase()}</Text>
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 7 }}><Text style={styles.cardTitle}>{item.title}</Text><Text style={ui.description}>{item.content}</Text><Text style={ui.small}>Posted {moment(item.createdAt).format('DD MMM YYYY')}</Text></View>
-        </Card>) : <Card><Text style={ui.description}>No hostel notices.</Text></Card>}
+        </Card>) : <Card style={styles.empty}><FileText size={22} color={colors.mutedText} /><Text style={ui.description}>No hostel notices.</Text></Card>}
       </>}
     </ScrollView>
   </Screen>;
 };
 const styles = StyleSheet.create({
-  identity: { padding: 20, gap: 18 },
+  content: { width: '100%', maxWidth: 680, alignSelf: 'center' },
+  identity: { padding: 18, gap: 14 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  studentName: { fontSize: 24, lineHeight: 32, fontWeight: '800', color: colors.primaryDark },
-  avatar: { width: 56, height: 56, borderRadius: 18, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
-  initials: { fontSize: 20, fontWeight: '700', color: colors.primary },
-  studentPicker: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, borderRadius: 12, overflow: 'hidden' },
-  pickerLabel: { fontSize: 12, color: colors.mutedText, paddingHorizontal: 16, paddingTop: 10 },
-  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  loading: { minHeight: 160, alignItems: 'center', justifyContent: 'center' },
+  identityDetails: { flex: 1, minWidth: 0, gap: 5 },
+  studentName: { fontSize: 24, lineHeight: 30, fontWeight: '800', color: colors.highlightText },
+  avatar: { width: 50, height: 50, borderRadius: 14, backgroundColor: colors.highlightBadge, alignItems: 'center', justifyContent: 'center' },
+  initials: { fontSize: 19, fontWeight: '700', color: colors.highlightText },
+  studentPicker: { gap: 6 },
+  pickerLabel: { fontSize: 12, fontWeight: '600', color: colors.mutedText },
+  summary: { padding: 16, gap: 12 },
+  summaryHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
+  summaryValue: { fontSize: 26, fontWeight: '800', fontVariant: ['tabular-nums'], color: colors.text },
+  amountDue: { color: colors.warning },
+  attendanceTrack: { height: 8, borderRadius: 4, backgroundColor: colors.primarySoft, overflow: 'hidden' },
+  attendanceFill: { height: '100%', borderRadius: 4, backgroundColor: colors.primary },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  loading: { minHeight: 100, alignItems: 'center', justifyContent: 'center' },
   alert: { padding: 16, gap: 14 },
   unread: { borderLeftWidth: 3, borderLeftColor: colors.primary },
   alertHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
@@ -178,5 +301,8 @@ const styles = StyleSheet.create({
   noticeDate: { width: 50, paddingVertical: 10, borderRadius: 12, backgroundColor: colors.primarySoft, alignItems: 'center', gap: 2 },
   noticeDay: { fontSize: 22, fontWeight: '800', color: colors.primary },
   noticeMonth: { fontSize: 12, fontWeight: '600', color: colors.primary },
+  consentActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 6 },
+  consentBtn: { flexGrow: 1, minHeight: 46 },
+  declineLabel: { fontSize: 14, fontWeight: '600', color: colors.danger },
 });
 export default withScreenPermission(ParentDashboardScreen, props => props.route?.params?.section === 'alerts' ? 'notifications' : 'parent-portal');

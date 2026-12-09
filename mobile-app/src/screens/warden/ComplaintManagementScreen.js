@@ -12,8 +12,11 @@ import ReviewSheet from '../../components/common/ReviewSheet';
 import colors from '../../theme/colors';
 import React, { useState, useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { View, FlatList, ActivityIndicator, Alert } from 'react-native';
+import { View, FlatList, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
+import { Image as ImageIcon } from 'lucide-react-native';
 import { wardenAPI } from '../../api/api';
+import { openComplaintPhoto } from '../../utils/complaintPhotos';
 import Header from '../../components/common/Header';
 
 const ComplaintManagementScreen = ({ requestId } = {}) => {
@@ -37,7 +40,7 @@ const ComplaintManagementScreen = ({ requestId } = {}) => {
       const res = await wardenAPI.getComplaints();
       setComplaints(res.data.data);
     } catch (e) {
-      Alert.alert("Error", "Failed to fetch complaints");
+      AppAlert.alert("Error", "Failed to fetch complaints");
     } finally {
       setLoading(false);
     }
@@ -51,11 +54,11 @@ const ComplaintManagementScreen = ({ requestId } = {}) => {
         status: statusUpdate, 
         resolution: resolution 
       });
-      Alert.alert("Updated", `Complaint marked as ${statusUpdate}`);
+      AppAlert.alert("Updated", `Complaint marked as ${statusUpdate}`);
       setModalVisible(false);
       fetchComplaints();
     } catch (e) {
-      Alert.alert("Error", e.message);
+      AppAlert.alert("Error", e.message);
     } finally {
       setActionLoading(false);
     }
@@ -71,6 +74,13 @@ const ComplaintManagementScreen = ({ requestId } = {}) => {
       {label:'Resolved on',value:item.resolved_date?displayDate(item.resolved_date):null},
       {label:'Resolution',value:item.resolution,full:true},
     ]}>
+    {Array.isArray(item.photos)&&item.photos.length>0&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+      {item.photos.map((photo,index)=><TouchableOpacity key={photo.key||index} accessibilityRole="button"
+        accessibilityLabel={`Open complaint photo ${index+1}`} onPress={()=>openComplaintPhoto('warden',item.id,photo)}
+        style={{flexDirection:'row',alignItems:'center',gap:6,paddingHorizontal:10,paddingVertical:6,borderRadius:9,backgroundColor:colors.primarySoft,borderWidth:1,borderColor:colors.primaryTint}}>
+        <ImageIcon size={14} color={colors.primary}/><Text style={{fontSize:12,fontWeight:'600',color:colors.primary}}>{`Photo ${index+1}`}</Text>
+      </TouchableOpacity>)}
+    </View>}
     {item.status!=='resolved'&&item.status!=='closed'&&<Button variant="secondary" disabled={loading||actionLoading}
       onPress={()=>{setSelectedComplaint(item);setResolution(item.resolution||'');setStatusUpdate(item.status);setModalVisible(true);}}>Update status</Button>}
   </RequestCard>;
@@ -119,7 +129,7 @@ const ComplaintManagementScreen = ({ requestId } = {}) => {
               multiline
               value={resolution}
               onChangeText={setResolution}
-              className="bg-gray-50 border border-gray-200 rounded-xl p-4 text-gray-800"
+              className="bg-white border border-gray-300 rounded-xl p-4 text-gray-800"
               style={{ minHeight: 100 }}
               textAlignVertical="top"
             />

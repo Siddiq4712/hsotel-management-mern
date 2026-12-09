@@ -1,6 +1,77 @@
-import { Outpass, User, Hostel, Role } from '../models/index.js';
+import { Enrollment, Outpass, OutpassParentDecision, ParentStudent, Session, User, Hostel } from '../models/index.js';
+import sequelize from '../config/database.js';
 import { Op } from 'sequelize';
 import crypto from 'crypto';
+import { getHostelWorkflowSettings } from '../services/workflowSettingsService.js';
+import { createOutpassRequest, outpassClearanceAuditFields, OutpassPolicyError, withinGateHours } from '../services/outpassRequests.js';
+import { requiredPreApprovals } from '../../shared/workflowSettings.js';
+import {
+  assertPreApprovalsSatisfied,
+  attachWorkflowSteps,
+  dispatchStageNotifications,
+  notifyOverrideParties,
+  recordPreApprovalDecision,
+} from '../services/workflowEngine.js';
+
+export const outpassConsentIncludes = () => [
+  { model: Hostel, as: 'Hostel', attributes: ['id', 'name', 'parent_approval_required'] },
+  { model: OutpassParentDecision, as: 'ParentDecision', attributes: ['decision'] },
+];
+
+function studentPass(outpass, outpassSettings, residentType) {
+  if (!outpass) return outpass;
+  const plain = typeof outpass.toJSON === 'function' ? outpass.toJSON() : { ...outpass };
+  const steps = plain.ApprovalSteps || [];
+  const pendingPreStep = steps.some(s => ['parent', 'tutor'].includes(s.stage) && s.status === 'pending');
+  const legacyPendingConsent = residentType !== 'staff' &&
+    plain.Hostel?.parent_approval_required && plain.ParentDecision?.decision !== 'approved';
+  if (plain.status === 'approved' && (pendingPreStep || (!steps.length && legacyPendingConsent))) {
+    return { ...plain, qr_token: null };
+  }
+  const revealHours = Number(outpassSettings?.qr_reveal_hours_before || 0);
+  if (plain.status === 'approved' && revealHours > 0 && plain.from_date && plain.qr_token) {
+    const revealAt = new Date(new Date(plain.from_date).getTime() - revealHours * 3600 * 1000);
+    if (Date.now() < revealAt.getTime()) {
+      return { ...plain, qr_token: null, qr_available_at: revealAt.toISOString() };
+    }
+  }
+  return plain;
+}
+
+const consentError = (status, message) => Object.assign(new Error(message), { status });
+
+async function consentPolicy(outpass, transaction) {
+  const hostel = await Hostel.findByPk(outpass.hostel_id, { transaction, lock: transaction.LOCK.UPDATE });
+  if (!hostel) throw consentError(404, 'Hostel not found.');
+  return hostel.parent_approval_required;
+}
+
+function linkedParent(outpass, parentId, transaction) {
+  return ParentStudent.findOne({ where: { student_id: outpass.student_id, parent_id: parentId },
+    transaction, lock: transaction.LOCK.UPDATE });
+}
+
+async function requireParentConsent(outpass, transaction, settings, reqBody = null, actor = null, residentType) {
+  const fallbackParent = await consentPolicy(outpass, transaction);
+  const generatedFromLeave = outpass.remarks?.startsWith('Auto-generated from Leave #');
+  const durationHours = (new Date(outpass.to_date) - new Date(outpass.from_date)) / 3600000;
+  return assertPreApprovalsSatisfied({
+    entityType: 'outpass',
+    entityId: outpass.id,
+    settings,
+    reqBody,
+    actor,
+    transaction,
+    fallbackParentRequired: fallbackParent && residentType !== 'staff',
+    fallbackTutorRequired: generatedFromLeave && requiredPreApprovals(settings, 'outpass', { durationHours, residentType }).tutor,
+  });
+}
+
+const sendDecisionError = (res, error) => {
+  if (error.status) return res.status(error.status).json({ success: false, message: error.message });
+  console.error('Outpass decision failed:', error.name);
+  return res.status(500).json({ success: false, message: 'Unable to process the outpass.' });
+};
 
 // ==================================================================
 // STUDENT FUNCTIONS
@@ -8,42 +79,20 @@ import crypto from 'crypto';
 
 export const createOutpass = async (req, res) => {
   try {
-    const { purpose, destination, from_date, to_date } = req.body;
-    const studentId = req.user.userId;
-    const hostelId = req.user.hostel_id;
-
-    if (!hostelId) {
-      return res.status(400).json({ success: false, message: 'You must be enrolled in a hostel to request an outpass' });
-    }
-
-    if (!purpose || !destination || !from_date || !to_date) {
-      return res.status(400).json({ success: false, message: 'All fields are required' });
-    }
-
-    // Check if there is an active/pending outpass already
-    const existing = await Outpass.findOne({
-      where: {
-        student_id: studentId,
-        status: { [Op.in]: ['pending', 'approved', 'outside'] }
-      }
+    const { outpass, notification } = await sequelize.transaction(async transaction => {
+      const student = await User.findByPk(req.user.userId, {
+        attributes: ['userId', 'userName', 'roll_number', 'hostel_id', 'resident_type'],
+        transaction, lock: transaction.LOCK.UPDATE,
+      });
+      if (!student?.hostel_id) throw new OutpassPolicyError('You must be enrolled in a hostel to request an outpass');
+      const { configuration: settings, hostel_name: hostelName } = await getHostelWorkflowSettings(student.hostel_id, { transaction });
+      return createOutpassRequest({ values: req.body || {}, student, settings, hostelName, transaction });
     });
-
-    if (existing) {
-      return res.status(400).json({ success: false, message: 'You already have a pending, approved, or active outpass request' });
-    }
-
-    const outpass = await Outpass.create({
-      student_id: studentId,
-      hostel_id: hostelId,
-      purpose,
-      destination,
-      from_date,
-      to_date,
-      status: 'pending'
-    });
-
-    res.status(201).json({ success: true, data: outpass, message: 'Outpass request submitted successfully' });
+    await dispatchStageNotifications(notification);
+    const enriched = await attachWorkflowSteps(outpass, 'outpass');
+    res.status(201).json({ success: true, data: enriched, message: 'Outpass request submitted successfully' });
   } catch (error) {
+    if (error.status) return sendDecisionError(res, error);
     console.error('Create outpass error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
@@ -53,11 +102,15 @@ export const getMyOutpasses = async (req, res) => {
   try {
     const outpasses = await Outpass.findAll({
       where: { student_id: req.user.userId },
-      include: [{ model: User, as: 'Approver', attributes: ['userId', 'userName'], required: false }],
-      order: [['createdAt', 'DESC']]
+      attributes: { exclude: outpassClearanceAuditFields },
+      include: [{ model: User, as: 'Approver', attributes: ['userId', 'userName'], required: false }, ...outpassConsentIncludes()],
+      order: [['createdAt', 'DESC']],
     });
-    res.json({ success: true, data: outpasses });
+    const withSteps = await attachWorkflowSteps(outpasses, 'outpass');
+    const settings = req.user.hostel_id ? (await getHostelWorkflowSettings(req.user.hostel_id)).configuration.outpass : null;
+    res.json({ success: true, data: withSteps.map(row => studentPass(row, settings, req.user.resident_type)) });
   } catch (error) {
+    if (error.status) return sendDecisionError(res, error);
     console.error('Get my outpasses error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
@@ -68,12 +121,16 @@ export const getCurrentOutpass = async (req, res) => {
     const outpass = await Outpass.findOne({
       where: {
         student_id: req.user.userId,
-        status: { [Op.in]: ['pending', 'approved', 'outside'] }
+        status: { [Op.in]: ['pending', 'approved', 'outside'] },
       },
-      include: [{ model: User, as: 'Student', attributes: ['userName', 'roll_number'] }]
+      attributes: { exclude: outpassClearanceAuditFields },
+      include: [{ model: User, as: 'Student', attributes: ['userName', 'roll_number'] }, ...outpassConsentIncludes()],
     });
-    res.json({ success: true, data: outpass });
+    const withSteps = outpass ? await attachWorkflowSteps(outpass, 'outpass') : null;
+    const settings = req.user.hostel_id ? (await getHostelWorkflowSettings(req.user.hostel_id)).configuration.outpass : null;
+    res.json({ success: true, data: studentPass(withSteps, settings, req.user.resident_type) });
   } catch (error) {
+    if (error.status) return sendDecisionError(res, error);
     console.error('Get current outpass error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
@@ -92,7 +149,10 @@ export const cancelOutpass = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Only pending outpass requests can be cancelled' });
     }
 
-    await outpass.update({ status: 'cancelled' });
+    const [cancelled] = await Outpass.update({ status: 'cancelled' }, {
+      where: { id, student_id: req.user.userId, status: 'pending' },
+    });
+    if (!cancelled) return res.status(409).json({ success: false, message: 'Outpass is no longer pending.' });
     res.json({ success: true, message: 'Outpass request cancelled successfully' });
   } catch (error) {
     console.error('Cancel outpass error:', error);
@@ -107,6 +167,7 @@ export const cancelOutpass = async (req, res) => {
 export const getWardenOutpasses = async (req, res) => {
   try {
     const hostelId = req.user.hostel_id;
+    if (!hostelId) return res.status(403).json({ success: false, message: 'Hostel binding missing.' });
     const { status, search } = req.query;
 
     const whereClause = { hostel_id: hostelId };
@@ -118,7 +179,7 @@ export const getWardenOutpasses = async (req, res) => {
     if (search) {
       studentWhere[Op.or] = [
         { userName: { [Op.like]: `%${search}%` } },
-        { roll_number: { [Op.like]: `%${search}%` } }
+        { roll_number: { [Op.like]: `%${search}%` } },
       ];
     }
 
@@ -128,83 +189,166 @@ export const getWardenOutpasses = async (req, res) => {
         model: User,
         as: 'Student',
         attributes: ['userId', 'userName', 'roll_number', 'profile_picture'],
-        where: search ? studentWhere : undefined
-      }, { model: User, as: 'Approver', attributes: ['userId', 'userName'], required: false }],
-      order: [['createdAt', 'DESC']]
+        where: search ? studentWhere : undefined,
+      }, { model: User, as: 'Approver', attributes: ['userId', 'userName'], required: false }, ...outpassConsentIncludes()],
+      order: [['createdAt', 'DESC']],
     });
 
-    res.json({ success: true, data: outpasses });
+    const withSteps = await attachWorkflowSteps(outpasses, 'outpass');
+    res.json({ success: true, data: withSteps });
   } catch (error) {
     console.error('Get warden outpasses error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
-export const approveOutpass = async (req, res) => {
+const wardenDecision = approved => async (req, res) => {
   try {
-    const { id } = req.params;
-    const { remarks } = req.body;
-    const wardenId = req.user.userId;
-
-    const outpass = await Outpass.findByPk(id, {
-      include: [{ model: User, as: 'Student', attributes: ['userId', 'userName'] }]
+    const { hostel_id, userId } = req.user;
+    if (!hostel_id) throw consentError(403, 'Hostel binding missing.');
+    let overrideInfo = null;
+    let studentRecord = null;
+    const outpass = await sequelize.transaction(async transaction => {
+      const request = await Outpass.findOne({
+        where: { id: req.params.id, hostel_id }, transaction, lock: transaction.LOCK.UPDATE,
+      });
+      if (!request) throw consentError(404, 'Outpass not found');
+      if (request.status !== 'pending') throw consentError(409, 'Outpass is not in pending status');
+      if (approved) {
+        const { configuration: settings } = await getHostelWorkflowSettings(request.hostel_id, { transaction });
+        overrideInfo = await requireParentConsent(request, transaction, settings, req.body, req.user);
+        if (overrideInfo?.overridden) {
+          studentRecord = await User.findByPk(request.student_id, {
+            attributes: ['userId', 'userName', 'roll_number', 'resident_type'],
+            transaction,
+          });
+        }
+      }
+      const overrideNote = overrideInfo?.overridden
+        ? `${req.body?.remarks ? `${req.body.remarks} — ` : ''}[Override: ${overrideInfo.overrideReason}]`
+        : req.body?.remarks;
+      await request.update({
+        status: approved ? 'approved' : 'rejected',
+        qr_token: approved ? crypto.randomBytes(32).toString('hex') : null,
+        approved_by: userId,
+        approved_date: new Date(),
+        remarks: overrideNote,
+      }, { transaction });
+      return request;
     });
-
-    if (!outpass) {
-      return res.status(404).json({ success: false, message: 'Outpass not found' });
+    if (overrideInfo?.overridden && studentRecord) {
+      await notifyOverrideParties({
+        student: studentRecord,
+        entityType: 'outpass',
+        entityId: outpass.id,
+        overriddenStages: overrideInfo.overriddenStages,
+        reason: overrideInfo.overrideReason,
+      });
     }
-
-    if (outpass.status !== 'pending') {
-      return res.status(400).json({ success: false, message: 'Outpass is not in pending status' });
-    }
-
-    // Generate secure unique token for QR code
-    const qrToken = crypto.randomBytes(32).toString('hex');
-
-    await outpass.update({
-      status: 'approved',
-      qr_token: qrToken,
-      approved_by: wardenId,
-      approved_date: new Date(),
-      remarks
-    });
-
-
-    res.json({ success: true, data: outpass, message: 'Outpass request approved successfully' });
+    res.json({ success: true, data: outpass, message: 'Outpass request ' + outpass.status });
   } catch (error) {
-    console.error('Approve outpass error:', error);
-    res.status(500).json({ success: false, message: 'Server error' });
+    return sendDecisionError(res, error);
   }
 };
 
-export const rejectOutpass = async (req, res) => {
+export const approveOutpass = wardenDecision(true);
+export const rejectOutpass = wardenDecision(false);
+
+export const clearLateReturn = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { remarks } = req.body;
-    const wardenId = req.user.userId;
-
-    const outpass = await Outpass.findByPk(id);
-
-    if (!outpass) {
-      return res.status(404).json({ success: false, message: 'Outpass not found' });
+    const { hostel_id, userId } = req.user;
+    if (!hostel_id) throw consentError(403, 'Hostel binding missing.');
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (reason.length < 5 || reason.length > 1000) {
+      throw consentError(400, 'Enter a clearance reason between 5 and 1000 characters.');
     }
-
-    if (outpass.status !== 'pending') {
-      return res.status(400).json({ success: false, message: 'Outpass is not in pending status' });
-    }
-
-    await outpass.update({
-      status: 'rejected',
-      approved_by: wardenId,
-      approved_date: new Date(),
-      remarks
+    const clearance = await sequelize.transaction(async transaction => {
+      const pass = await Outpass.findOne({
+        where: { id: req.params.id, hostel_id }, transaction, lock: transaction.LOCK.UPDATE,
+      });
+      if (!pass) throw consentError(404, 'Gate pass not found.');
+      if (pass.status !== 'late_return') throw consentError(409, 'This pass has no recorded late return.');
+      if (pass.late_return_cleared_at) throw consentError(409, 'This late return is already cleared.');
+      const values = {
+        late_return_cleared_at: new Date(), late_return_cleared_by: userId, late_return_clearance_reason: reason,
+      };
+      await pass.update(values, { transaction });
+      return values;
     });
-
-
-    res.json({ success: true, data: outpass, message: 'Outpass request rejected' });
+    res.json({ success: true, data: clearance, message: 'Late return cleared.' });
   } catch (error) {
-    console.error('Reject outpass error:', error);
-    res.status(500).json({ success: false, message: 'Server error' });
+    return sendDecisionError(res, error);
+  }
+};
+
+export const decideParentOutpass = async (req, res) => {
+  const { decision } = req.body || {};
+  if (!['approved', 'declined'].includes(decision)) {
+    return res.status(400).json({ success: false, message: 'Choose approve or decline.' });
+  }
+  try {
+    let postCommit = null;
+    await sequelize.transaction(async transaction => {
+      const outpass = await Outpass.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!outpass) throw consentError(404, 'Outpass not found');
+      if (!await linkedParent(outpass, req.user.userId, transaction)) throw consentError(404, 'Outpass not found');
+      const { configuration: settings, hostel_name: hostelName } = await getHostelWorkflowSettings(outpass.hostel_id, { transaction });
+      const required = Boolean(settings.outpass.require_parent_approval) || await consentPolicy(outpass, transaction);
+      if (!['pending', 'approved'].includes(outpass.status) || !required) {
+        throw consentError(409, 'This outpass is no longer awaiting parent consent.');
+      }
+
+      // Check if WorkflowApprovalStep exists; if so, use sequential/parallel workflow engine.
+      const existing = await OutpassParentDecision.findByPk(outpass.id, { transaction, lock: transaction.LOCK.UPDATE });
+      const { steps, alreadyRecorded } = await recordPreApprovalDecision({
+        entityType: 'outpass',
+        entityId: outpass.id,
+        stage: 'parent',
+        decision,
+        actor: req.user,
+        channel: 'portal',
+        remarks: req.body?.remarks,
+        transaction,
+      }).catch(async err => {
+        // Fallback for unit tests or legacy outpasses without WorkflowApprovalStep rows.
+        if (err.status === 409 && err.message.includes('does not require')) {
+          if (existing) {
+            if (existing.parent_id === req.user.userId && existing.decision === decision) return { alreadyRecorded: true, steps: [] };
+            throw consentError(409, 'Parent consent has already been recorded.');
+          }
+          await OutpassParentDecision.create({ outpass_id: outpass.id, parent_id: req.user.userId, decision }, { transaction });
+          return { alreadyRecorded: false, steps: [] };
+        }
+        throw err;
+      });
+
+      if (alreadyRecorded) return;
+      if (decision === 'declined') await outpass.update({ status: 'rejected', qr_token: null }, { transaction });
+      if (steps?.length) {
+        const student = await User.findByPk(outpass.student_id, {
+          attributes: ['userId', 'userName', 'roll_number', 'resident_type'],
+          transaction,
+        });
+        postCommit = {
+          entityType: 'outpass',
+          entityId: outpass.id,
+          hostelName,
+          student,
+          steps,
+          settings,
+          summaryLines: [
+            ['Purpose', outpass.purpose],
+            ['Destination', outpass.destination],
+            ['Planned Exit', new Date(outpass.from_date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })],
+            ['Return By', new Date(outpass.to_date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })],
+          ],
+        };
+      }
+    });
+    if (postCommit) await dispatchStageNotifications(postCommit);
+    res.json({ success: true, message: 'Parent decision recorded.' });
+  } catch (error) {
+    return sendDecisionError(res, error);
   }
 };
 
@@ -214,103 +358,153 @@ export const rejectOutpass = async (req, res) => {
 
 export const scanOutpassQR = async (req, res) => {
   try {
-    const { qrToken } = req.body;
-
-    if (!qrToken) {
+    const { qrToken } = req.body || {};
+    if (typeof qrToken !== 'string' || !qrToken) {
       return res.status(400).json({ success: false, message: 'QR Token is required' });
     }
 
+    const now = new Date();
     const outpass = await Outpass.findOne({
       where: { qr_token: qrToken },
+      attributes: { exclude: outpassClearanceAuditFields },
       include: [
         {
           model: User,
           as: 'Student',
-          attributes: ['userId', 'userName', 'roll_number', 'profile_picture', 'hostel_id'],
-          include: [{ model: Hostel, attributes: ['name'] }]
+          attributes: ['userId', 'userName', 'roll_number', 'profile_picture', 'hostel_id', 'resident_type'],
+          include: [{ model: Hostel, attributes: ['name'] }],
         },
-        {
-          model: Hostel,
-          as: 'Hostel',
-          attributes: ['name']
+        { model: Hostel, as: 'Hostel', attributes: ['name'] },
+      ],
+    });
+    if (!outpass) throw consentError(400, 'Invalid QR');
+
+    const scannedStatus = outpass.status;
+    const recordingReturn = scannedStatus === 'outside' || (
+      scannedStatus === 'expired' && outpass.exit_time && !outpass.return_time
+    );
+    if (!recordingReturn && scannedStatus !== 'approved') {
+      const messages = {
+        completed: 'Already Completed',
+        late_return: 'Already Completed',
+        expired: 'Expired Outpass',
+        cancelled: 'QR Verification Failed - Request cancelled or rejected',
+        rejected: 'QR Verification Failed - Request cancelled or rejected',
+      };
+      return res.status(400).json({ success: false, message: messages[scannedStatus] || 'Invalid Outpass Status', data: outpass });
+    }
+
+    const result = await sequelize.transaction(async transaction => {
+      const current = await Outpass.findOne({
+        where: { id: outpass.id, status: scannedStatus, qr_token: qrToken },
+        transaction, lock: transaction.LOCK.UPDATE,
+      });
+      if (!current || (recordingReturn && current.return_time)) {
+        throw consentError(409, 'This outpass was already updated. Refresh before scanning again.');
+      }
+      const dueAt = new Date(current.to_date).getTime();
+      if (recordingReturn) {
+        // An on-time return needs no grace period. Keep the arrival record even during a settings outage.
+        let settingsUnavailable = false;
+        let graceMinutes = 0;
+        if (now.getTime() > dueAt) {
+          try {
+            const { configuration } = await getHostelWorkflowSettings(current.hostel_id, { transaction });
+            graceMinutes = configuration.outpass.late_return_grace_minutes;
+          } catch (error) {
+            if (error.code !== 'WORKFLOW_SETTINGS_UNAVAILABLE') throw error;
+            settingsUnavailable = true;
+          }
         }
-      ]
+        const late = now.getTime() > dueAt + graceMinutes * 60000;
+        const values = { return_time: now, status: late ? 'late_return' : 'completed' };
+        await current.update(values, { transaction });
+        const message = settingsUnavailable ? 'Return recorded after the scheduled time. The hostel grace period was unavailable.'
+          : late ? 'Late Return Recorded' : 'Return Recorded Successfully';
+        return { values, message };
+      }
+
+      const { configuration: settings } = await getHostelWorkflowSettings(current.hostel_id, { transaction });
+      const fromTime = new Date(current.from_date).getTime();
+      if (!Number.isFinite(fromTime) || !Number.isFinite(dueAt) || fromTime >= dueAt) {
+        throw consentError(409, 'This outpass has an invalid exit or return time.');
+      }
+      if (now.getTime() > dueAt + settings.outpass.auto_expire_hours_after_to * 3600000) {
+        const values = { status: 'expired' };
+        await current.update(values, { transaction });
+        return { values, error: true, message: 'Expired Outpass' };
+      }
+      if (now.getTime() < fromTime) throw consentError(400, 'The scheduled exit time has not started.');
+      if (now.getTime() >= dueAt) throw consentError(400, 'The scheduled return time has passed.');
+      if (!withinGateHours(now, settings.outpass)) throw consentError(400, 'The gate is outside the hostel’s allowed exit hours.');
+
+      await requireParentConsent(current, transaction, settings, null, null, outpass.Student?.resident_type);
+      const values = { exit_time: now, status: 'outside' };
+      await current.update(values, { transaction });
+      return { values, message: 'Exit Recorded Successfully' };
     });
 
-    if (!outpass) {
-      return res.status(400).json({ success: false, message: 'Invalid QR' });
-    }
-
-    const now = new Date();
-
-    // Check expiration (if current time is past expected return time + 24 hours or similar, or simply past to_date for validity)
-    if (now > new Date(new Date(outpass.to_date).getTime() + 24 * 60 * 60 * 1000)) {
-      await outpass.update({ status: 'expired' });
-      return res.status(400).json({ success: false, message: 'Expired Outpass', data: outpass });
-    }
-
-    if (outpass.status === 'completed' || outpass.status === 'late_return') {
-      return res.status(400).json({ success: false, message: 'Already Completed', data: outpass });
-    }
-
-    if (outpass.status === 'cancelled' || outpass.status === 'rejected') {
-      return res.status(400).json({ success: false, message: 'QR Verification Failed - Request cancelled or rejected', data: outpass });
-    }
-
-    if (outpass.status === 'approved') {
-      // Record exit
-      await outpass.update({
-        exit_time: now,
-        status: 'outside'
-      });
-
-
-      return res.json({
-        success: true,
-        message: 'Exit Recorded Successfully',
-        data: outpass
-      });
-    }
-
-    if (outpass.status === 'outside') {
-      // Record return
-      const isLate = now > new Date(outpass.to_date);
-      const finalStatus = isLate ? 'late_return' : 'completed';
-
-      await outpass.update({
-        return_time: now,
-        status: finalStatus
-      });
-
-
-      return res.json({
-        success: true,
-        message: 'Return Recorded Successfully',
-        data: outpass
-      });
-    }
-
-    return res.status(400).json({ success: false, message: 'Invalid Outpass Status', data: outpass });
+    for (const [key, value] of Object.entries(result.values)) outpass.setDataValue(key, value);
+    return res.status(result.error ? 400 : 200).json({ success: !result.error, message: result.message, data: outpass });
   } catch (error) {
+    if (error.status) return sendDecisionError(res, error);
     console.error('Scan QR error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };
+
+async function findGateActivity(options) {
+  const records = await Outpass.findAll({
+    ...options,
+    attributes: { exclude: outpassClearanceAuditFields },
+    include: [
+      {
+        model: User,
+        as: 'Student',
+        attributes: ['userName', 'roll_number', 'profile_picture', 'department_name'],
+        include: [{
+          model: Enrollment,
+          as: 'tbl_Enrollment',
+          attributes: ['erp_batch_year', 'department'],
+          separate: true,
+          order: [['id', 'DESC']],
+          include: [{ model: Session, attributes: ['erp_batch_year'] }],
+        }],
+      },
+      { model: Hostel, as: 'Hostel', attributes: ['name'] },
+    ],
+  });
+
+  return records.map(record => {
+    const pass = record.toJSON();
+    if (pass.Student) {
+      const { userName, roll_number, profile_picture, department_name, tbl_Enrollment } = pass.Student;
+      const enrollment = tbl_Enrollment?.[0];
+      pass.Student = {
+        userName,
+        roll_number,
+        profile_picture,
+        department_name: department_name?.trim() || enrollment?.department?.trim() || null,
+        admission_year: enrollment?.erp_batch_year ?? enrollment?.Session?.erp_batch_year ?? null,
+      };
+    }
+    return pass;
+  });
+}
 
 export const getTodayGateActivity = async (req, res) => {
   try {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    const activities = await Outpass.findAll({
+    const activities = await findGateActivity({
       where: {
         [Op.or]: [
           { exit_time: { [Op.gte]: todayStart } },
-          { return_time: { [Op.gte]: todayStart } }
-        ]
+          { return_time: { [Op.gte]: todayStart } },
+        ],
       },
-      include: [{ model: User, as: 'Student', attributes: ['userName', 'roll_number', 'profile_picture'] }],
-      order: [['updatedAt', 'DESC']]
+      order: [['updatedAt', 'DESC']],
     });
 
     res.json({ success: true, data: activities });
@@ -322,10 +516,9 @@ export const getTodayGateActivity = async (req, res) => {
 
 export const getStudentsCurrentlyOutside = async (req, res) => {
   try {
-    const students = await Outpass.findAll({
+    const students = await findGateActivity({
       where: { status: 'outside' },
-      include: [{ model: User, as: 'Student', attributes: ['userName', 'roll_number', 'profile_picture'] }],
-      order: [['exit_time', 'ASC']]
+      order: [['exit_time', 'ASC']],
     });
 
     res.json({ success: true, data: students });
@@ -337,13 +530,12 @@ export const getStudentsCurrentlyOutside = async (req, res) => {
 
 export const getRecentScans = async (req, res) => {
   try {
-    const scans = await Outpass.findAll({
+    const scans = await findGateActivity({
       where: {
-        status: { [Op.in]: ['outside', 'completed', 'late_return'] }
+        status: { [Op.in]: ['outside', 'completed', 'late_return'] },
       },
-      include: [{ model: User, as: 'Student', attributes: ['userName', 'roll_number', 'profile_picture'] }],
       order: [['updatedAt', 'DESC']],
-      limit: 20
+      limit: 20,
     });
 
     res.json({ success: true, data: scans });
@@ -373,7 +565,7 @@ export const getAllOutpasses = async (req, res) => {
     if (search) {
       studentWhere[Op.or] = [
         { userName: { [Op.like]: `%${search}%` } },
-        { roll_number: { [Op.like]: `%${search}%` } }
+        { roll_number: { [Op.like]: `%${search}%` } },
       ];
     }
 
@@ -384,18 +576,19 @@ export const getAllOutpasses = async (req, res) => {
           model: User,
           as: 'Student',
           attributes: ['userId', 'userName', 'roll_number', 'profile_picture'],
-          where: search ? studentWhere : undefined
+          where: search ? studentWhere : undefined,
         },
         {
           model: Hostel,
           as: 'Hostel',
-          attributes: ['name']
-        }
+          attributes: ['name'],
+        },
       ],
-      order: [['createdAt', 'DESC']]
+      order: [['createdAt', 'DESC']],
     });
 
-    res.json({ success: true, data: outpasses });
+    const withSteps = await attachWorkflowSteps(outpasses, 'outpass');
+    res.json({ success: true, data: withSteps });
   } catch (error) {
     console.error('Get all outpasses error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
@@ -415,10 +608,20 @@ export const toggleParentApproval = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Hostel not found' });
     }
 
-    await hostel.update({ parent_approval_required: parentApprovalRequired });
+    const { saveHostelWorkflowSettings } = await import('../services/workflowSettingsService.js');
+    const current = await getHostelWorkflowSettings(hostelId);
+    await saveHostelWorkflowSettings(
+      hostelId,
+      {
+        ...current.configuration,
+        outpass: { ...current.configuration.outpass, require_parent_approval: Boolean(parentApprovalRequired) },
+      },
+      req.user
+    );
 
     res.json({ success: true, message: `Parent approval settings updated for hostel ${hostel.name}` });
   } catch (error) {
+    if (error.status) return sendDecisionError(res, error);
     console.error('Toggle parent approval error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }

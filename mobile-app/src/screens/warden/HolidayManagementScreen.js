@@ -7,7 +7,8 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Modal, Alert } from 'react-native';
+import { View, FlatList, TouchableOpacity, Modal } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 
 import { Picker } from '../../components/common/Picker';
 import moment from 'moment';
@@ -36,7 +37,7 @@ const HolidayManagementScreen = () => {
       const res = await wardenAPI.getHolidays();
       setHolidays(res.data.data || []);
     } catch {
-      Alert.alert('Error', 'Failed to fetch holidays');
+      AppAlert.alert('Error', 'Failed to fetch holidays');
     }
   };
 
@@ -50,12 +51,12 @@ const HolidayManagementScreen = () => {
       setModalVisible(false);
       fetchHolidays();
     } catch {
-      Alert.alert('Error', 'Failed to save holiday');
+      AppAlert.alert('Error', 'Failed to save holiday');
     }
   };
 
   const deleteHoliday = (id) => {
-    Alert.alert('Confirm', 'Delete this holiday?', [
+    AppAlert.alert('Confirm', 'Delete this holiday?', [
       { text: 'Cancel' },
       {
         text: 'Delete',
@@ -127,6 +128,7 @@ const HolidayManagementScreen = () => {
           <Picker
             selectedValue={formData.type}
             onValueChange={(v) => setFormData({ ...formData, type: v })}
+            className="mb-3"
           >
             <Picker.Item label="National" value="national" />
             <Picker.Item label="Religious" value="religious" />

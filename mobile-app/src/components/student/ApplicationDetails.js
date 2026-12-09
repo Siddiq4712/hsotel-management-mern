@@ -8,8 +8,20 @@ import { Text as ReferenceText } from '../common/ReferenceDesign';
 import colors from '../../theme/colors';
 import { requestDate, requestTime, requestPerson, requestReview, requestStatus, requestTimeline, returnTiming } from '../../utils/requestDetails';
 
-const surfaces = { warning: '#FFFBEB', success: '#F0FDF4', danger: '#FEF2F2', primary: '#EEF2FF', mutedText: '#F1F5F9' };
-const borders = { warning: '#FCD34D', success: '#86EFAC', danger: '#FECACA', primary: '#C7D2FE', mutedText: '#E2E8F0' };
+const surfaces = {
+  warning: colors.warningSoft,
+  success: colors.successSoft,
+  danger: colors.dangerSoft,
+  primary: colors.primarySoft,
+  mutedText: colors.offlineSoft,
+};
+const borders = {
+  warning: colors.withOpacity(colors.warning, 0.22),
+  success: colors.withOpacity(colors.success, 0.22),
+  danger: colors.withOpacity(colors.danger, 0.22),
+  primary: colors.withOpacity(colors.primary, 0.22),
+  mutedText: colors.border,
+};
 const Text = props => <ReferenceText {...props} allowSmallText />;
 function Panel({ label, children, tone, style }) {
   return <View style={[styles.panel, tone && { backgroundColor: surfaces[tone], borderWidth: 1, borderColor: borders[tone] }, style]}>
@@ -20,7 +32,7 @@ function Panel({ label, children, tone, style }) {
 
 export default function ApplicationDetails({ kind, row, student, title, categoryLabel, onDocument, onBack, children }) {
   const leave = kind === 'leave', reduction = kind === 'reduction', gate = kind === 'gatepass';
-  const status = requestStatus(row), review = requestReview(kind, row), pending = ['pending', 'pending_admin'].includes(row.status);
+  const status = requestStatus(row), review = requestReview(kind, row), pending = ['pending', 'pending_parent', 'pending_tutor', 'pending_warden', 'pending_admin'].includes(row.status);
   const Person = row.Student || student;
   const name = requestPerson(Person) || 'Not recorded';
   const initials = name === 'Not recorded' ? '?' : name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
@@ -65,7 +77,7 @@ export default function ApplicationDetails({ kind, row, student, title, category
       </View>)}
     </View>}
     {reduction && row.activity && <Panel label="ACTIVITY / ORGANIZATION"><Text style={styles.body}>{row.activity}</Text></Panel>}
-    <Panel label={leave ? 'REASON FOR LEAVE' : gate ? 'PURPOSE' : 'REQUEST REASON'}><Text style={styles.body}>{row.reason || row.purpose || 'Not recorded'}</Text></Panel>
+    <Panel label={leave ? 'REASON FOR LEAVE' : gate ? 'PURPOSE OF VISIT' : 'REQUEST REASON'}><Text style={styles.body}>{(gate ? row.purpose?.trim() : row.reason || row.purpose) || 'Not recorded'}</Text></Panel>
     {!!review.remarks && <Panel label="WARDEN REMARKS" tone={status.tone === 'success' ? 'success' : status.tone === 'danger' ? 'danger' : 'warning'}><Text style={styles.body}>{review.remarks}</Text></Panel>}
     {reduction && row.document && <Panel label="SUPPORTING EVIDENCE">
       <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Open ${row.document.name}`} disabled={!onDocument} onPress={() => onDocument(row)} style={styles.evidence}>
@@ -95,7 +107,7 @@ export default function ApplicationDetails({ kind, row, student, title, category
     </View>
     {leave && <View style={styles.notice}><Text style={{ color: colors.primaryDark, fontSize: 12, lineHeight: 19 }}>Leave approval does not automatically reduce mess charges. Submit a documented reduction separately when eligible.</Text></View>}
     {children}
-    {onBack && <Button variant="secondary" onPress={onBack} style={{ backgroundColor: colors.card, borderColor: colors.buttonFocus }}>{gate ? 'Back to gate passes' : 'Back to applications'}</Button>}
+    {onBack && <Button variant="secondary" onPress={onBack} style={{ backgroundColor: colors.card, borderColor: colors.border }}>{gate ? 'Back to gate passes' : 'Back to applications'}</Button>}
   </Card>;
 }
 

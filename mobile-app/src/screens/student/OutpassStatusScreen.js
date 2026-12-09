@@ -6,7 +6,8 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useCallback } from 'react';
-import { View, Image, ActivityIndicator, Alert, FlatList } from 'react-native';
+import { View, Image, ActivityIndicator, FlatList } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { useFocusEffect } from '@react-navigation/native';
 import { outpassAPI } from '../../api/api';
 import { QrCode, Clock, ChevronRight } from 'lucide-react-native';
@@ -43,7 +44,7 @@ const OutpassStatusScreen = ({ navigation, refreshToken = 0 }) => {
 
   const handleCancel = async () => {
     if (!currentOutpass) return;
-    Alert.alert(
+    AppAlert.alert(
       'Cancel Outpass',
       'Are you sure you want to cancel this outpass request?',
       [
@@ -55,10 +56,10 @@ const OutpassStatusScreen = ({ navigation, refreshToken = 0 }) => {
             setCancelling(true);
             try {
               await outpassAPI.cancelOutpass(currentOutpass.id);
-              Alert.alert('Cancelled', 'Outpass request has been cancelled.');
+              AppAlert.alert('Cancelled', 'Outpass request has been cancelled.');
               fetchData();
             } catch (error) {
-              Alert.alert('Error', error.message.replace('API Error: ', ''));
+              AppAlert.alert('Error', error.message.replace('API Error: ', ''));
             } finally {
               setCancelling(false);
             }
@@ -69,8 +70,8 @@ const OutpassStatusScreen = ({ navigation, refreshToken = 0 }) => {
   };
 
   const badge = status => {
-    const tone = ['approved','outside'].includes(status) ? 'primary' : status === 'completed' ? 'success' : status === 'pending' ? 'warning' : ['rejected','expired','late_return'].includes(status) ? 'danger' : 'mutedText';
-    return <Text style={{ color: colors[tone], backgroundColor: colors[`${tone}Soft`] || colors.surface, fontSize: 12, fontWeight: '600', paddingHorizontal: 9, paddingVertical: 5, borderRadius: 20, textTransform: 'capitalize' }}>{status?.replace(/_/g,' ')}</Text>;
+    const tone = status === 'outside' ? 'primary' : ['approved','completed'].includes(status) ? 'success' : String(status || '').startsWith('pending') ? 'warning' : ['rejected','expired','late_return'].includes(status) ? 'danger' : 'mutedText';
+    return <Text style={{ color: colors[tone], backgroundColor: tone === 'mutedText' ? colors.offlineSoft : colors[`${tone}Soft`], fontSize: 12, fontWeight: '600', paddingHorizontal: 9, paddingVertical: 5, borderRadius: 20, textTransform: 'capitalize' }}>{status?.replace(/_/g,' ')}</Text>;
   };
   const openRequest = () => navigation.navigate('OutpassRequest');
   return <FlatList style={{flex:1,backgroundColor:colors.background}} contentContainerStyle={{padding:16,paddingBottom:32}}
@@ -88,8 +89,14 @@ const OutpassStatusScreen = ({ navigation, refreshToken = 0 }) => {
             <View style={{alignSelf:'center',padding:8,borderWidth:1,borderColor:colors.primaryTint,backgroundColor:colors.card}}>
               <Image accessibilityLabel="Approved gate pass QR code" source={{uri:`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(currentOutpass.qr_token)}`}} style={{width:168,height:168}}/>
             </View><Text style={[requestStyles.small,{textAlign:'center'}]}>Show this code to security on exit and return.</Text>
-          </> : currentOutpass.status==='pending' ? <View style={{padding:16,borderRadius:12,backgroundColor:colors.warningSoft,alignItems:'center',gap:8}}>
-            <Clock size={26} color={colors.warning}/><Text style={{color:colors.warning,fontSize:13,fontWeight:'600'}}>Pending warden approval</Text>
+          </> : ['pending', 'approved'].includes(currentOutpass.status) ? <View style={{padding:16,borderRadius:12,backgroundColor:colors.warningSoft,alignItems:'center',gap:8}}>
+            <Clock size={26} color={colors.warning}/><Text style={{color:colors.warning,fontSize:13,fontWeight:'600'}}>
+              {currentOutpass.qr_available_at
+                ? `Approved · QR unlocks ${moment(currentOutpass.qr_available_at).format('DD MMM · h:mm A')}`
+                : (currentOutpass.awaiting_stages || []).length > 0
+                  ? `Awaiting ${currentOutpass.awaiting_stages.join(' & ')} approval`
+                  : currentOutpass.Hostel?.parent_approval_required && !currentOutpass.ParentDecision ? 'Awaiting parent consent' : 'Pending warden approval'}
+            </Text>
           </View> : null}
           <View style={{flexDirection:'row',alignItems:'center',gap:8,backgroundColor:colors.surface,padding:12,borderRadius:12}}>
             <View style={{flex:1,gap:4}}><Text style={requestStyles.small}>EXIT</Text><Text style={{fontSize:12,fontWeight:'700'}}>{moment(currentOutpass.from_date).format('DD MMM · h:mm A')}</Text></View>

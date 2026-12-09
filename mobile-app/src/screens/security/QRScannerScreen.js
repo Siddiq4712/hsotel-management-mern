@@ -7,7 +7,8 @@ import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import colors from '../../theme/colors';
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, ScrollView } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { outpassAPI } from '../../api/api';
 
@@ -44,7 +45,7 @@ const QRScannerScreen = ({ navigation, route }) => {
 
   const handleManualSubmit = async () => {
     if (!manualToken.trim()) {
-      Alert.alert('Error', 'Please enter a verification token');
+      AppAlert.alert('Error', 'Please enter a verification token');
       return;
     }
     await processToken(manualToken.trim());
@@ -73,7 +74,7 @@ const QRScannerScreen = ({ navigation, route }) => {
       navigation.navigate('VerificationResult', {
         success: false,
         message: error.message.replace('API Error: ', '') || 'Invalid QR or Server Error',
-        outpass: null
+        outpass: error.response?.data?.data
       });
     } finally {
       setSubmitting(false);
@@ -150,7 +151,7 @@ const QRScannerScreen = ({ navigation, route }) => {
   return (
     <View className="flex-1 bg-black">
       <CameraView
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
         onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
         barcodeScannerSettings={{
           barcodeTypes: ['qr'],

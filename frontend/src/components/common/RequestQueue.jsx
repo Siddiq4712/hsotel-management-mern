@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Input } from 'antd';
 import WorkspaceContextHeader from './WorkspaceContextHeader';
 import WorkspaceToolbar from './WorkspaceToolbar';
@@ -24,27 +24,30 @@ export const requestPagination = {
   showTotal: (total, [first, last]) => `Showing ${first}–${last} of ${total} ${total === 1 ? 'request' : 'requests'}`,
 };
 
+export function RequestPanel({ title, count, filters, pending, padded = false, children }) {
+  return (
+    <section className="workspace-data-panel request-queue-card" aria-label={title}>
+      <WorkspaceToolbar className="request-queue-toolbar">
+        <h2>{title}{count != null && <span>{count}</span>}</h2>
+        {filters && <div className="request-queue-filters">{filters}</div>}
+      </WorkspaceToolbar>
+      {pending > 0 && <div className="request-queue-summary" role="status">
+        {pending === 1 ? '1 request needs' : `${pending} requests need`} your attention
+      </div>}
+      {padded ? <div className="request-panel-body">{children}</div> : children}
+    </section>
+  );
+}
+
 export default function RequestQueue({
   title, description, scope, pending, count, listTitle = 'All requests', filters, children,
 }) {
   return (
     <section className="request-queue">
-      <WorkspaceContextHeader title={title} description={description} scope={scope} />
-      {pending > 0 && <div className="request-queue-summary" role="status">
-        <span className="request-queue-clock"><Clock size={17} aria-hidden="true" /></span>
-        <div>
-          <strong>{pending === 1 ? '1 request needs' : `${pending} requests need`} your attention</strong>
-          <p>Review the details before taking action.</p>
-        </div>
-        <span className="request-queue-pending">{pending} pending</span>
-      </div>}
-      <div className="request-queue-card">
-        <WorkspaceToolbar className="request-queue-toolbar">
-          <h3>{listTitle}{count != null && <span>{count}</span>}</h3>
-          <div className="request-queue-filters">{filters}</div>
-        </WorkspaceToolbar>
+      <WorkspaceContextHeader title={title} description={description} scope={scope} headingAs="h1" />
+      <RequestPanel title={listTitle} count={count} filters={filters} pending={pending}>
         {children}
-      </div>
+      </RequestPanel>
     </section>
   );
 }

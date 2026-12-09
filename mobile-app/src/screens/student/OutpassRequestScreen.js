@@ -6,7 +6,8 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import colors from '../../theme/colors';
 import React, { useRef, useState } from 'react';
-import { View, TouchableOpacity, Alert } from 'react-native';
+import { View, TouchableOpacity } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { outpassAPI } from '../../api/api';
 import { Clock, ScanLine, ChevronRight } from 'lucide-react-native';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
@@ -27,12 +28,12 @@ const OutpassRequestScreen = ({ navigation }) => {
   const handleSubmit = async () => {
     if (busy.current) return;
     if (!purpose.trim() || !destination.trim() || !fromDate || !toDate) {
-      Alert.alert('Validation Error', 'All fields are required');
+      AppAlert.alert('Validation Error', 'All fields are required');
       return;
     }
 
     if (fromDate >= toDate) {
-      Alert.alert('Validation Error', 'Return time must be after exit time');
+      AppAlert.alert('Validation Error', 'Return time must be after exit time');
       return;
     }
 
@@ -45,10 +46,10 @@ const OutpassRequestScreen = ({ navigation }) => {
         from_date: fromDate.toISOString(),
         to_date: toDate.toISOString()
       });
-      Alert.alert('Success', 'Outpass request submitted successfully');
+      AppAlert.alert('Success', 'Outpass request submitted successfully');
       navigation.goBack();
     } catch (error) {
-      Alert.alert('Request Failed', error.message.replace('API Error: ', ''));
+      AppAlert.alert('Request Failed', error.message.replace('API Error: ', ''));
     } finally {
       busy.current = false;
       setLoading(false);

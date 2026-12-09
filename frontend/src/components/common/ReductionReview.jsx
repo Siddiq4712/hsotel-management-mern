@@ -7,12 +7,14 @@ import { Check, RefreshCw } from 'lucide-react';
 import { useScopeDraft } from './WorkspaceScope';
 import { PermissionButton as Button, PermissionModal } from './PermissionControls';
 import React, { useCallback, useEffect, useState } from 'react';
-import { App, Input, Select, Table, Tag } from 'antd';
+import { App, Input, Select, Space, Table, Tag } from 'antd';
 import Alert from './WorkspaceAlert';
 import { adminAPI, reductionAPI } from '../../services/api';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
 import { approvedReduction, categoryInfo, reductionCategories, reductionStatus } from '../../utils/reductionOptions';
 import ReductionEvidence from './ReductionEvidence';
+import { WorkflowStepsTags, pendingPreApprovalSummary } from './WorkflowStageBadge';
+import { reductionApprovalAction } from '../../../../shared/workflowSettings.js';
 
 const pendingReduction = row => ['pending_admin', 'needs_correction'].includes(row.status);
 
@@ -58,13 +60,15 @@ export default function ReductionReview({ role: screenRole }) {
     ...(role === 'admin' ? [{ title: 'Hostel', key: 'hostel', render: (_, row) => row.Hostel?.name }] : []),
     { title: 'Category', key: 'category', render: (_, row) => <>{categoryInfo(row.category)?.label || 'Legacy request'}<div><Tag>{row.attendance_status === 'A' ? 'Absent' : row.attendance_status || 'Unclassified'} on approval</Tag></div></> },
     { title: 'Start → end date', key: 'period', render: (_, row) => <>{row.from_date} → {row.to_date}<div>{row.requested_days} days, inclusive</div></> },
-    { title: 'Status', key: 'status', render: (_, row) => <Tag color={approvedReduction(row) ? 'green' : row.status === 'pending_admin' ? 'gold' : 'default'}
-      className={row.status === 'pending_admin' ? 'request-pending-tag' : undefined}>{reductionStatus(row)}</Tag> },
+    { title: 'Status', key: 'status', render: (_, row) => <Space direction="vertical" size={4}><Tag color={approvedReduction(row) ? 'green' : row.status === 'pending_admin' ? 'gold' : 'default'}
+      className={row.status === 'pending_admin' ? 'request-pending-tag' : undefined}>{reductionStatus(row)}</Tag><WorkflowStepsTags steps={row.ApprovalSteps} /></Space> },
     { title: 'Actions', key: 'actions', align: 'right', width: requestActionsColumnWidth, render: (_, row) => {
       const pending = canDecide && pendingReduction(row);
+      const blockedByPre = pendingPreApprovalSummary(row).length > 0;
       return <RequestActions
         reviewLabel={`Review request #${row.id}`} onReview={() => setSelected(row)} disabled={loading}
-        onAccept={pending ? () => choose(row, 'approve') : undefined} acceptDisabled={row.legacy || !row.document}
+        onAccept={pending && !blockedByPre && reductionApprovalAction(row, role) ? () => choose(row, 'approve') : undefined}
+        acceptDisabled={row.legacy || !row.document}
         onReject={pending ? () => choose(row, 'reject') : undefined} />;
     } }
   ];
@@ -97,8 +101,10 @@ export default function ReductionReview({ role: screenRole }) {
         {pendingReduction(selected) && <>
           <Button permissionAction="approve" onClick={() => choose(selected, 'return')}>Return for correction</Button>
           <Button permissionAction="approve" danger onClick={() => choose(selected, 'reject')}>Reject</Button>
-          <Button permissionAction="approve" type="primary" icon={<Check size={16} aria-hidden="true" />}
-            disabled={selected.legacy || !selected.document} onClick={() => choose(selected, 'approve')}>Approve date range</Button>
+          {reductionApprovalAction(selected, role) && <Button permissionAction="approve" type="primary" icon={<Check size={16} aria-hidden="true" />}
+            disabled={selected.legacy || !selected.document} onClick={() => choose(selected, 'approve')}>
+            {reductionApprovalAction(selected, role) === 'verify' ? 'Verify for Admin' : 'Approve date range'}
+          </Button>}
         </>}
         {approvedReduction(selected) && !selected.legacy && <Button permissionAction="approve" danger onClick={() => choose(selected, 'cancel')}>Cancel approval</Button>}
       </>}>
@@ -110,6 +116,10 @@ export default function ReductionReview({ role: screenRole }) {
         <div>Required document: {categoryInfo(selected.category)?.document || 'Category and document must be resubmitted'}</div>
         <ReductionEvidence role={role} request={selected} />
         {selected.legacy && <Alert type="warning" message="Legacy record: category and supporting evidence must be resubmitted before this request can grant reduction." />}
+        <WorkflowStepsTags steps={selected.ApprovalSteps} />
+        {pendingPreApprovalSummary(selected).length > 0 && (
+          <Alert type="warning" showIcon title={`Awaiting ${pendingPreApprovalSummary(selected).join(' and ')} approval before final staff approval.`} />
+        )}
         <Alert type="info" showIcon title="How approval affects billing"
           description="Approved internship or OD dates are marked OD. Approved medical or study holiday dates are marked Absent. Approved operational days reduce food charges only." />
         {selected.Decisions?.length > 0 && <div><strong className="request-review-label">Decision history</strong>
@@ -120,7 +130,9 @@ export default function ReductionReview({ role: screenRole }) {
     <PermissionModal permissionAction="approve" open={Boolean(decision)} title={decision ? `${decision.action === 'return' ? 'Return' : decision.action.charAt(0).toUpperCase() + decision.action.slice(1)} reduction` : ''}
       onCancel={() => !saving && setDecision(null)} onOk={save} confirmLoading={saving} okText="Confirm decision" width={880} closable={!saving} mask={{ closable: !saving }}>
       {decision && <p><strong>{decision.row.Student?.userName || `Student #${decision.row.student_id}`}</strong> · Request #{decision.row.id}</p>}
-      {decision?.action === 'approve' && <p>Approve {decision.row.from_date} through {decision.row.to_date}, inclusive. Attendance will become {categoryInfo(decision.row.category)?.attendance}. Only eligible operational days reduce food charges.</p>}
+      {decision?.action === 'approve' && (reductionApprovalAction(decision.row, role) === 'verify'
+        ? <p>Verify these dates and send the request to Admin for final approval.</p>
+        : <p>Approve {decision.row.from_date} through {decision.row.to_date}, inclusive. Attendance will become {categoryInfo(decision.row.category)?.attendance}. Only eligible operational days reduce food charges.</p>)}
       {decision?.action === 'cancel' && <p>This restores attendance saved before approval and removes the reduction. Recorded billing periods are protected.</p>}
       {saveError && <Alert type="error" showIcon title={saveError} />}
       <label>Remarks {decision?.action !== 'approve' ? '(required)' : '(optional)'}<Input.TextArea aria-label="Decision remarks" rows={4} maxLength={2000} disabled={saving} value={remarks} onChange={e => setRemarks(e.target.value)} /></label>

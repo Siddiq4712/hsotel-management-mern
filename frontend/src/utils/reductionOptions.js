@@ -8,4 +8,5 @@ export const categoryInfo = value => reductionCategories.find(c => c.value === v
 export const approvedReduction = row => ['approved_by_admin', 'approved_by_warden'].includes(row.status);
 export const reductionStatus = row => ({ pending_admin: 'Pending review', approved_by_admin: 'Approved by admin',
   approved_by_warden: 'Approved by warden', rejected_by_admin: 'Rejected by admin', rejected_by_warden: 'Rejected by warden',
+  rejected_by_parent: 'Rejected by parent', rejected_by_tutor: 'Rejected by tutor',
   needs_correction: 'Returned for correction', cancelled: 'Cancelled' }[row.status] || row.status);

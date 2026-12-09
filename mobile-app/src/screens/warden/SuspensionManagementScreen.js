@@ -8,7 +8,8 @@ import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Modal, Alert } from 'react-native';
+import { View, FlatList, TouchableOpacity, Modal } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
 import { UserX, Plus, User, Calendar } from 'lucide-react-native';
@@ -32,18 +33,18 @@ const SuspensionManagementScreen = () => {
       setSuspensions(suspRes.data.data);
       setStudents(studentsRes.data.data);
     } catch (error) {
-      Alert.alert('Error', 'Failed to load data');
+      AppAlert.alert('Error', 'Failed to load data');
     }
   };
 
   const createSuspension = async () => {
     try {
       await wardenAPI.createSuspension(formData);
-      Alert.alert('Success', 'Suspension created');
+      AppAlert.alert('Success', 'Suspension created');
       setModalVisible(false);
       fetchData();
     } catch (error) {
-      Alert.alert('Error', error.message);
+      AppAlert.alert('Error', error.message);
     }
   };
 

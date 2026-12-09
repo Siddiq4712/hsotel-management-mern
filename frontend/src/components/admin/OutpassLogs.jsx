@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import { 
   Card, Table, Tag, Input, Select, Button, Space, Typography, 
   Switch, message, ConfigProvider, Row, Col, Statistic, Tooltip
@@ -8,12 +9,15 @@ import {
   ExternalLink, Settings, ListFilter, Users, RefreshCw
 } from 'lucide-react';
 import { outpassAPI, adminAPI } from '../../services/api';
+import { WorkflowStepsTags } from '../common/WorkflowStageBadge';
+import { useNavigate } from 'react-router-dom';
 import moment from 'moment';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
 
 const OutpassLogs = () => {
+  const navigate = useNavigate();
   const [logs, setLogs] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -154,7 +158,12 @@ const OutpassLogs = () => {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (status) => getStatusTag(status)
+      render: (status, record) => (
+        <Space direction="vertical" size={4}>
+          {getStatusTag(status)}
+          <WorkflowStepsTags steps={record.ApprovalSteps} />
+        </Space>
+      )
     }
   ];
 
@@ -183,34 +192,14 @@ const OutpassLogs = () => {
           </Button>
         </div>
 
-        {/* Stats */}
-        <Row gutter={[24, 24]} className="mb-8">
-          <Col lg={6} md={12} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-2 bg-white">
-              <Statistic title={<Text className="text-slate-500 text-sm">Total Applications</Text>} value={stats.total} prefix={<Users size={20} className="text-slate-400 mr-2" />} />
-            </Card>
-          </Col>
-          <Col lg={6} md={12} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-2 bg-white">
-              <Statistic title={<Text className="text-slate-500 text-sm">Pending Review</Text>} value={stats.pending} valueStyle={{ color: '#d97706' }} prefix={<Clock size={20} className="text-amber-500 mr-2" />} />
-            </Card>
-          </Col>
-          <Col lg={6} md={12} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-2 bg-white">
-              <Statistic title={<Text className="text-slate-500 text-sm">Currently Outside</Text>} value={stats.outside} valueStyle={{ color: '#7c3aed' }} prefix={<ExternalLink size={20} className="text-violet-500 mr-2" />} />
-            </Card>
-          </Col>
-          <Col lg={6} md={12} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-2 bg-white">
-              <Statistic title={<Text className="text-slate-500 text-sm">Late Returns</Text>} value={stats.late} valueStyle={{ color: '#dc2626' }} prefix={<AlertTriangle size={20} className="text-red-500 mr-2" />} />
-            </Card>
-          </Col>
-        </Row>
-
-        <Row gutter={24}>
-          {/* Main Logs Table */}
+        <Row gutter={[16, 16]}>
           <Col lg={17} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface overflow-hidden p-6 bg-white">
+            <section className="workspace-data-panel" aria-label="Gate pass logs">
+              <WorkspaceTableSummary entries={[
+                ['Applications', stats.total], ['Pending review', stats.pending],
+                ['Currently outside', stats.outside], ['Late returns', stats.late],
+              ]} />
+              <div className="workspace-data-toolbar">
               <Title level={4} className="mb-6 flex items-center gap-2">
                 <ListFilter size={20} className="text-blue-600" />
                 Filter Logs
@@ -258,16 +247,17 @@ const OutpassLogs = () => {
                   </Select>
                 </Col>
               </Row>
+              </div>
 
-              <Table 
+              <Table
                 columns={columns}
                 dataSource={logs}
                 rowKey="id"
                 loading={loading}
-                className="custom-table"
+                scroll={{ x: 820 }}
                 pagination={{ pageSize: 10, showSizeChanger: false }}
               />
-            </Card>
+            </section>
           </Col>
 
           {/* Settings Sidebar */}
@@ -295,6 +285,9 @@ const OutpassLogs = () => {
                     />
                   </div>
                 ))}
+                <Button block icon={<Settings size={14} />} onClick={() => navigate('/workflow-settings?workspace=admin')}>
+                  All Workflow Settings (Leave, Reduction, Tutor & Curfew)
+                </Button>
               </div>
             </Card>
           </Col>

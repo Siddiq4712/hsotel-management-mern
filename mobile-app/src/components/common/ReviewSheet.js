@@ -29,7 +29,7 @@ export default function ReviewSheet({ visible, title, description, busy, onClose
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
+  overlay: { flex: 1, backgroundColor: colors.withOpacity(colors.text, 0.45) },
   keyboard: { flex: 1, justifyContent: 'flex-end', padding: 16 },
   sheet: { maxHeight: '92%', flexShrink: 1, padding: 0, overflow: 'hidden' },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, paddingLeft: 20, borderBottomWidth: 1, borderBottomColor: colors.border },

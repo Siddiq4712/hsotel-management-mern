@@ -12,8 +12,11 @@ import colors from '../../theme/colors';
 export default function WardenRequestCard({ kind = 'Request', studentMeta, previewReason = false, queueActions, ...details }) {
   const navigation = useNavigation();
   const { title, reference, status, statusLabel, submittedBy, fromDate, toDate, includeTime, reason, duration, children } = details;
-  const tone = /reject|urgent|late_return|expired/.test(status) ? 'danger' : /approv|completed|resolved|closed/.test(status) ? 'success' : /cancel/.test(status) ? 'mutedText' : 'warning';
-  const fill = tone === 'mutedText' ? colors.surface : colors[tone + 'Soft'];
+  const tone = /reject|urgent|late_return|expired/.test(status) ? 'danger'
+    : /approv|completed|resolved/.test(status) ? 'success'
+    : /in_progress|outside|confirmed|preparing/.test(status) ? 'primary'
+    : /cancel|closed/.test(status) ? 'mutedText' : 'warning';
+  const fill = tone === 'mutedText' ? colors.offlineSoft : colors[tone + 'Soft'];
   const requestKind = { 'Leave request': 'leave', 'Gate pass': 'passes', Reduction: 'reductions', Complaint: 'complaints' }[kind];
   return <Card style={styles.card}>
     <View style={styles.top}><Text style={styles.reference}>{kind.toUpperCase()}{reference ? ' · #' + reference : ''}</Text>

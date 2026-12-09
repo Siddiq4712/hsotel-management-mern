@@ -1,16 +1,27 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Card, Input, Space, Table, Tag, Typography } from 'antd';
+import { App, Input, Modal, Select, Space, Table, Tag } from 'antd';
 import Alert from '../common/WorkspaceAlert';
+import StudentRequestPage from './StudentRequestPage';
+import StudentApplicationDetails from './StudentApplicationDetails';
+import { RequestPanel, requestPagination } from '../common/RequestQueue';
 import { reductionAPI } from '../../services/api';
+import { fetchMyHostelWorkflowSettings } from '../../services/workflowSettingsClient';
 import { approvedReduction, categoryInfo, reductionCategories, reductionStatus } from '../../utils/reductionOptions';
 import ReductionEvidence from '../common/ReductionEvidence';
+import { WorkflowStepsTags } from '../common/WorkflowStageBadge';
 
 const empty = { category: '', from_date: '', to_date: '', reason: '', activity: '' };
 export default function MessReductionApplication() {
   const { message } = App.useApp();
   const [values, setValues] = useState(empty), [file, setFile] = useState(null), [editing, setEditing] = useState(null);
   const [rows, setRows] = useState([]), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState('request');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [selectedId, setSelectedId] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [reductionRules, setReductionRules] = useState(null);
   const fileInput = useRef(null), submitting = useRef(false);
   const info = categoryInfo(values.category);
   const count = values.from_date && values.to_date ? Math.round((Date.parse(values.to_date) - Date.parse(values.from_date)) / 86400000) + 1 : 0;
@@ -20,7 +31,12 @@ export default function MessReductionApplication() {
     catch (error) { message.error(error.message); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    fetchMyHostelWorkflowSettings().then(data => {
+      setReductionRules(data?.configuration?.reduction || null);
+    });
+  }, [load]);
   const reset = () => { setValues(empty); setFile(null); setEditing(null); if (fileInput.current) fileInput.current.value = ''; };
   const change = e => setValues(v => ({ ...v, [e.target.name]: e.target.value }));
   const submit = async e => {
@@ -40,21 +56,33 @@ export default function MessReductionApplication() {
     finally { submitting.current = false; setSaving(false); }
   };
   const edit = row => {
+    setSelectedId(null);
+    setActiveTab('request');
     setEditing(row); setValues({ category: row.category || '', from_date: row.from_date, to_date: row.to_date, reason: row.reason, activity: row.activity || '' });
     setFile(null); if (fileInput.current) fileInput.current.value = '';
   };
-  const cancel = async row => {
+  const cancel = async () => {
+    if (submitting.current || cancelReason.trim().length < 5) return;
+    submitting.current = true; setSaving(true);
     try {
-      await reductionAPI.decide('student', row.id, { action: 'cancel', remarks: 'Cancelled by student before approval.' });
+      await reductionAPI.decide('student', cancelling.id, { action: 'cancel', remarks: cancelReason.trim() });
+      setCancelling(null);
       message.success('Request cancelled'); await load();
     } catch (error) { message.error(error.message); }
+    finally { submitting.current = false; setSaving(false); }
   };
-  return <div className="module-page p-4 lg:p-8 bg-slate-50 min-h-screen space-y-5">
-    <Typography.Title level={2}>Mess Reductions</Typography.Title>
+  const selected = rows.find(row => row.id === selectedId);
+  const visibleRows = rows.filter(row => {
+    if (statusFilter === 'all') return true;
+    if (statusFilter === 'approved') return approvedReduction(row);
+    if (statusFilter === 'rejected') return row.status?.startsWith('rejected');
+    return row.status === statusFilter;
+  });
+  const requestForm = <div className="student-request-tab-content">
     <Alert type="info" showIcon message="Documented requests need warden or admin approval"
       description="Attendance and billing are separate. Only approved operational days reduce food charges. Approval marks the requested dates OD for internship/OD, or Absent for medical leave/study holiday. Water and other charges are unchanged." />
-    <Card title={editing ? `Resubmit request #${editing.id}` : 'Apply for a reduction'}>
-      <form onSubmit={submit} className="space-y-4">
+    <RequestPanel title={editing ? `Resubmit request #${editing.id}` : 'Apply for a reduction'} padded>
+      <form onSubmit={submit} className="student-request-form space-y-4">
         <div className="grid md:grid-cols-2 gap-4">
           <label className="flex flex-col gap-2">Reduction category
             <select aria-label="Reduction category" required name="category" value={values.category} onChange={change} disabled={saving} className="border rounded-control p-2 bg-white">
@@ -72,27 +100,85 @@ export default function MessReductionApplication() {
           </label>
         </div>
         <div>{count > 0 ? `${count} requested days (both dates included). Billing counts only eligible mess operational days.` : 'Choose both dates to see the requested duration.'}</div>
+        {reductionRules && (
+          <div className="text-xs text-slate-600 space-y-1">
+            {reductionRules.min_consecutive_days > 1 && <div>Minimum consecutive days required: {reductionRules.min_consecutive_days}</div>}
+            {reductionRules.max_days_per_month > 0 && <div>Monthly cap: {reductionRules.max_days_per_month} days</div>}
+            {(reductionRules.require_parent_approval || reductionRules.require_tutor_approval) && (
+              <div>Additional approvals: {[reductionRules.require_parent_approval && 'Parent', reductionRules.require_tutor_approval && 'Tutor'].filter(Boolean).join(', ')}</div>
+            )}
+          </div>
+        )}
         {info && <Alert type="info" message={`Required: ${info.document}. Attendance after approval: ${info.attendance}.`} />}
         <label className="flex flex-col gap-2">Reason
           <Input.TextArea aria-label="Reduction reason" name="reason" required minLength={5} maxLength={2000} rows={3} value={values.reason} onChange={change} disabled={saving} />
         </label>
         <label className="flex flex-col gap-2">Supporting document — PDF, PNG, JPEG; maximum 5 MB
-          <input ref={fileInput} aria-label="Supporting document" type="file" accept="application/pdf,image/png,image/jpeg" required={!editing?.document} disabled={saving} onChange={e => setFile(e.target.files?.[0] || null)} />
+          <input
+            ref={fileInput}
+            aria-label="Supporting document"
+            className="student-request-file"
+            type="file"
+            accept="application/pdf,image/png,image/jpeg"
+            required={!editing?.document}
+            disabled={saving}
+            onChange={e => setFile(e.target.files?.[0] || null)}
+          />
         </label>
         {editing?.document && <p>Current document: {editing.document.name}. Choose a replacement if the reviewer requested one.</p>}
         <Space><Button permissionAction={editing ? 'edit' : 'create'} type="primary" htmlType="submit" loading={saving}>{editing ? 'Resubmit for approval' : 'Submit for approval'}</Button>{editing && <Button disabled={saving} onClick={reset}>New request</Button>}</Space>
       </form>
-    </Card>
-    <Card title="My requests"><Table rowKey="id" loading={loading} dataSource={rows} scroll={{ x: 900 }} columns={[
+    </RequestPanel>
+  </div>;
+  const requestHistory = (
+    <RequestPanel title="My requests" count={visibleRows.length} filters={<>
+      <Select aria-label="Filter reduction requests" value={statusFilter} onChange={setStatusFilter} options={[
+        { value: 'all', label: 'All requests' }, { value: 'pending_admin', label: 'Pending review' },
+        { value: 'approved', label: 'Approved' }, { value: 'needs_correction', label: 'Returned' },
+        { value: 'rejected', label: 'Rejected' }, { value: 'cancelled', label: 'Cancelled' },
+      ]} />
+      <Button onClick={load} loading={loading}>Refresh</Button>
+    </>}>
+      <Table rowKey="id" loading={loading} dataSource={visibleRows} scroll={{ x: 900 }} pagination={requestPagination} columns={[
       { title: 'Category', key: 'category', render: (_, row) => <>{categoryInfo(row.category)?.label || 'Legacy request'}<div>#{row.id}</div></> },
       { title: 'Start → end date', key: 'period', render: (_, row) => <>{row.from_date} → {row.to_date}<div>{row.requested_days} days</div></> },
       { title: 'Status', key: 'status', render: (_, row) => <><Tag color={approvedReduction(row) ? 'green' : row.status === 'pending_admin' ? 'gold' : 'default'}>{reductionStatus(row)}</Tag><div>{row.admin_remarks || row.warden_remarks}</div></> },
       { title: 'Evidence', key: 'evidence', render: (_, row) => <ReductionEvidence role="student" request={row} /> },
       { title: 'Actions / history', key: 'actions', render: (_, row) => <Space direction="vertical">
+        <Button size="small" onClick={() => setSelectedId(row.id)}>View details</Button>
         {['pending_admin', 'needs_correction', 'rejected_by_admin', 'rejected_by_warden'].includes(row.status) && <Button permissionAction="edit" size="small" disabled={saving} onClick={() => edit(row)}>Edit / resubmit</Button>}
-        {['pending_admin', 'needs_correction'].includes(row.status) && <Button permissionAction="delete" size="small" danger disabled={saving} onClick={() => cancel(row)}>Cancel request</Button>}
+        {['pending_admin', 'needs_correction'].includes(row.status) && <Button permissionAction="delete" size="small" danger disabled={saving}
+          onClick={() => { setCancelReason(''); setCancelling(row); }}>Cancel request</Button>}
         {(row.Decisions || []).slice().sort((a, b) => b.id - a.id).slice(0, 3).map(d => <small key={d.id}>{d.action} · {d.Actor?.userName || d.actor_role} · {new Date(d.createdAt).toLocaleDateString()} {d.remarks}</small>)}
       </Space> }
-    ]} /></Card>
-  </div>;
+      ]} />
+    </RequestPanel>
+  );
+  return (
+    <StudentRequestPage title="Mess Reductions"
+      description="Apply for a mess reduction and track its approval."
+      activeTab={activeTab} onTabChange={setActiveTab}
+      tabs={[
+        { key: 'request', label: 'New request', children: requestForm },
+        { key: 'history', label: 'Request history', children: requestHistory },
+      ]}
+    >
+      <Modal title={selected ? `Mess reduction · MR-${selected.id}` : 'Mess reduction'}
+        open={!!selected} onCancel={() => setSelectedId(null)} footer={null} width={680}>
+        {selected && <StudentApplicationDetails kind="reduction" row={selected} />}
+      </Modal>
+      <Modal title="Cancel reduction request" open={!!cancelling} onCancel={() => !saving && setCancelling(null)}
+        footer={<Space>
+          <Button onClick={() => setCancelling(null)} disabled={saving}>Back</Button>
+          <Button permissionAction="delete" type="primary" danger loading={saving} disabled={cancelReason.trim().length < 5} onClick={cancel}>
+            Confirm cancellation
+          </Button>
+        </Space>}>
+        <label className="flex flex-col gap-2">Cancellation reason
+          <Input.TextArea value={cancelReason} onChange={event => setCancelReason(event.target.value)}
+            maxLength={2000} rows={3} disabled={saving} placeholder="Enter at least five characters" />
+        </label>
+      </Modal>
+    </StudentRequestPage>
+  );
 }

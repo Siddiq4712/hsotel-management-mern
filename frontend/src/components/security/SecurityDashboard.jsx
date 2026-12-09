@@ -1,11 +1,12 @@
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  Alert, Card, Typography, Row, Col, List, Table, Tag,
-  Button, Input, Form, message, ConfigProvider, theme, Space, Statistic, Avatar
+  Alert, Card, Typography, Tabs, Table, Tag,
+  Button, Input, message, ConfigProvider, Space, Avatar
 } from 'antd';
 import { 
-  Shield, Key, Eye, CheckCircle, Clock, Search, LogOut, RefreshCw, Users, LogIn
+  Shield, Key, CheckCircle, LogOut, RefreshCw, Users
 } from 'lucide-react';
 import { outpassAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -119,6 +120,11 @@ const SecurityDashboard = () => {
     return <Tag color={details.color} className="rounded-full px-3 py-0.5 border-none font-bold text-[10px] tracking-wider">{details.text}</Tag>;
   };
 
+  const purposeColumn = {
+    title: 'Purpose of visit', dataIndex: 'purpose', key: 'purpose',
+    render: purpose => purpose?.trim() || 'Not recorded',
+  };
+
   const recentColumns = [
     { 
       title: 'Student Details', 
@@ -133,7 +139,7 @@ const SecurityDashboard = () => {
         </Space>
       )
     },
-    { title: 'Purpose', dataIndex: 'purpose', key: 'purpose' },
+    purposeColumn,
     { 
       title: 'Exit Time', 
       dataIndex: 'exit_time', 
@@ -163,9 +169,10 @@ const SecurityDashboard = () => {
         </Space>
       )
     },
-    { title: 'Hostel', key: 'hostel', render: (_, r) => r.Student?.Hostel?.name || 'Gents Hostel 1' },
-    { title: 'Exited At', dataIndex: 'exit_time', key: 'exit', render: (t) => moment(t).format('lll') },
-    { title: 'Expected Return', dataIndex: 'to_date', key: 'expected', render: (t) => moment(t).format('lll') },
+    { title: 'Hostel', key: 'hostel', render: (_, r) => r.Student?.Hostel?.name || '—' },
+    purposeColumn,
+    { title: 'Exited At', dataIndex: 'exit_time', key: 'exit', render: (t) => t ? moment(t).format('lll') : '—' },
+    { title: 'Expected Return', dataIndex: 'to_date', key: 'expected', render: (t) => t ? moment(t).format('lll') : '—' },
     { title: 'Status', dataIndex: 'status', key: 'status', render: (s) => getStatusTag(s) }
   ];
 
@@ -175,49 +182,10 @@ const SecurityDashboard = () => {
         
         <WorkspacePageHeader title="Security Gate Console" icon={Shield}
           description={`Campus gate · ${moment().format('DD MMM YYYY')}`}>
-          {canViewActivity && <Button icon={<RefreshCw size={16} />} onClick={fetchData} loading={loading}>Refresh</Button>}
           <Button icon={<LogOut size={16} />} onClick={logout}>Sign out</Button>
         </WorkspacePageHeader>
 
-        {/* Stats Section */}
-        {canViewActivity && loadError && <Alert className="mb-4" type="error" showIcon title="Gate activity unavailable" description={loadError} action={<Button onClick={fetchData} loading={loading}>Retry</Button>} />}
-        {canViewActivity && <Row gutter={[24, 24]} className="mb-6">
-          <Col lg={8} md={8} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-6 bg-white flex flex-col justify-between">
-              <Statistic 
-                title={<Text className="text-slate-400 font-bold uppercase text-[10px] tracking-wider">Students Currently Outside</Text>}
-                value={loadError ? '—' : stats.outside}
-                valueStyle={{ color: '#8b5cf6', fontWeight: 800, fontSize: '32px' }}
-                prefix={<Users size={24} className="text-purple-500 mr-2 inline" />}
-              />
-            </Card>
-          </Col>
-          <Col lg={8} md={8} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-6 bg-white flex flex-col justify-between">
-              <Statistic 
-                title={<Text className="text-slate-400 font-bold uppercase text-[10px] tracking-wider">Recorded Exits Today</Text>}
-                value={loadError ? '—' : stats.exits}
-                valueStyle={{ color: '#10b981', fontWeight: 800, fontSize: '32px' }}
-                prefix={<LogOut size={24} className="text-emerald-500 mr-2 inline" />}
-              />
-            </Card>
-          </Col>
-          <Col lg={8} md={8} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-6 bg-white flex flex-col justify-between">
-              <Statistic 
-                title={<Text className="text-slate-400 font-bold uppercase text-[10px] tracking-wider">Recorded Returns Today</Text>}
-                value={loadError ? '—' : stats.returns}
-                valueStyle={{ color: '#3b82f6', fontWeight: 800, fontSize: '32px' }}
-                prefix={<LogIn size={24} className="text-blue-500 mr-2 inline" />}
-              />
-            </Card>
-          </Col>
-        </Row>}
-
-        <Row gutter={[24, 24]}>
-          {/* LEFT: Scan and Activity Logs */}
-          <Col lg={canViewActivity ? 16 : 24} md={24} xs={24} className="space-y-6">
-            
+        <div className="space-y-4">
             {/* Manual Verification Form */}
             {canViewScanner && <Card>
               <Title level={4} className="mb-4 flex items-center gap-2">
@@ -266,8 +234,9 @@ const SecurityDashboard = () => {
                             <Text className="block font-bold text-slate-800">{scanResult.outpass.Student?.roll_number}</Text>
                           </div>
                           <div>
-                            <Text type="secondary" className="text-xs">Purpose / Destination</Text>
-                            <Text className="block font-medium text-slate-700">{scanResult.outpass.purpose} (To: {scanResult.outpass.destination})</Text>
+                            <Text type="secondary" className="text-xs">Purpose of visit</Text>
+                            <Text className="block font-medium text-slate-700">{scanResult.outpass.purpose?.trim() || 'Not recorded'}</Text>
+                            {scanResult.outpass.destination && <Text type="secondary" className="text-xs">To: {scanResult.outpass.destination}</Text>}
                           </div>
                           <div>
                             <Text type="secondary" className="text-xs">Expected Return</Text>
@@ -285,53 +254,28 @@ const SecurityDashboard = () => {
               )}
             </Card>}
 
-            {/* Recent activity log table */}
-            {canViewActivity && <Card>
-              <Title level={4} className="mb-4 flex items-center gap-2">
-                <Clock size={20} className="text-indigo-600" />
-                Recent Gate Activity
-              </Title>
-              <Table 
-                dataSource={loadError ? [] : recentScans}
-                columns={recentColumns} 
-                rowKey="id" 
-                pagination={{ pageSize: 5 }}
-                loading={loading} scroll={{ x: 565 }}
-                locale={{ emptyText: loadError ? 'Gate scans could not be loaded.' : 'No recent gate scans.' }}
-              />
-            </Card>}
-
-          </Col>
-
-          {/* RIGHT: Students Currently Outside */}
-          {canViewActivity && <Col lg={8} md={24} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-6 bg-white h-full">
-              <Title level={4} className="mb-4 flex items-center gap-2">
-                <Users size={20} className="text-purple-600" />
-                Who is Outside?
-              </Title>
-              <List
-                dataSource={loadError ? [] : outsideStudents}
-                renderItem={item => (
-                  <List.Item className="flex justify-between items-center py-3.5 border-b border-slate-100 last:border-none">
-                    <List.Item.Meta
-                      avatar={<Avatar src={item.Student?.profile_picture} icon={<Users size={14} />} />}
-                      title={<Text strong className="text-slate-800 text-sm block leading-tight">{item.Student?.userName}</Text>}
-                      description={
-                        <div className="space-y-0.5 mt-0.5">
-                          <Text type="secondary" className="text-xs block">Roll: {item.Student?.roll_number}</Text>
-                          <Text type="secondary" className="text-[10px] block text-purple-600 font-medium">Expected back: {moment(item.to_date).format('LT')}</Text>
-                        </div>
-                      }
-                    />
-                  </List.Item>
-                )}
-                loading={loading}
-                locale={{ emptyText: loadError ? 'Outside status could not be loaded.' : 'All students are inside.' }}
-              />
-            </Card>
-          </Col>}
-        </Row>
+          {canViewActivity && <section className="workspace-data-panel" aria-label="Gate records">
+            <div className="workspace-toolbar workspace-data-toolbar justify-between">
+              <Title level={4} style={{ margin: 0 }}>Gate records</Title>
+              <Button icon={<RefreshCw size={16} />} onClick={fetchData} loading={loading}>Refresh</Button>
+            </div>
+            {loadError && <div className="workspace-data-content"><Alert type="error" showIcon title="Gate activity unavailable"
+              description={loadError} action={<Button onClick={fetchData} loading={loading}>Retry</Button>} /></div>}
+            <WorkspaceTableSummary entries={[
+              ['Students currently outside', loadError || loading ? '—' : stats.outside],
+              ['Recorded exits today', loadError || loading ? '—' : stats.exits],
+              ['Recorded returns today', loadError || loading ? '—' : stats.returns],
+            ]} />
+            <Tabs className="workspace-data-tabs" items={[
+              { key: 'recent', label: 'Today’s activity', children: <Table rowKey="id" dataSource={loadError ? [] : recentScans}
+                columns={recentColumns} pagination={{ pageSize: 10 }} loading={loading} scroll={{ x: 650 }}
+                locale={{ emptyText: loadError ? 'Gate scans could not be loaded.' : 'No recent gate scans.' }} /> },
+              { key: 'outside', label: 'Currently outside', children: <Table rowKey="id" dataSource={loadError ? [] : outsideStudents}
+                columns={outsideColumns} pagination={{ pageSize: 10 }} loading={loading} scroll={{ x: 720 }}
+                locale={{ emptyText: loadError ? 'Outside status could not be loaded.' : 'All students are inside.' }} /> },
+            ]} />
+          </section>}
+        </div>
       </div>
     </ConfigProvider>
   );

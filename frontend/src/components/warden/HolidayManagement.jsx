@@ -2,10 +2,11 @@ import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import WorkspaceAlert from '../common/WorkspaceAlert';
 import { useWardenHostelName } from './WardenWorkspace';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Card, Table, Tag, Input, Select, Typography, Row, Col, Statistic, Space, Modal, message, ConfigProvider, Form } from 'antd';
+import { Table, Tag, Input, Select, Typography, Row, Col, Space, Modal, message, ConfigProvider, Form } from 'antd';
 import { 
   CalendarDays, Plus, Calendar, Edit3, Trash2, Search, RefreshCw,
   Info, PartyPopper, ShieldCheck
@@ -201,18 +202,14 @@ const HolidayManagement = () => {
         {/* Header */}
         <WorkspacePageHeader title="Holidays" icon={CalendarDays}
           description={hostelName || 'Manage hostel holidays and events.'} />
-        <Row gutter={[16, 16]} className="mb-4">
-          {[
-            { label: 'Total holidays', value: holidays.length },
-            { label: 'Upcoming', value: holidays.filter(holiday => moment(holiday.date).isAfter(moment(), 'day')).length },
-            { label: 'Today', value: holidays.filter(holiday => moment(holiday.date).isSame(moment(), 'day')).length },
-            { label: 'Past', value: holidays.filter(holiday => moment(holiday.date).isBefore(moment(), 'day')).length },
-          ].map(stat => <Col xs={12} lg={6} key={stat.label}>
-            <Card size="small"><Statistic title={stat.label} value={stat.value} loading={loading} /></Card>
-          </Col>)}
-        </Row>
-        <Card>
-          <WorkspaceToolbar className="mb-4">
+        <section className="workspace-data-panel" aria-label="Holiday register">
+          {!loading && !loadError && <WorkspaceTableSummary entries={[
+            ['Total holidays', holidays.length],
+            ['Upcoming', holidays.filter(holiday => moment(holiday.date).isAfter(moment(), 'day')).length],
+            ['Today', holidays.filter(holiday => moment(holiday.date).isSame(moment(), 'day')).length],
+            ['Past', holidays.filter(holiday => moment(holiday.date).isBefore(moment(), 'day')).length],
+          ]} />}
+          <WorkspaceToolbar className="workspace-data-toolbar">
             <Input aria-label="Search holidays" placeholder="Search by holiday or category" className="workspace-search"
               prefix={<Search size={16} aria-hidden="true" />} value={searchTerm} onChange={event => setSearchTerm(event.target.value)} allowClear />
             <div className="workspace-toolbar-actions">
@@ -225,7 +222,7 @@ const HolidayManagement = () => {
           <Table rowKey="id" columns={columns} dataSource={loadError ? [] : filteredHolidays} loading={loading} scroll={{ x: 690 }}
             pagination={{ pageSize: 8, showSizeChanger: false }}
             locale={{ emptyText: loadError ? 'Holidays could not be loaded' : searchTerm.trim() ? 'No holidays match your search' : 'No holidays yet' }} />
-        </Card>
+        </section>
 
         {/* Action Modal */}
         <Modal

@@ -22,8 +22,10 @@ export default function RequestDetails({ title, reference, status, statusLabel, 
   duration, reason, reasonLabel = 'Reason', fields = [], children, compact = false, studentMeta, detailLayout = false, kind = 'Request' }) {
   const [expanded, setExpanded] = useState(false);
   const tone = /reject|urgent|late_return|expired/.test(status) ? 'danger'
-    : /approv|completed|resolved|closed/.test(status) ? 'success' : /cancel/.test(status) ? 'mutedText' : 'warning';
-  const surface = tone === 'mutedText' ? colors.surface : colors[`${tone}Soft`];
+    : /approv|completed|resolved/.test(status) ? 'success'
+    : /in_progress|outside|confirmed|preparing/.test(status) ? 'primary'
+    : /cancel|closed/.test(status) ? 'mutedText' : 'warning';
+  const surface = tone === 'mutedText' ? colors.offlineSoft : colors[`${tone}Soft`];
   if (compact && !expanded) return <Card style={styles.card}>
     <View style={styles.headingRow}><Text style={styles.label}>{reference ? '#' + reference : 'Request'}</Text>
       <View style={[styles.badge, { backgroundColor: surface }]}><Text style={[styles.status, { color: colors[tone] }]}>{statusLabel || String(status || '').replaceAll('_', ' ')}</Text></View></View>

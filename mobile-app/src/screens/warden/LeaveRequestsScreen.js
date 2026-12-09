@@ -12,11 +12,17 @@ import ReviewSheet from '../../components/common/ReviewSheet';
 import colors from '../../theme/colors';
 import React, { useState, useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { View, FlatList, ActivityIndicator, Alert } from 'react-native';
+import { View, FlatList, ActivityIndicator } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
 import { CheckCircle, XCircle } from 'lucide-react-native';
 import moment from 'moment';
+
+const isPendingLeave = status => ['pending', 'pending_parent', 'pending_tutor', 'pending_warden'].includes(status);
+const pendingPreApprovals = row => (row?.ApprovalSteps || [])
+  .filter(s => ['parent', 'tutor'].includes(s.stage) && s.status === 'pending')
+  .map(s => s.stage);
 
 const LeaveRequestsScreen = ({ navigation, requestId }) => {
   const detailView = requestId != null;
@@ -38,7 +44,7 @@ const LeaveRequestsScreen = ({ navigation, requestId }) => {
       const res = await wardenAPI.getLeaveRequests();
       setLeaves(res.data.data);
     } catch (e) {
-      Alert.alert("Error", "Failed to fetch leave requests");
+      AppAlert.alert("Error", "Failed to fetch leave requests");
     } finally {
       setLoading(false);
     }
@@ -48,31 +54,38 @@ const LeaveRequestsScreen = ({ navigation, requestId }) => {
     if (!selectedLeave) return;
     setActionLoading(true);
     try {
-      await wardenAPI.approveLeave(selectedLeave.id, { status, remarks });
-      Alert.alert("Success", `Request ${status} successfully`);
+      const response = await wardenAPI.approveLeave(selectedLeave.id, { status, remarks });
+      AppAlert.alert('Success', response?.data?.message || `Request ${status} successfully`);
       setModalVisible(false);
       fetchLeaves();
     } catch (e) {
-      Alert.alert("Error", e.message);
+      AppAlert.alert("Error", e.message);
     } finally {
       setActionLoading(false);
     }
   };
 
-  const renderLeaveItem = ({ item }) => detailView ? <ApplicationDetails kind="leave" row={item}>
-    {item.status==='pending'&&<Button disabled={loading||actionLoading} onPress={()=>{setSelectedLeave(item);setRemarks('');setModalVisible(true);}}>Review request</Button>}
-  </ApplicationDetails> : <RequestCard detailLayout={detailView} kind="Leave request" studentMeta={item.Student?.roll_number}
-    title={item.leave_type ? item.leave_type.charAt(0).toUpperCase()+item.leave_type.slice(1)+' leave' : 'Leave request'}
-    reference={item.id} status={item.status}
-    submittedBy={personName(item.Student,item.student_id)}
-    reviewedBy={personName(item.ApprovedBy,item.approved_by)}
-    reviewLabel={item.status==='rejected'?'Rejected by':'Approved by'}
-    submittedAt={item.createdAt} reviewedAt={item.approved_date}
-    fromDate={item.from_date} toDate={item.to_date}
-    duration={(moment(item.to_date).startOf('day').diff(moment(item.from_date).startOf('day'),'days')+1)+' days, inclusive'}
-    reason={item.reason} fields={[{label:'Remarks',value:item.remarks,full:true}]}>
-    {item.status==='pending'&&<Button disabled={loading||actionLoading} onPress={()=>{setSelectedLeave(item);setRemarks('');setModalVisible(true);}}>Review request</Button>}
-  </RequestCard>;
+  const renderLeaveItem = ({ item }) => {
+    const isPending = isPendingLeave(item.status);
+    const awaiting = pendingPreApprovals(item);
+    return detailView ? <ApplicationDetails kind="leave" row={item}>
+      {isPending && <Button disabled={loading || actionLoading || awaiting.length > 0} onPress={() => { setSelectedLeave(item); setRemarks(''); setModalVisible(true); }}>{awaiting.length > 0 ? `Awaiting ${awaiting.join(' & ')}` : 'Review request'}</Button>}
+    </ApplicationDetails> : <RequestCard detailLayout={detailView} kind="Leave request" studentMeta={item.Student?.roll_number}
+      title={item.leave_type ? item.leave_type.charAt(0).toUpperCase() + item.leave_type.slice(1) + ' leave' : 'Leave request'}
+      reference={item.id} status={item.status}
+      submittedBy={personName(item.Student, item.student_id)}
+      reviewedBy={personName(item.ApprovedBy, item.approved_by)}
+      reviewLabel={item.status === 'rejected' ? 'Rejected by' : 'Approved by'}
+      submittedAt={item.createdAt} reviewedAt={item.approved_date}
+      fromDate={item.from_date} toDate={item.to_date}
+      duration={(moment(item.to_date).startOf('day').diff(moment(item.from_date).startOf('day'), 'days') + 1) + ' days, inclusive'}
+      reason={item.reason} fields={[
+        { label: 'Remarks', value: item.remarks, full: true },
+        ...(awaiting.length > 0 ? [{ label: 'Awaiting approval', value: awaiting.join(' & ') }] : []),
+      ]}>
+      {isPending && <Button disabled={loading || actionLoading || awaiting.length > 0} onPress={() => { setSelectedLeave(item); setRemarks(''); setModalVisible(true); }}>{awaiting.length > 0 ? `Awaiting ${awaiting.join(' & ')}` : 'Review request'}</Button>}
+    </RequestCard>;
+  };
 
   return (
     <Screen className="flex-1 bg-background">
@@ -104,7 +117,7 @@ const LeaveRequestsScreen = ({ navigation, requestId }) => {
               numberOfLines={4}
               value={remarks}
               onChangeText={setRemarks}
-              className="bg-gray-50 border border-gray-200 rounded-xl p-4 text-gray-800"
+              className="bg-white border border-gray-300 rounded-xl p-4 text-gray-800"
               style={{ minHeight: 110 }}
               textAlignVertical="top"
             />

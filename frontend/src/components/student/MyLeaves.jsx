@@ -1,37 +1,37 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
+import StudentRequestPage from './StudentRequestPage';
+import StudentApplicationDetails from './StudentApplicationDetails';
+import { RequestPanel, RequestSearch, requestPagination } from '../common/RequestQueue';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Card, Form, Select, Typography, Row, Col, Space, Divider, Table, Tag, Modal, Input, ConfigProvider, Skeleton, Badge, Tooltip, Empty, message } from 'antd';
-import { 
-  Calendar, FileText, Send, RefreshCw, Filter, 
-  Eye, Info, ClipboardList, Clock, ShieldCheck, 
-  CheckCircle2, XCircle, Search, ChevronRight, Inbox
-} from 'lucide-react';
+import { Form, Select, Typography, Space, Table, Tag, Modal, Input, ConfigProvider, Empty, message } from 'antd';
+import { RefreshCw } from 'lucide-react';
 import { studentAPI } from '../../services/api';
+import { fetchMyHostelWorkflowSettings } from '../../services/workflowSettingsClient';
+import { WorkflowStepsTags } from '../common/WorkflowStageBadge';
+import { isLeavePendingStatus } from '../../../../shared/workflowSettings.js';
 import moment from 'moment';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
 
-// --- Specialized Skeleton for Leave History ---
-const LeaveSkeleton = () => (
-  <Card className="border-none shadow-sm rounded-surface p-6 bg-white overflow-hidden">
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <Skeleton.Input active style={{ width: 200 }} />
-        <Skeleton.Button active />
-      </div>
-      {[...Array(5)].map((_, i) => (
-        <div key={i} className="flex gap-4 items-center border-b border-slate-50 pb-6">
-          <Skeleton.Avatar active shape="circle" size="large" />
-          <div className="flex-1"><Skeleton active paragraph={{ rows: 1 }} /></div>
-          <Skeleton.Button active style={{ width: 80 }} />
-        </div>
-      ))}
-    </div>
-  </Card>
-);
+const leaveTypes = {
+  casual: 'Casual leave', sick: 'Sick leave', emergency: 'Emergency leave',
+  vacation: 'Semester break', other: 'Other leave',
+};
+const statusColors = {
+  pending: 'gold', pending_parent: 'gold', pending_tutor: 'gold', pending_warden: 'gold',
+  approved: 'green', rejected: 'red', cancelled: 'default',
+};
+const statusLabels = {
+  pending: 'Pending', pending_parent: 'Awaiting parent', pending_tutor: 'Awaiting tutor',
+  pending_warden: 'Pending warden', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled',
+};
+const requestRef = leave => `LR-${leave.id}`;
+const leaveLabel = type => leaveTypes[type] || 'Leave request';
+const timestamp = value => Date.parse(value) || 0;
+const formatDate = value => value && moment(value).isValid() ? moment(value).format('DD MMM YYYY') : '—';
 
 const LeaveManagement = () => {
   const [form] = Form.useForm();
@@ -41,8 +41,12 @@ const LeaveManagement = () => {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [selectedLeave, setSelectedLeave] = useState(null);
+  const [studentProfile, setStudentProfile] = useState(null);
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [leaveFile, setLeaveFile] = useState(null);
+  const [leaveRules, setLeaveRules] = useState(null);
 
   const fetchLeaves = useCallback(async () => {
     setLoading(true);
@@ -52,38 +56,52 @@ const LeaveManagement = () => {
     } catch (error) {
       message.error('Failed to sync leave history');
     } finally {
-      setTimeout(() => setLoading(false), 800);
+      setLoading(false);
     }
   }, []);
 
-  useEffect(() => { fetchLeaves(); }, [fetchLeaves]);
-
-  // --- Live Filter Logic ---
-  const filteredLeaves = useMemo(() => {
-    return leaves.filter(leave => {
-      const matchesStatus = statusFilter === 'all' || leave.status === statusFilter;
-      const matchesSearch = !searchText || 
-        leave.reason?.toLowerCase().includes(searchText.toLowerCase()) ||
-        leave.leave_type?.toLowerCase().includes(searchText.toLowerCase());
-      return matchesStatus && matchesSearch;
+  useEffect(() => {
+    fetchLeaves();
+    fetchMyHostelWorkflowSettings().then(data => {
+      setLeaveRules(data?.configuration?.leave || null);
     });
-  }, [leaves, statusFilter, searchText]);
+  }, [fetchLeaves]);
+
+  const openLeave = async leave => {
+    setSelectedLeave(leave);
+    if (studentProfile) return;
+    try { setStudentProfile((await studentAPI.getProfile()).data.data || null); }
+    catch { /* Leave details remain available if the profile request fails. */ }
+  };
+
+  const filteredLeaves = useMemo(() => {
+    const query = searchText.trim().toLowerCase();
+    return leaves.filter(leave => {
+      const matchesSearch = !query || [requestRef(leave), leaveLabel(leave.leave_type), leave.leave_type, leave.reason]
+        .some(value => value?.toLowerCase().includes(query));
+      const matchesStatus = statusFilter === 'all'
+        || (statusFilter === 'pending' ? isLeavePendingStatus(leave.status) : leave.status === statusFilter);
+      return matchesSearch && matchesStatus
+        && (typeFilter === 'all' || leave.leave_type === typeFilter);
+    }).sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt) || Number(b.id) - Number(a.id));
+  }, [leaves, statusFilter, searchText, typeFilter]);
 
   const onFinish = async (values) => {
     setSubmitting(true);
     try {
-      const payload = {
-        leave_type: values.leave_type,
-        from_date: values.dates[0].format('YYYY-MM-DD'),
-        to_date: values.dates[1].format('YYYY-MM-DD'),
-        reason: values.reason
-      };
+      const payload = new FormData();
+      payload.append('leave_type', values.leave_type);
+      payload.append('from_date', values.dates[0].format('YYYY-MM-DD'));
+      payload.append('to_date', values.dates[1].format('YYYY-MM-DD'));
+      payload.append('reason', values.reason.trim());
+      if (leaveFile) payload.append('document', leaveFile);
       await studentAPI.applyLeave(payload);
       message.success('Leave application submitted successfully');
       form.resetFields();
+      setLeaveFile(null);
       fetchLeaves();
     } catch (error) {
-      message.error(error.response?.data?.message || 'Submission failed');
+      message.error(error.response?.data?.message || error.message || 'Submission failed');
     } finally {
       setSubmitting(false);
     }
@@ -91,233 +109,132 @@ const LeaveManagement = () => {
 
   const columns = [
     {
-      title: 'Leave Details',
+      title: 'Request',
       key: 'details',
       render: (_, r) => (
         <Space direction="vertical" size={0}>
-          <Text strong className="text-slate-700 capitalize">{r.leave_type} Leave</Text>
-          <Text className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
-            Applied {moment(r.createdAt).format('DD MMM')}
-          </Text>
+          <Text strong>{leaveLabel(r.leave_type)}</Text>
+          <Text type="secondary">{requestRef(r)}</Text>
         </Space>
       )
     },
     {
-      title: 'Duration',
+      title: 'Leave dates',
       key: 'duration',
       render: (_, r) => {
-        const diff = moment(r.to_date).diff(moment(r.from_date), 'days') + 1;
+        if (!r.from_date || !r.to_date || !moment(r.from_date).isValid() || !moment(r.to_date).isValid()) return '—';
+        const from = moment(r.from_date).startOf('day');
+        const to = moment(r.to_date).startOf('day');
+        const days = to.diff(from, 'days') + 1;
         return (
           <Space direction="vertical" size={0}>
-            <Text className="text-sm">{moment(r.from_date).format('MMM DD')} - {moment(r.to_date).format('MMM DD')}</Text>
-            <Tag color="blue" className="m-0 border-none rounded-full px-2 text-[9px] font-bold">{diff} {diff === 1 ? 'DAY' : 'DAYS'}</Tag>
+            <Text>{from.isSame(to, 'day') ? formatDate(r.from_date) : `${formatDate(r.from_date)} – ${formatDate(r.to_date)}`}</Text>
+            {days > 0 && <Text type="secondary">{days} {days === 1 ? 'day' : 'days'}</Text>}
           </Space>
         );
       }
     },
+    { title: 'Submitted', dataIndex: 'createdAt', render: formatDate },
     {
       title: 'Status',
       dataIndex: 'status',
-      align: 'center',
-      render: (status) => {
-        const config = {
-          pending: { color: 'warning', icon: <Clock size={12} className="mr-1" /> },
-          approved: { color: 'success', icon: <CheckCircle2 size={12} className="mr-1" /> },
-          rejected: { color: 'error', icon: <XCircle size={12} className="mr-1" /> }
-        };
-        return (
-          <Tag 
-            icon={config[status]?.icon} 
-            color={config[status]?.color} 
-            className="rounded-full border-none px-3 font-bold uppercase text-[10px]"
-          >
-            {status}
-          </Tag>
-        );
-      }
+      render: (status, row) => (
+        <Space direction="vertical" size={4}>
+          <Tag color={statusColors[status]}>{statusLabels[status] || status || 'Unknown'}</Tag>
+          <WorkflowStepsTags steps={row.ApprovalSteps} />
+        </Space>
+      ),
     },
     {
-      title: 'Actions',
+      title: 'Details',
+      key: 'detailsAction',
       align: 'right',
       render: (_, r) => (
-        <Button 
-          icon={<Eye size={14}/>} aria-label="View leave details"
-          onClick={() => setSelectedLeave(r)}
-          className="rounded-control hover:bg-blue-50 border-none shadow-sm"
-        />
+        <Button size="small" aria-label={`View details for ${requestRef(r)}`} onClick={() => openLeave(r)}>View details</Button>
       )
     }
   ];
 
-  // --- No Data Render Logic ---
-  const renderEmptyState = () => (
-    <div className="py-20 flex flex-col items-center justify-center bg-white rounded-surface">
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={
-          <Space direction="vertical" size={0}>
-            <Text strong className="text-slate-600 text-lg">No Leave Records Found</Text>
-            <Text className="text-slate-400">
-              {searchText || statusFilter !== 'all' 
-                ? "No applications match your current filters." 
-                : "You haven't submitted any leave applications yet."}
-            </Text>
-          </Space>
-        }
-      >
-        {(searchText || statusFilter !== 'all') && (
-          <Button 
-            type="link" 
-            onClick={() => { setSearchText(''); setStatusFilter('all'); }}
-            className="text-blue-600 font-bold"
-          >
-            Clear All Filters
-          </Button>
+  const hasFilters = searchText.trim() || statusFilter !== 'all' || typeFilter !== 'all';
+  const clearFilters = () => { setSearchText(''); setStatusFilter('all'); setTypeFilter('all'); };
+
+  const requestForm = (
+    <RequestPanel title="New leave application" padded>
+      <Form className="student-request-form" form={form} layout="vertical" onFinish={onFinish} initialValues={{ leave_type: 'casual' }}>
+        <div className="grid gap-x-4 sm:grid-cols-2">
+          <Form.Item name="leave_type" label="Category" rules={[{ required: true }]}>
+            <Select>
+              <Option value="casual">Casual Leave</Option>
+              <Option value="sick">Sick/Medical</Option>
+              <Option value="emergency">Emergency Leave</Option>
+              <Option value="vacation">Semester Break</Option>
+              <Option value="other">Other</Option>
+            </Select>
+          </Form.Item>
+          <Form.Item name="dates" label="Leave dates" rules={[{ required: true }]}>
+            <DatePicker.RangePicker className="w-full" disabledDate={date => date && date < moment().startOf('day')} />
+          </Form.Item>
+        </div>
+        <Form.Item name="reason" label="Reason" rules={[{ required: true, whitespace: true }]}>
+          <TextArea rows={4} placeholder="Where are you going and why?" />
+        </Form.Item>
+        <div className="mb-4">
+          <label className="block text-sm font-medium mb-1">Supporting document (optional unless required by hostel policy — PDF/PNG/JPEG, max 5 MB)</label>
+          <input type="file" accept="application/pdf,image/png,image/jpeg" onChange={e => setLeaveFile(e.target.files?.[0] || null)} />
+        </div>
+        {leaveRules && (leaveRules.require_parent_approval || leaveRules.require_tutor_approval) && (
+          <div className="mb-4 text-xs text-slate-600">
+            Hostel approval chain: {[leaveRules.require_parent_approval && 'Parent', leaveRules.require_tutor_approval && 'Tutor', 'Warden'].filter(Boolean).join(' → ')}
+          </div>
         )}
-      </Empty>
-    </div>
+        <Button permissionAction="create" type="primary" htmlType="submit" loading={submitting}>Submit application</Button>
+      </Form>
+    </RequestPanel>
+  );
+
+  const requestHistory = (
+    <RequestPanel title="Leave history" count={loading ? undefined : filteredLeaves.length} filters={<>
+      <RequestSearch label="Search leave requests" placeholder="Reference, type, or reason" value={searchText} onChange={setSearchText} />
+      <Select aria-label="Leave status" value={statusFilter} onChange={setStatusFilter}>
+        <Option value="all">All statuses</Option>
+        <Option value="pending">Pending</Option>
+        <Option value="approved">Approved</Option>
+        <Option value="rejected">Rejected</Option>
+      </Select>
+      <Select aria-label="Leave type filter" value={typeFilter} onChange={setTypeFilter} options={[
+        { value: 'all', label: 'All leave types' },
+        ...Array.from(new Set(['casual', 'sick', 'emergency', 'vacation', 'other', ...leaves.map(row => row.leave_type).filter(Boolean)]))
+          .map(value => ({ value, label: leaveTypes[value] || value })),
+      ]} />
+      {hasFilters && <Button onClick={clearFilters}>Clear filters</Button>}
+      <Button icon={<RefreshCw size={16} />} onClick={fetchLeaves} loading={loading}>Refresh</Button>
+    </>}>
+      <Table columns={columns} dataSource={filteredLeaves} rowKey="id" loading={loading}
+        scroll={{ x: 700 }} pagination={requestPagination}
+        locale={{ emptyText: loading ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={hasFilters ? 'No leave requests match your filters.' : 'No leave requests yet.'} /> }}
+      />
+    </RequestPanel>
   );
 
   return (
     <ConfigProvider>
-      <div className="module-page p-8 bg-slate-50 min-h-screen space-y-6">
-        
-        {/* Header */}
-        <div className="module-page-header flex justify-between items-center">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-blue-600 rounded-control shadow-lg shadow-blue-100">
-              <Calendar className="text-white" size={24} />
-            </div>
-            <div>
-              <Title level={2} style={{ margin: 0 }}>Leave Management</Title>
-              <Text type="secondary">Submit absence requests and monitor approval lifecycle</Text>
-            </div>
-          </div>
-        </div>
-
-        <Row gutter={24}>
-          {/* Form Section */}
-          <Col lg={9} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface p-2 sticky top-8">
-              <Title level={4} className="mb-6 flex items-center gap-2">
-                <FileText size={20} className="text-blue-600" /> New Application
-              </Title>
-              
-              <Form form={form} layout="vertical" onFinish={onFinish} initialValues={{ leave_type: 'casual' }}>
-                <Form.Item name="leave_type" label="Category" rules={[{ required: true }]}>
-                  <Select className="h-11 rounded-control">
-                    <Option value="casual">Casual Leave</Option>
-                    <Option value="sick">Sick/Medical</Option>
-                    <Option value="emergency">Emergency</Option>
-                    <Option value="vacation">Semester Break</Option>
-                  </Select>
-                </Form.Item>
-
-                <Form.Item name="dates" label="Duration Range" rules={[{ required: true }]}>
-                  <DatePicker.RangePicker className="w-full h-11 rounded-control" disabledDate={c => c && c < moment().startOf('day')} />
-                </Form.Item>
-
-                <Form.Item name="reason" label="Detailed Reason" rules={[{ required: true, min: 10 }]}>
-                  <TextArea rows={4} placeholder="Where are you going and why?" className="rounded-control" />
-                </Form.Item>
-
-                <Divider className="my-6" />
-                
-                <Button permissionAction="create" 
-                  type="primary" 
-                  htmlType="submit" 
-                  block 
-                  size="large" 
-                  loading={submitting} 
-                  icon={<Send size={18} />}
-                  className="h-14 rounded-control shadow-lg shadow-blue-100 font-bold"
-                >
-                  Submit Application
-                </Button>
-              </Form>
-            </Card>
-          </Col>
-
-          {/* List Section */}
-          <Col lg={15} xs={24} className="space-y-6">
-            <Card className="border-none shadow-sm rounded-surface">
-              <div className="flex flex-wrap gap-4 items-center">
-                <div className="flex items-center gap-3 bg-slate-50 p-2 px-4 rounded-control border border-slate-100 flex-1 focus-within:border-blue-300 transition-all">
-                  <Search size={18} className="text-slate-300" />
-                  <Input 
-                    placeholder="Live search by reason..." 
-                    bordered={false} 
-                    value={searchText} 
-                    onChange={e => setSearchText(e.target.value)} 
-                  />
-                </div>
-                <Select aria-label="Leave status" value={statusFilter} onChange={setStatusFilter} className="w-40 h-10">
-                  <Option value="all">All Status</Option>
-                  <Option value="pending">Pending</Option>
-                  <Option value="approved">Approved</Option>
-                  <Option value="rejected">Rejected</Option>
-                </Select>
-                <Button icon={<RefreshCw size={16}/>} onClick={fetchLeaves} className="rounded-control h-10" />
-              </div>
-            </Card>
-
-            {loading ? (
-              <LeaveSkeleton />
-            ) : filteredLeaves.length === 0 ? (
-              renderEmptyState()
-            ) : (
-              <Card className="border-none shadow-sm rounded-surface overflow-hidden" bodyStyle={{ padding: 0 }}>
-                <Table 
-                  columns={columns} 
-                  dataSource={filteredLeaves} 
-                  rowKey="id" 
-                  pagination={{ pageSize: 7 }} 
-                />
-              </Card>
-            )}
-          </Col>
-        </Row>
-
+      <StudentRequestPage title="My Leaves" description="Track your leave requests and submit a new application." defaultTab="history"
+        tabs={[
+          { key: 'request', label: 'New request', children: requestForm },
+          { key: 'history', label: 'Request history', children: requestHistory },
+        ]}>
         {/* Details Modal */}
         <Modal
-          title={<div className="flex items-center gap-2 text-blue-600"><ClipboardList size={20}/> Leave Dossier</div>}
+          title={selectedLeave ? `Leave request · LR-${selectedLeave.id}` : 'Leave request'}
           open={!!selectedLeave}
           onCancel={() => setSelectedLeave(null)}
           footer={<Button type="primary" onClick={() => setSelectedLeave(null)} className="rounded-control h-10 px-8">Close</Button>}
           className="rounded-surface"
         >
-          {selectedLeave && (
-            <div className="space-y-6 mt-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="bg-slate-50 p-4 rounded-surface border border-slate-100">
-                  <Text className="text-[10px] uppercase font-bold text-slate-400 block">From</Text>
-                  <Text strong>{moment(selectedLeave.from_date).format('LL')}</Text>
-                </div>
-                <div className="bg-slate-50 p-4 rounded-surface border border-slate-100">
-                  <Text className="text-[10px] uppercase font-bold text-slate-400 block">To</Text>
-                  <Text strong>{moment(selectedLeave.to_date).format('LL')}</Text>
-                </div>
-              </div>
-              
-              <div>
-                <Text className="text-[10px] uppercase font-bold text-slate-400 block mb-2 px-1">Applicant's Reason</Text>
-                <div className="bg-blue-50/50 p-4 rounded-surface border border-blue-100 italic text-slate-700">
-                  "{selectedLeave.reason}"
-                </div>
-              </div>
-
-              {(selectedLeave.remarks || selectedLeave.comment) && (
-                <div>
-                  <Text className="text-[10px] uppercase font-bold text-rose-400 block mb-2 px-1">Administrative Remarks</Text>
-                  <div className="bg-rose-50 p-4 rounded-surface border border-rose-100 text-rose-700">
-                    {selectedLeave.remarks || selectedLeave.comment}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {selectedLeave && <StudentApplicationDetails kind="leave" row={selectedLeave} student={studentProfile} />}
         </Modal>
-      </div>
+      </StudentRequestPage>
     </ConfigProvider>
   );
 };

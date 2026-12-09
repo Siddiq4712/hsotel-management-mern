@@ -1,41 +1,142 @@
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  Skeleton, Card, Avatar, Typography, Row, Col, Select, List, Table,
+  Skeleton, Card, Avatar, Typography, Select, List, Table,
   Tag, Progress, Badge, Tabs, Button, Input, Form, message,
-  ConfigProvider, theme, Space, Statistic, Divider
+  Space, Popconfirm
 } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import {
-  User, Building, Calendar, IndianRupee, Mail,
-  Bell, FileText, Lock, Clock, LogOut, CheckCircle
+  User, Building, CalendarCheck, DoorOpen, ChevronRight, IndianRupee,
+  Bell, FileText, LogOut, ShieldCheck, Settings, MapPin
 } from 'lucide-react';
 import { parentAPI, authAPI } from '../../services/api';
+import { WorkflowStepsTags } from '../common/WorkflowStageBadge';
+import { categoryInfo, reductionStatus } from '../../utils/reductionOptions';
 import { useAuth } from '../../context/AuthContext';
+import { usePermissions } from '../../context/PermissionContext';
 import moment from 'moment';
+import './ParentDashboard.css';
 
-const { Title, Text, Paragraph } = Typography;
+const { Title, Text } = Typography;
 const { Option } = Select;
+const rupees = new Intl.NumberFormat('en-IN', {
+  style: 'currency', currency: 'INR', maximumFractionDigits: 2
+});
+
+function requestNeedsConsent(row) {
+  const parentStep = row.ApprovalSteps?.find(step => step.stage === 'parent');
+  return parentStep?.status === 'pending' && (row.awaiting_stages || []).includes('parent');
+}
+
+function outpassNeedsConsent(row) {
+  const parentStep = row.ApprovalSteps?.find(step => step.stage === 'parent');
+  return !row.ParentDecision && ['pending', 'approved'].includes(row.status) &&
+    (parentStep ? requestNeedsConsent(row) : row.Hostel?.parent_approval_required);
+}
+
+function OutpassVisitDetails({ outpass }) {
+  return (
+    <dl className="parent-visit-details">
+      <div><dt>Purpose of visit</dt><dd>{outpass.purpose?.trim() || 'Not recorded'}</dd></div>
+      <div><dt>Destination</dt><dd>{outpass.destination?.trim() || 'Not recorded'}</dd></div>
+    </dl>
+  );
+}
 
 const ParentDashboard = () => {
   const { logout } = useAuth();
+  const { can } = usePermissions();
   const [students, setStudents] = useState([]);
   const [selectedStudentId, setSelectedStudentId] = useState(null);
   const [record, setRecord] = useState(null);
   const [studentError, setStudentError] = useState('');
   const [studentsLoading, setStudentsLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [recordsTab, setRecordsTab] = useState('outpass');
+  const recordsRef = useRef(null);
   const currentRecord = record?.id === selectedStudentId ? record : null;
   const dashboardData = currentRecord?.data;
+  const student = dashboardData?.student;
+  const room = dashboardData?.room;
+  const activeOutpass = dashboardData?.outpasses.find(outpass => outpass.status === 'outside');
+  const attendance = dashboardData?.attendanceSummary;
+  const attendancePercent = attendance?.total ? Math.round(attendance.present / attendance.total * 100) : 0;
+  const pendingFees = dashboardData?.fees.filter(fee => fee.status !== 'paid')
+    .reduce((sum, fee) => sum + Number(fee.amount), 0);
+  const pendingMess = dashboardData?.messBills.filter(bill => bill.status !== 'paid')
+    .reduce((sum, bill) => sum + Number(bill.total_amount), 0);
+  const consentGroups = dashboardData ? [
+    ['outpass', 'Outpasses', dashboardData.outpasses.filter(outpassNeedsConsent).length],
+    ['leave', 'Leave requests', dashboardData.leaves.filter(requestNeedsConsent).length],
+    ['reduction', 'Mess reductions', (dashboardData.dayReductions || []).filter(requestNeedsConsent).length],
+  ].filter(([, , count]) => count > 0) : [];
+
+  const showRecords = tab => {
+    setRecordsTab(tab);
+    recordsRef.current?.focus();
+  };
 
   // Notifications
   const [notifications, setNotifications] = useState([]);
+  const unreadCount = notifications.filter(item => item.status === 'unread').length;
 
   // Self Profile & Password State
   const [profileForm] = Form.useForm();
   const [passwordForm] = Form.useForm();
   const [profileLoading, setProfileLoading] = useState(false);
   const [passwordLoading, setPasswordLoading] = useState(false);
+  const [consentSaving, setConsentSaving] = useState(null);
+
+  const decideOutpass = async (id, decision) => {
+    setConsentSaving(`outpass-${id}`);
+    try {
+      await parentAPI.decideOutpass(id, decision);
+      message.success('Parent decision recorded.');
+      setRevision(value => value + 1);
+    } catch (error) {
+      message.error(error.message || 'Could not save your decision.');
+    } finally {
+      setConsentSaving(null);
+    }
+  };
+
+  const decideLeave = async (id, decision) => {
+    setConsentSaving(`leave-${id}`);
+    try {
+      await parentAPI.decideLeave(id, decision);
+      message.success('Leave consent recorded.');
+      setRevision(value => value + 1);
+    } catch (error) {
+      message.error(error.response?.data?.message || error.message || 'Could not save your decision.');
+    } finally {
+      setConsentSaving(null);
+    }
+  };
+
+  const decideReduction = async (id, decision) => {
+    setConsentSaving(`reduction-${id}`);
+    try {
+      await parentAPI.decideReduction(id, decision);
+      message.success('Mess reduction consent recorded.');
+      setRevision(value => value + 1);
+    } catch (error) {
+      message.error(error.response?.data?.message || error.message || 'Could not save your decision.');
+    } finally {
+      setConsentSaving(null);
+    }
+  };
+
+  const openParentDocument = async (kind, id) => {
+    try {
+      const res = kind === 'leave' ? await parentAPI.leaveDocument(id) : await parentAPI.reductionDocument(id);
+      const url = URL.createObjectURL(res.data);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      message.error(error.message || 'Unable to open document.');
+    }
+  };
 
   const fetchStudents = async () => {
     setStudentsLoading(true);
@@ -146,142 +247,136 @@ const ParentDashboard = () => {
   ];
 
   return (
-    <ConfigProvider>
-      <div className="module-page p-8 bg-slate-50 min-h-screen">
+      <div className="module-page parent-dashboard">
 
         <WorkspacePageHeader title="Parent Dashboard" description="View records for your linked residents." icon={User}>
               <Select
                 aria-label="Linked resident"
                 loading={studentsLoading}
                 value={selectedStudentId ?? undefined}
-                onChange={setSelectedStudentId}
-                className="flex-1 h-11"
-                placeholder="Select Student"
+                onChange={id => { setSelectedStudentId(id); setRecordsTab('outpass'); }}
+                className="parent-student-select"
+                placeholder="Select student"
+                disabled={!students.length}
               >
                 {students.map(s => (
                   <Option key={s.userId} value={s.userId}>{s.userName} ({s.roll_number})</Option>
                 ))}
               </Select>
-              <Button icon={<LogOut size={16} />} onClick={logout} danger className="h-11 rounded-control flex items-center justify-center gap-2 font-semibold">
-                Sign Out
+              <Button icon={<LogOut size={16} />} onClick={logout} className="parent-sign-out">
+                Sign out
               </Button>
         </WorkspacePageHeader>
 
-        <Row gutter={[24, 24]}>
-          {/* LEFT SIDE COLUMN */}
-          <Col lg={17} md={24} xs={24} className="space-y-6">
-
+        <div className="parent-overview">
             {studentError && <Alert type="error" showIcon title={studentError} action={<Button onClick={fetchStudents}>Retry</Button>} />}
             {!studentsLoading && !studentError && !students.length && <Alert type="info" title="No residents are linked to this account." />}
-            {selectedStudentId && !currentRecord && <Card aria-label="Loading resident records"><Skeleton active /></Card>}
+            {(studentsLoading || (selectedStudentId && !currentRecord)) && <Card aria-label="Loading resident records"><Skeleton active /></Card>}
             {currentRecord?.error && <Alert type="error" showIcon title={currentRecord.error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} />}
-            {/* Student profile Summary Card */}
-            {dashboardData && (
-              <Card className="border-none shadow-sm rounded-surface p-6 bg-white overflow-hidden relative">
-                <div className="absolute top-0 left-0 w-2 h-full bg-blue-600" />
-                <div className="flex flex-col sm:flex-row sm:items-center gap-6">
+            {dashboardData && <>
+              <section className="parent-resident" aria-label="Selected resident">
+                <div className="parent-resident-identity">
                   <Avatar
-                    src={dashboardData.student?.profile_picture}
-                    size={80}
+                    src={student?.profile_picture}
+                    size={64}
                     icon={<User />}
-                    className="border-2 border-slate-100 shadow-sm shrink-0"
+                    className="parent-avatar"
                   />
-                  <div className="flex-1 space-y-2">
-                    <Title level={4} style={{ margin: 0, fontWeight: 700 }}>{dashboardData.student?.userName}</Title>
-                    <div className="flex flex-wrap gap-y-1 gap-x-4 text-sm text-slate-500">
-                      <Text type="secondary">Roll No: <Text className="font-semibold text-slate-700">{dashboardData.student?.roll_number}</Text></Text>
-                      <Text type="secondary">•</Text>
-                      <Text type="secondary">Email: <Text className="font-semibold text-slate-700">{dashboardData.student?.userMail}</Text></Text>
-                    </div>
-                  </div>
-                  <div className="sm:border-l border-slate-100 sm:pl-6 shrink-0 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <Building size={16} className="text-blue-500" />
-                      <Text strong className="text-slate-800">{dashboardData.student?.Hostel?.name || 'Assigned Hostel'}</Text>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Calendar size={16} className="text-indigo-500" />
-                      <Text className="text-slate-700">Room: {dashboardData.room ? `${dashboardData.room.room_number} (Floor ${dashboardData.room.floor})` : 'Not Assigned'}</Text>
+                  <div>
+                    <h2>{student?.userName}</h2>
+                    <div className="parent-resident-meta">
+                      {student?.roll_number && <span>Roll no. {student.roll_number}</span>}
+                      {student?.userMail && <span>{student.userMail}</span>}
                     </div>
                   </div>
                 </div>
-              </Card>
-            )}
+                <div className="parent-resident-location">
+                  <span><Building size={16} aria-hidden="true" />{student?.Hostel?.name || 'Hostel unassigned'}</span>
+                  <span><DoorOpen size={16} aria-hidden="true" />{room ? `Room ${room.room_number}${room.floor != null ? ` · Floor ${room.floor}` : ''}` : 'Room unassigned'}</span>
+                </div>
+              </section>
 
-            {/* Attendance & Finance Stats Grid */}
+              {activeOutpass && <section className="parent-active-outpass" aria-labelledby="parent-active-outpass">
+                <div className="parent-active-outpass-heading">
+                  <h3 id="parent-active-outpass"><MapPin size={18} aria-hidden="true" />Active outpass</h3>
+                  {activeOutpass.to_date && <span>Expected return {moment(activeOutpass.to_date).format('lll')}</span>}
+                </div>
+                <OutpassVisitDetails outpass={activeOutpass} />
+              </section>}
+
+              {consentGroups.length > 0 && <section className="parent-consent" aria-label="Pending consent">
+                <ShieldCheck size={21} aria-hidden="true" />
+                <h3>{can('parent-portal', 'edit') ? 'Waiting for your consent' : 'Awaiting parent consent'}</h3>
+                <div className="parent-consent-links">
+                  {consentGroups.map(([key, label, count]) =>
+                    <Button key={key} onClick={() => showRecords(key)}>{label} ({count})<ChevronRight size={15} aria-hidden="true" /></Button>
+                  )}
+                </div>
+              </section>}
+
+              <div className="parent-metrics">
+                <section className="parent-metric" aria-label="Attendance summary">
+                  <h3><CalendarCheck size={18} aria-hidden="true" />Attendance</h3>
+                  <div className="parent-attendance">
+                    {attendance?.total > 0 && <Progress type="circle" percent={attendancePercent} size={60} strokeColor="#285ae8" aria-label={`${attendancePercent}% present`} />}
+                    {attendance?.total > 0 ? <div className="parent-attendance-counts">
+                      <strong>{attendance.total} recorded days</strong>
+                      <span>{attendance.present} present · {attendance.absent} absent{attendance.od > 0 && ` · ${attendance.od} on duty`}</span>
+                    </div> : <span>No attendance recorded yet.</span>}
+                  </div>
+                </section>
+                {[
+                  ['fees', 'Pending hostel fees', pendingFees],
+                  ['mess', 'Pending mess bills', pendingMess],
+                ].map(([key, label, amount]) => <section key={key} className="parent-metric" aria-label={label}>
+                  <h3><IndianRupee size={18} aria-hidden="true" />{label}</h3>
+                  <strong className="parent-amount">{rupees.format(amount)}</strong>
+                  <button type="button" className="parent-records-link" onClick={() => showRecords(key)}>
+                    {key === 'fees' ? 'View hostel fees' : 'View mess bills'}<ChevronRight size={15} aria-hidden="true" />
+                  </button>
+                </section>)}
+              </div>
+            </>}
+        </div>
+
+        <div className={`parent-columns${dashboardData ? '' : ' parent-columns-without-records'}`}>
             {dashboardData && (
-              <Row gutter={[24, 24]}>
-                <Col md={12} xs={24}>
-                  <Card className="border-none shadow-sm rounded-surface p-6 bg-white h-full flex flex-col justify-between">
-                    <Title level={5} className="mb-4 flex items-center gap-2">
-                      <Calendar size={18} className="text-blue-600" />
-                      Attendance Summary
-                    </Title>
-                    <div className="flex items-center justify-between gap-6 mt-2">
-                      <Progress
-                        type="circle"
-                        percent={dashboardData.attendanceSummary.total ? Math.round((dashboardData.attendanceSummary.present / dashboardData.attendanceSummary.total) * 100) : 0}
-                        width={84}
-                        strokeColor="#3b82f6"
-                      />
-                      <div className="flex-1 space-y-2">
-                        <div className="flex justify-between text-sm">
-                          <Text type="secondary">Total Days:</Text>
-                          <Text strong className="text-slate-700">{dashboardData.attendanceSummary.total}</Text>
-                        </div>
-                        <div className="flex justify-between text-sm">
-                          <Text type="secondary">Present:</Text>
-                          <Text strong className="text-emerald-600">{dashboardData.attendanceSummary.present}</Text>
-                        </div>
-                        <div className="flex justify-between text-sm">
-                          <Text type="secondary">Absent:</Text>
-                          <Text strong className="text-rose-600">{dashboardData.attendanceSummary.absent}</Text>
-                        </div>
-                      </div>
-                    </div>
-                  </Card>
-                </Col>
-
-                <Col md={12} xs={24}>
-                  <Card className="border-none shadow-sm rounded-surface p-6 bg-white h-full flex flex-col justify-between">
-                    <Title level={5} className="mb-4 flex items-center gap-2">
-                      <IndianRupee size={18} className="text-blue-600" />
-                      Financial Standing
-                    </Title>
-                    <div className="space-y-3 mt-2">
-                      <div className="flex justify-between items-center p-3 bg-slate-50 rounded-surface border border-slate-100">
-                        <Text className="text-slate-500 font-medium">Pending Hostel Fees:</Text>
-                        <Text className="text-rose-600 font-bold text-lg">
-                          ₹{dashboardData.fees.filter(f => f.status !== 'paid').reduce((sum, f) => sum + parseFloat(f.amount), 0).toFixed(2)}
-                        </Text>
-                      </div>
-                      <div className="flex justify-between items-center p-3 bg-slate-50 rounded-surface border border-slate-100">
-                        <Text className="text-slate-500 font-medium">Pending Mess Bills:</Text>
-                        <Text className="text-rose-600 font-bold text-lg">
-                          ₹{dashboardData.messBills.filter(b => b.status !== 'paid').reduce((sum, b) => sum + parseFloat(b.total_amount), 0).toFixed(2)}
-                        </Text>
-                      </div>
-                    </div>
-                  </Card>
-                </Col>
-              </Row>
-            )}
-
-            {/* Main Tabs Data Section */}
-            {dashboardData && (
-              <Card className="border-none shadow-sm rounded-surface p-6 bg-white">
-                <Tabs defaultActiveKey="outpass" items={[
+              <section className="workspace-data-panel parent-records" aria-labelledby="parent-records-heading" tabIndex={-1} ref={recordsRef}>
+                <div className="parent-records-heading">
+                  <Title level={3} id="parent-records-heading">Resident records</Title>
+                </div>
+                <Tabs className="workspace-data-tabs" activeKey={recordsTab} onChange={setRecordsTab} items={[
                   {
                     key: 'outpass',
                     label: 'Outpass Log',
                     children: (
                       <Table
-                        scroll={{ x: 640 }}
+                        scroll={{ x: 720 }}
                         dataSource={dashboardData.outpasses}
                         columns={[
-                          { title: 'Outpass Scope', key: 'dest', render: (_, r) => <Space direction="vertical" size={0}><Text strong className="text-slate-700">{r.purpose}</Text><Text type="secondary" className="text-xs">To: {r.destination}</Text></Space> },
-                          { title: 'Expect Return', dataIndex: 'to_date', key: 'to', render: (d) => moment(d).format('lll') },
-                          { title: 'Status', dataIndex: 'status', key: 'status', render: (s) => getStatusTag(s) }
+                          { title: 'Visit details', key: 'visit', width: 208, render: (_, row) => <OutpassVisitDetails outpass={row} /> },
+                          { title: 'Expected return', dataIndex: 'to_date', key: 'to', render: (d) => moment(d).format('lll') },
+                          { title: 'Status', dataIndex: 'status', key: 'status', render: (s, row) => <Space direction="vertical" size={4}>{getStatusTag(s)}<WorkflowStepsTags steps={row.ApprovalSteps} /></Space> },
+                          { title: 'Parent consent', key: 'consent', render: (_, row) => {
+                            const parentStep = row.ApprovalSteps?.find(s => s.stage === 'parent');
+                            if (parentStep && parentStep.status !== 'pending') {
+                              return parentStep.status === 'approved' ? 'Approved' : parentStep.status === 'skipped_override' ? 'Overridden' : 'Declined';
+                            }
+                            if (row.ParentDecision) return row.ParentDecision.decision === 'approved' ? 'Approved' : 'Declined';
+                            if (!outpassNeedsConsent(row)) {
+                              return parentStep ? 'Waiting earlier stage' : '—';
+                            }
+                            if (!can('parent-portal', 'edit')) return 'Awaiting consent';
+                            const visitDetails = <OutpassVisitDetails outpass={row} />;
+                            return <Space>
+                              <Popconfirm title="Give consent for this outpass?" description={visitDetails} onConfirm={() => decideOutpass(row.id, 'approved')}>
+                                <Button size="small" disabled={consentSaving !== null}>Give consent</Button>
+                              </Popconfirm>
+                              <Popconfirm title="Decline this outpass?" description={visitDetails} onConfirm={() => decideOutpass(row.id, 'declined')}>
+                                <Button size="small" danger disabled={consentSaving !== null}>Decline</Button>
+                              </Popconfirm>
+                            </Space>;
+                          } }
                         ]}
                         rowKey="id"
                         pagination={{ pageSize: 5 }}
@@ -293,12 +388,59 @@ const ParentDashboard = () => {
                     label: 'Leave Requests',
                     children: (
                       <Table
-                        scroll={{ x: 560 }}
+                        scroll={{ x: 640 }}
                         dataSource={dashboardData.leaves}
                         columns={[
-                          { title: 'Leave Reason', key: 'scope', render: (_, r) => <Space direction="vertical" size={0}><Text strong className="text-slate-700 capitalize">{r.leave_type}</Text><Text type="secondary" className="text-xs">{r.reason}</Text></Space> },
+                          { title: 'Leave Reason', key: 'scope', render: (_, r) => <Space direction="vertical" size={0}><Text strong className="text-slate-700 capitalize">{r.leave_type}</Text><Text type="secondary" className="text-xs">{r.reason}</Text>{r.document && <Button type="link" size="small" className="px-0" onClick={() => openParentDocument('leave', r.id)}>View {r.document.name}</Button>}</Space> },
                           { title: 'Period', key: 'period', render: (_, r) => `${moment(r.from_date).format('ll')} - ${moment(r.to_date).format('ll')}` },
-                          { title: 'Status', dataIndex: 'status', key: 'status', render: (s) => <Tag color={s === 'approved' ? 'green' : s === 'pending' ? 'gold' : 'red'} className="border-none font-semibold px-2 py-0.5 rounded-full">{s.toUpperCase()}</Tag> }
+                          { title: 'Status', dataIndex: 'status', key: 'status', render: (s, r) => <Space direction="vertical" size={4}><Tag color={s === 'approved' ? 'green' : s.startsWith('pending') ? 'gold' : 'red'} className="border-none font-semibold px-2 py-0.5 rounded-full">{s.replaceAll('_', ' ').toUpperCase()}</Tag><WorkflowStepsTags steps={r.ApprovalSteps} /></Space> },
+                          { title: 'Parent consent', key: 'consent', render: (_, row) => {
+                            const parentStep = row.ApprovalSteps?.find(s => s.stage === 'parent');
+                            if (!parentStep) return '—';
+                            if (parentStep.status !== 'pending') return parentStep.status === 'approved' ? 'Approved' : parentStep.status === 'skipped_override' ? 'Overridden' : 'Declined';
+                            if (!requestNeedsConsent(row)) return 'Waiting earlier stage';
+                            if (!can('parent-portal', 'edit')) return 'Awaiting consent';
+                            return <Space>
+                              <Popconfirm title="Give consent for this leave?" onConfirm={() => decideLeave(row.id, 'approved')}>
+                                <Button size="small" disabled={consentSaving !== null}>Give consent</Button>
+                              </Popconfirm>
+                              <Popconfirm title="Decline this leave?" onConfirm={() => decideLeave(row.id, 'declined')}>
+                                <Button size="small" danger disabled={consentSaving !== null}>Decline</Button>
+                              </Popconfirm>
+                            </Space>;
+                          } }
+                        ]}
+                        rowKey="id"
+                        pagination={{ pageSize: 5 }}
+                      />
+                    )
+                  },
+                  {
+                    key: 'reduction',
+                    label: 'Mess Reductions',
+                    children: (
+                      <Table
+                        scroll={{ x: 640 }}
+                        dataSource={dashboardData.dayReductions || []}
+                        columns={[
+                          { title: 'Category & Reason', key: 'cat', render: (_, r) => <Space direction="vertical" size={0}><Text strong className="text-slate-700">{categoryInfo(r.category)?.label || r.category}</Text><Text type="secondary" className="text-xs">{r.reason}</Text>{r.document && <Button type="link" size="small" className="px-0" onClick={() => openParentDocument('reduction', r.id)}>View {r.document.name}</Button>}</Space> },
+                          { title: 'Period', key: 'period', render: (_, r) => `${r.from_date} → ${r.to_date}` },
+                          { title: 'Status', dataIndex: 'status', key: 'status', render: (_, r) => <Space direction="vertical" size={4}><Tag color={r.status?.startsWith('approved') ? 'green' : r.status === 'pending_admin' ? 'gold' : 'red'}>{reductionStatus(r)}</Tag><WorkflowStepsTags steps={r.ApprovalSteps} /></Space> },
+                          { title: 'Parent consent', key: 'consent', render: (_, row) => {
+                            const parentStep = row.ApprovalSteps?.find(s => s.stage === 'parent');
+                            if (!parentStep) return '—';
+                            if (parentStep.status !== 'pending') return parentStep.status === 'approved' ? 'Approved' : parentStep.status === 'skipped_override' ? 'Overridden' : 'Declined';
+                            if (!requestNeedsConsent(row)) return 'Waiting earlier stage';
+                            if (!can('parent-portal', 'edit')) return 'Awaiting consent';
+                            return <Space>
+                              <Popconfirm title="Give consent for this reduction?" onConfirm={() => decideReduction(row.id, 'approved')}>
+                                <Button size="small" disabled={consentSaving !== null}>Give consent</Button>
+                              </Popconfirm>
+                              <Popconfirm title="Decline this reduction?" onConfirm={() => decideReduction(row.id, 'declined')}>
+                                <Button size="small" danger disabled={consentSaving !== null}>Decline</Button>
+                              </Popconfirm>
+                            </Space>;
+                          } }
                         ]}
                         rowKey="id"
                         pagination={{ pageSize: 5 }}
@@ -316,51 +458,28 @@ const ParentDashboard = () => {
                     children: <Table scroll={{ x: 540 }} dataSource={dashboardData.messBills} columns={billColumns} rowKey="id" pagination={{ pageSize: 5 }} />
                   }
                 ]} />
-              </Card>
+              </section>
             )}
 
-          </Col>
-
-          {/* RIGHT SIDE COLUMN */}
-          <Col lg={7} md={24} xs={24} className="space-y-6">
-
-            {/* Notices Panel */}
-            <Card className="border-none shadow-sm rounded-surface p-6 bg-white">
-              <Title level={5} className="mb-4 flex items-center gap-2">
-                <FileText size={18} className="text-blue-600" />
-                Hostel Announcements
-              </Title>
-              <List
-                dataSource={dashboardData?.notices || []}
-                renderItem={item => (
-                  <List.Item className="flex flex-col items-start pb-4 border-b border-slate-50 last:border-none">
-                    <Text strong className="text-slate-800 text-sm">{item.title}</Text>
-                    <Text type="secondary" className="text-xs mt-1 leading-relaxed">{item.content}</Text>
-                    <Text type="secondary" className="text-[10px] mt-2 block w-full text-right">{moment(item.createdAt).format('ll')}</Text>
-                  </List.Item>
-                )}
-                locale={{ emptyText: 'No announcements posted.' }}
-              />
-            </Card>
+          <aside className="parent-sidebar" aria-label="Updates and account">
 
             {/* In-app Notifications Panel */}
-            <Card className="border-none shadow-sm rounded-surface p-6 bg-white">
-              <Title level={5} className="mb-4 flex items-center gap-2">
-                <Bell size={18} className="text-blue-600" />
-                Live Notification Feed
+            <Card className="parent-panel">
+              <Title level={3} className="parent-panel-title">
+                <Bell size={18} aria-hidden="true" />
+                Alerts
+                {unreadCount > 0 && <span className="parent-unread-count" aria-live="polite">{unreadCount} unread</span>}
               </Title>
               <List
                 dataSource={notifications}
                 renderItem={item => (
                   <List.Item
-                    className="flex justify-between items-center py-3 border-b border-slate-50 last:border-none"
-                    actions={[
-                      item.status === 'unread' && (
-                        <Button type="link" size="small" onClick={() => handleMarkAsRead(item.id)} className="px-0">
+                    className={item.status === 'unread' ? 'parent-alert parent-alert-unread' : 'parent-alert'}
+                    actions={item.status === 'unread' ? [
+                        <Button key="read" type="link" size="small" onClick={() => handleMarkAsRead(item.id)} className="px-0">
                           Mark read
                         </Button>
-                      )
-                    ]}
+                    ] : undefined}
                   >
                     <List.Item.Meta
                       title={
@@ -377,8 +496,27 @@ const ParentDashboard = () => {
               />
             </Card>
 
+            <Card className="parent-panel">
+              <Title level={3} className="parent-panel-title">
+                <FileText size={18} aria-hidden="true" />
+                Hostel notices
+              </Title>
+              <List
+                dataSource={dashboardData?.notices || []}
+                renderItem={item => (
+                  <List.Item className="parent-notice">
+                    <Text strong className="text-slate-800 text-sm">{item.title}</Text>
+                    <Text type="secondary">{item.content}</Text>
+                    <Text type="secondary" className="parent-date">{moment(item.createdAt).format('ll')}</Text>
+                  </List.Item>
+                )}
+                locale={{ emptyText: dashboardData ? 'No notices posted.' : 'Resident records are required to show hostel notices.' }}
+              />
+            </Card>
+
             {/* Profile & Settings Self-Service */}
-            <Card className="border-none shadow-sm rounded-surface p-6 bg-white">
+            <Card className="parent-panel">
+              <Title level={3} className="parent-panel-title"><Settings size={18} aria-hidden="true" />Account settings</Title>
               <Tabs defaultActiveKey="profile" size="small" items={[
                 {
                   key: 'profile',
@@ -420,10 +558,9 @@ const ParentDashboard = () => {
               ]} />
             </Card>
 
-          </Col>
-        </Row>
+          </aside>
+        </div>
       </div>
-    </ConfigProvider>
   );
 };
 

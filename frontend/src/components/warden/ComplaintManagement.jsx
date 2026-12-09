@@ -1,6 +1,7 @@
 import RequestQueue, { filterRequests, requestPagination, RequestSearch } from '../common/RequestQueue';
 import RequestActions from '../common/RequestActions';
 import RequestReviewDialog from '../common/RequestReviewDialog';
+import ComplaintPhotos from '../common/ComplaintPhotos';
 import { useScopeDraft, useWorkspaceScope } from '../common/WorkspaceScope';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../context/PermissionContext';
@@ -177,7 +178,13 @@ const ComplaintManagement = () => {
               <div><strong className="request-review-label">{selectedComplaint.subject}</strong>
                 <p className="request-review-note">{selectedComplaint.description}</p>
               </div>
-              {selectedComplaint.resolution && <div><strong className="request-review-label">Resolution</strong><p className="request-review-note">{selectedComplaint.resolution}</p></div>}
+              {Array.isArray(selectedComplaint.photos) && selectedComplaint.photos.length > 0 && (
+                <div>
+                  <strong className="request-review-label">Attached photos</strong>
+                  <div className="mt-1"><ComplaintPhotos role="warden" complaint={selectedComplaint} /></div>
+                </div>
+              )}
+{selectedComplaint.resolution && <div><strong className="request-review-label">Resolution</strong><p className="request-review-note">{selectedComplaint.resolution}</p></div>}
               {availableActions.length > 0 && <div>
                 <label htmlFor="complaint-action">Action</label>
                 <Select id="complaint-action" className="w-full" placeholder="Choose an action" options={availableActions}

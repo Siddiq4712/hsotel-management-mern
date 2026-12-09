@@ -5,9 +5,18 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { Op } from 'sequelize';
-import { sequelize, User, Hostel, Attendance, DayReductionRequest, ReductionDay, ReductionDecision, MessBill, DailyRateLog, Enrollment } from '../models/index.js';
+import { sequelize, User, Hostel, Attendance, DayReductionRequest, ReductionDay, ReductionDecision, MessBill, DailyRateLog, Enrollment, ParentStudent, WorkflowApprovalStep } from '../models/index.js';
 import { REDUCTION_CATEGORIES, APPROVED_REDUCTION_STATUSES, canReviewReduction, dateOnly, errorWithStatus, reductionDates, validateReduction } from '../utils/reductionRules.js';
 import { getHistoricalBilling } from '../utils/historicalBilling.js';
+import { getHostelWorkflowSettings } from '../services/workflowSettingsService.js';
+import {
+  assertPreApprovalsSatisfied,
+  attachWorkflowSteps,
+  createWorkflowSteps,
+  dispatchStageNotifications,
+  notifyOverrideParties,
+} from '../services/workflowEngine.js';
+import { findTutorForRoll } from '../services/imsStudentRecords.js';
 
 const documentRoot = fileURLToPath(new URL('../private/reductions/', import.meta.url));
 const uploader = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 8 } }).single('document');
@@ -28,8 +37,73 @@ async function storeDocument(file) {
   return { key, name: path.basename(file.originalname).replace(/[\r\n]/g, '').slice(0, 180), mime: kind[1], size: bytes.length };
 }
 
-function readAllowed(user, request) {
-  return canReviewReduction(user, request) || (normalizeRole(user.role) === 'student' && Number(user.userId) === Number(request.student_id));
+async function readAllowed(user, request) {
+  if (canReviewReduction(user, request)) return true;
+  if (normalizeRole(user.role) === 'student' && Number(user.userId) === Number(request.student_id)) return true;
+  if (normalizeRole(user.role) === 'parent') {
+    return Boolean(await ParentStudent.findOne({ where: { parent_id: user.userId, student_id: request.student_id } }));
+  }
+  if (normalizeRole(user.role) === 'tutor') {
+    const student = await User.findByPk(request.student_id, { attributes: ['roll_number'] });
+    const tutor = student?.roll_number ? await findTutorForRoll(student.roll_number, false).catch(() => null) : null;
+    return Boolean(tutor?.email && tutor.email.trim().toLowerCase() === String(user.userMail || '').trim().toLowerCase());
+  }
+  return false;
+}
+
+async function enforceReductionPolicy(request, settings, transaction) {
+  const cfg = settings?.reduction || {};
+  const dates = reductionDates(request.from_date, request.to_date);
+  const minDays = Number(cfg.min_consecutive_days || 1);
+  if (dates.length < minDays) {
+    throw errorWithStatus(`Reduction requests in this hostel require at least ${minDays} consecutive day(s).`, 400);
+  }
+
+  const maxPerMonth = Number(cfg.max_days_per_month || 0);
+  if (maxPerMonth > 0) {
+    const existing = await DayReductionRequest.findAll({
+      where: {
+        student_id: request.student_id,
+        hostel_id: request.hostel_id,
+        workflow_version: 2,
+        ...(request.id ? { id: { [Op.ne]: request.id } } : {}),
+        status: { [Op.in]: [...APPROVED_REDUCTION_STATUSES, 'pending_admin', 'needs_correction'] },
+      },
+      attributes: ['from_date', 'to_date'],
+      transaction,
+    });
+    const countsByMonth = new Map();
+    const addDates = list => {
+      for (const d of list) {
+        const key = d.slice(0, 7);
+        countsByMonth.set(key, (countsByMonth.get(key) || 0) + 1);
+      }
+    };
+    addDates(dates);
+    for (const row of existing) {
+      addDates(reductionDates(row.from_date, row.to_date));
+    }
+    for (const [monthKey, count] of countsByMonth.entries()) {
+      if (count > maxPerMonth) {
+        throw errorWithStatus(`Monthly reduction cap (${maxPerMonth} days) exceeded for ${monthKey}.`, 400);
+      }
+    }
+  }
+
+  const cutoffDays = Number(cfg.billing_cutoff_days_before_month_end || 0);
+  if (cutoffDays > 0) {
+    const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+    const periods = new Set(dates.map(d => d.slice(0, 7)));
+    for (const period of periods) {
+      const [year, month] = period.split('-').map(Number);
+      const monthEndMs = Date.UTC(year, month, 0);
+      const daysUntilMonthEnd = Math.round((monthEndMs - todayMs) / 86400000);
+      if (daysUntilMonthEnd < cutoffDays) {
+        throw errorWithStatus(`Reduction requests for ${period} are closed within ${cutoffDays} day(s) of month end.`, 409);
+      }
+    }
+  }
 }
 function publicRequest(record) {
   const row = JSON.parse(JSON.stringify(record.get ? record.get({ plain: true }) : record));
@@ -77,16 +151,44 @@ export async function submitReduction(req, res) {
   try {
     const values = validateReduction(req.body);
     document = await storeDocument(req.file);
+    let postCommit = null;
     const record = await sequelize.transaction(async transaction => {
       const student = await studentLock(req.user.userId, transaction);
       if (!student.hostel_id) throw errorWithStatus('No hostel assigned.');
       const request = { ...values, student_id: student.userId, hostel_id: student.hostel_id };
+      const { configuration: settings, hostel_name: hostelName } = await getHostelWorkflowSettings(student.hostel_id, { transaction });
+      await enforceReductionPolicy(request, settings, transaction);
       await noOverlap(request, transaction, true);
       const result = await DayReductionRequest.create({ ...request, document, workflow_version: 2, status: 'pending_admin' }, { transaction });
       await decisionLog(result, req.user, 'submitted', null, transaction);
+      const workflow = await createWorkflowSteps({
+        entityType: 'reduction',
+        entityId: result.id,
+        hostelId: student.hostel_id,
+        student,
+        settings,
+        context: { category: values.category },
+        transaction,
+      });
+      postCommit = {
+        entityType: 'reduction',
+        entityId: result.id,
+        hostelName,
+        student,
+        steps: workflow.steps,
+        settings,
+        summaryLines: [
+          ['Category', REDUCTION_CATEGORIES[values.category]?.label || values.category],
+          ['From Date', values.from_date],
+          ['To Date', values.to_date],
+          ['Reason', values.reason],
+        ],
+      };
       return result;
     });
-    res.status(201).json({ success: true, data: publicRequest(record), message: 'Submitted for warden or admin approval.' });
+    if (postCommit) await dispatchStageNotifications(postCommit);
+    const enriched = await attachWorkflowSteps(publicRequest(record), 'reduction');
+    res.status(201).json({ success: true, data: enriched, message: 'Submitted for review.' });
   } catch (error) {
     if (document) await fs.unlink(path.join(documentRoot, document.key)).catch(() => {});
     res.status(error.status || 500).json({ success: false, message: error.message });
@@ -105,7 +207,7 @@ export async function listReductions(req, res) {
     } else throw errorWithStatus('Access denied.', 403);
     if (req.query.status && req.query.status !== 'all') {
       where.status = req.query.status === 'approved' ? { [Op.in]: APPROVED_REDUCTION_STATUSES }
-        : req.query.status === 'rejected' ? { [Op.in]: ['rejected_by_admin', 'rejected_by_warden'] } : req.query.status;
+        : req.query.status === 'rejected' ? { [Op.in]: ['rejected_by_admin', 'rejected_by_warden', 'rejected_by_parent', 'rejected_by_tutor'] } : req.query.status;
     }
     if (req.query.category && req.query.category !== 'all') where.category = req.query.category;
     if (req.query.from_date && req.query.to_date) {
@@ -118,14 +220,15 @@ export async function listReductions(req, res) {
       { model: User, as: 'WardenProcessor', attributes: ['userId', 'userName'] },
       { model: ReductionDecision, as: 'Decisions', attributes: { exclude: ['previous_values'] }, include: [{ model: User, as: 'Actor', attributes: ['userName'] }] }
     ], order: [['createdAt', 'DESC']] });
-    res.json({ success: true, data: requests.map(publicRequest) });
+    const enriched = await attachWorkflowSteps(requests.map(publicRequest), 'reduction');
+    res.json({ success: true, data: enriched });
   } catch (error) { res.status(error.status || 500).json({ success: false, message: error.message }); }
 }
 
 export async function reductionDocument(req, res) {
   try {
     const request = await DayReductionRequest.findByPk(req.params.id);
-    if (!request || !readAllowed(req.user, request)) throw errorWithStatus('Document not found.', 404);
+    if (!request || !(await readAllowed(req.user, request))) throw errorWithStatus('Document not found.', 404);
     if (!request.document?.key) throw errorWithStatus('This legacy request has no supporting document.', 404);
     const key = request.document.key;
     if (path.basename(key) !== key) throw errorWithStatus('Invalid document.', 400);
@@ -143,20 +246,50 @@ export async function reviseReduction(req, res) {
   try {
     const values = validateReduction(req.body);
     if (req.file) document = await storeDocument(req.file);
+    let postCommit = null;
     const result = await sequelize.transaction(async transaction => {
-      await studentLock(req.user.userId, transaction);
+      const student = await studentLock(req.user.userId, transaction);
       const request = await DayReductionRequest.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!request || Number(request.student_id) !== Number(req.user.userId)) throw errorWithStatus('Request not found.', 404);
-      if (!['pending_admin', 'needs_correction', 'rejected_by_admin', 'rejected_by_warden'].includes(request.status)) throw errorWithStatus('Only pending, returned, or rejected requests can be resubmitted.', 409);
+      if (!['pending_admin', 'needs_correction', 'rejected_by_admin', 'rejected_by_warden', 'rejected_by_parent', 'rejected_by_tutor'].includes(request.status)) throw errorWithStatus('Only pending, returned, or rejected requests can be resubmitted.', 409);
       if (!document && !request.document) throw errorWithStatus('Upload the required supporting document.');
       const previous = JSON.parse(JSON.stringify(request.get({ plain: true })));
+      const { configuration: settings, hostel_name: hostelName } = await getHostelWorkflowSettings(request.hostel_id, { transaction });
+      await enforceReductionPolicy({ ...previous, ...values }, settings, transaction);
       await noOverlap({ ...previous, ...values }, transaction, true);
       await request.update({ ...values, document: document || request.document, workflow_version: 2, status: 'pending_admin',
         admin_id: null, warden_id: null, admin_remarks: null, warden_remarks: null, decided_at: null }, { transaction });
       await decisionLog(request, req.user, 'resubmitted', null, transaction, previous);
+      if (WorkflowApprovalStep?.destroy) {
+        await WorkflowApprovalStep.destroy({ where: { entity_type: 'reduction', entity_id: request.id }, transaction });
+      }
+      const workflow = await createWorkflowSteps({
+        entityType: 'reduction',
+        entityId: request.id,
+        hostelId: request.hostel_id,
+        student,
+        settings,
+        context: { category: values.category },
+        transaction,
+      });
+      postCommit = {
+        entityType: 'reduction',
+        entityId: request.id,
+        hostelName,
+        student,
+        steps: workflow.steps,
+        settings,
+        summaryLines: [
+          ['Category', REDUCTION_CATEGORIES[values.category]?.label || values.category],
+          ['From Date', values.from_date],
+          ['To Date', values.to_date],
+          ['Reason', values.reason],
+        ],
+      };
       return request;
     });
-    res.json({ success: true, data: publicRequest(result), message: 'Resubmitted for review.' });
+    if (postCommit) await dispatchStageNotifications(postCommit);
+    res.json({ success: true, data: await attachWorkflowSteps(publicRequest(result), 'reduction'), message: 'Resubmitted for review.' });
   } catch (error) {
     if (document) await fs.unlink(path.join(documentRoot, document.key)).catch(() => {});
     res.status(error.status || 500).json({ message: error.message });
@@ -169,14 +302,21 @@ export async function decideReduction(req, res) {
     if (!['approve', 'reject', 'return', 'cancel'].includes(action)) throw errorWithStatus('Choose approve, reject, return, or cancel.');
     const remarks = String(req.body.remarks || req.body.admin_remarks || req.body.warden_remarks || '').trim();
     if (action !== 'approve' && (remarks.length < 5 || remarks.length > 2000)) throw errorWithStatus('Enter a reason between 5 and 2000 characters.');
+    let wardenVerifiedOnly = false;
+    let overrideInfo = null;
+    let studentRecord = null;
     const result = await sequelize.transaction(async transaction => {
       let request = await DayReductionRequest.findByPk(req.params.id, { transaction });
       if (!request) throw errorWithStatus('Request not found.', 404);
       const reviewer = canReviewReduction(req.user, request);
       const owner = normalizeRole(req.user.role) === 'student' && Number(req.user.userId) === Number(request.student_id);
       if (!reviewer && !(owner && action === 'cancel' && ['pending_admin', 'needs_correction'].includes(request.status))) throw errorWithStatus('You cannot process this request.', 403);
-      await studentLock(request.student_id, transaction);
+      studentRecord = await studentLock(request.student_id, transaction);
       request = await DayReductionRequest.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!request) throw errorWithStatus('Request not found.', 404);
+      if (!reviewer && !['pending_admin', 'needs_correction'].includes(request.status)) {
+        throw errorWithStatus('Only staff can cancel a processed reduction.', 403);
+      }
       const before = JSON.parse(JSON.stringify(request.get({ plain: true })));
       const approved = APPROVED_REDUCTION_STATUSES.includes(request.status);
       if (approved && action !== 'cancel') throw errorWithStatus('Already approved. Cancel with a reason before submitting a replacement.', 409);
@@ -188,6 +328,51 @@ export async function decideReduction(req, res) {
         validateReduction(before);
         await fs.access(path.join(documentRoot, path.basename(request.document.key)));
         if (!await Enrollment.count({ where: { student_id: request.student_id, hostel_id: request.hostel_id, status: 'active' }, transaction })) throw errorWithStatus('Student has no active enrollment in this hostel.', 409);
+        const { configuration: settings } = await getHostelWorkflowSettings(request.hostel_id, { transaction });
+        overrideInfo = await assertPreApprovalsSatisfied({
+          entityType: 'reduction',
+          entityId: request.id,
+          settings,
+          reqBody: req.body,
+          actor: req.user,
+          transaction,
+        });
+
+        const wardenStage = { entity_type: 'reduction', entity_id: request.id, stage: 'warden' };
+        const wardenStep = await WorkflowApprovalStep.findOne({
+          where: wardenStage, transaction, lock: transaction.LOCK.UPDATE,
+        });
+        if (wardenStep || settings.reduction.staff_approval_mode === 'warden_then_admin') {
+          const actor = { actor_id: req.user.userId, actor_name: req.user.userName, decided_at: new Date() };
+          if (normalizeRole(req.user.role) === 'warden') {
+            if (wardenStep && wardenStep.status !== 'pending') {
+              throw errorWithStatus('Warden verification is complete. Only an Admin can finalize this request.', 409);
+            }
+            const verification = { ...actor, status: 'approved', decision_channel: 'portal', remarks: remarks || null };
+            if (wardenStep) await wardenStep.update(verification, { transaction });
+            else await WorkflowApprovalStep.create({
+              ...wardenStage, ...verification, hostel_id: request.hostel_id, student_id: request.student_id, stage_order: 3,
+            }, { transaction });
+            await request.update({ warden_id: req.user.userId, warden_remarks: remarks || null }, { transaction });
+            await decisionLog(request, req.user, 'warden_verified', remarks, transaction, before);
+            wardenVerifiedOnly = true;
+            return request;
+          }
+          if (normalizeRole(req.user.role) !== 'admin') {
+            throw errorWithStatus('Only an Admin can finalize this request.', 403);
+          }
+          if (!wardenStep || !['approved', 'skipped_override'].includes(wardenStep.status)) {
+            const overrideReason = String(req.body?.override_reason || req.body?.remarks || '').trim();
+            if (wardenStep?.status !== 'pending' || req.body?.override !== true ||
+                !settings.reduction.allow_staff_override || overrideReason.length < 10) {
+              throw errorWithStatus('Warden verification is required before final admin approval.', 409);
+            }
+            await wardenStep.update({
+              ...actor, status: 'skipped_override', decision_channel: 'override', remarks: overrideReason,
+            }, { transaction });
+          }
+        }
+
         await noOverlap(request, transaction);
         const status = REDUCTION_CATEGORIES[request.category].attendance;
         for (const date of reductionDates(request.from_date, request.to_date)) {
@@ -227,6 +412,22 @@ export async function decideReduction(req, res) {
       }
       return request;
     });
-    res.json({ success: true, data: publicRequest(result), message: `Reduction ${action === 'approve' ? 'approved and attendance updated' : action === 'return' ? 'returned for correction' : action === 'cancel' ? 'cancelled; any approval-generated attendance restored' : 'rejected'}.` });
+    if (overrideInfo?.overridden && studentRecord) {
+      await notifyOverrideParties({
+        student: studentRecord,
+        entityType: 'reduction',
+        entityId: result.id,
+        overriddenStages: overrideInfo.overriddenStages,
+        reason: overrideInfo.overrideReason,
+      });
+    }
+    const enriched = await attachWorkflowSteps(publicRequest(result), 'reduction');
+    res.json({
+      success: true,
+      data: enriched,
+      message: wardenVerifiedOnly
+        ? 'Verified by warden. Awaiting final admin approval.'
+        : `Reduction ${action === 'approve' ? 'approved and attendance updated' : action === 'return' ? 'returned for correction' : action === 'cancel' ? 'cancelled; any approval-generated attendance restored' : 'rejected'}.`,
+    });
   } catch (error) { res.status(error.status || 500).json({ success: false, message: error.message }); }
 }

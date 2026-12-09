@@ -10,7 +10,8 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, ScrollView, ActivityIndicator, Alert, TouchableOpacity, Modal } from 'react-native';
+import { View, ScrollView, ActivityIndicator, TouchableOpacity, Modal } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
 import { Calendar, Search, XCircle } from 'lucide-react-native';
 import moment from 'moment';
@@ -45,7 +46,7 @@ const LeaveManagementScreen = ({ navigation, refreshToken = 0 }) => {
       setLeaves(response.data.data || []);
     } catch (error) {
       console.error('Error fetching leaves:', error);
-      Alert.alert('Error', error.message || 'Failed to load leaves.');
+      AppAlert.alert('Error', error.message || 'Failed to load leaves.');
     } finally {
       setLoading(false);
     }
@@ -55,7 +56,11 @@ const LeaveManagementScreen = ({ navigation, refreshToken = 0 }) => {
     let result = [...leaves];
     
     if (filters.status !== 'all') {
-      result = result.filter(leave => leave.status === filters.status);
+      result = result.filter(leave =>
+        filters.status === 'pending'
+          ? ['pending', 'pending_parent', 'pending_tutor', 'pending_warden'].includes(leave.status)
+          : leave.status === filters.status
+      );
     }
     
     if (filters.type !== 'all') {
@@ -137,7 +142,7 @@ const LeaveManagementScreen = ({ navigation, refreshToken = 0 }) => {
                 <Picker
                   selectedValue={tempFilters.status}
                   onValueChange={(itemValue) => setTempFilters(prev => ({ ...prev, status: itemValue }))}
-                  className="w-full border border-gray-300 rounded-xl h-12"
+                  className="w-full"
                 >
                   <Picker.Item label="All Statuses" value="all" />
                   <Picker.Item label="Pending" value="pending" />
@@ -150,7 +155,7 @@ const LeaveManagementScreen = ({ navigation, refreshToken = 0 }) => {
                 <Picker
                   selectedValue={tempFilters.type}
                   onValueChange={(itemValue) => setTempFilters(prev => ({ ...prev, type: itemValue }))}
-                  className="w-full border border-gray-300 rounded-xl h-12"
+                  className="w-full"
                 >
                   <Picker.Item label="All Types" value="all" />
                   {leaveTypes.filter(type => type !== 'all').map(type => (
@@ -170,7 +175,7 @@ const LeaveManagementScreen = ({ navigation, refreshToken = 0 }) => {
             </View>
 
             <View className="mt-6 pt-4 border-t border-gray-200" style={{ gap: 12, alignSelf: 'stretch' }}>
-              <TouchableOpacity onPress={handleResetFilters} className="bg-gray-300 py-3 px-4 rounded-xl">
+              <TouchableOpacity onPress={handleResetFilters} className="bg-white border border-gray-200 py-3 px-4 rounded-xl">
                 <Text className="font-semibold text-gray-700">Reset Filters</Text>
               </TouchableOpacity>
               <Button onPress={handleApplyFilters} className="bg-blue-600 py-3 px-6 rounded-xl">

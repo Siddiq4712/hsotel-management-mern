@@ -6,12 +6,14 @@ import { useWardenHostelName } from './WardenWorkspace';
 import { usePermissions } from '../../context/PermissionContext';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Alert, Table, Tag, Space, Input, Select, message, Typography, ConfigProvider, Avatar } from 'antd';
-import { 
+import { Alert, Checkbox, Table, Tag, Space, Input, Select, message, Typography, ConfigProvider, Avatar } from 'antd';
+import {
   Check, CheckCircle, XCircle, Clock, ExternalLink,
-  AlertTriangle, RefreshCw, Eye
+  AlertTriangle, RefreshCw
 } from 'lucide-react';
 import { outpassAPI } from '../../services/api';
+import { fetchMyHostelWorkflowSettings } from '../../services/workflowSettingsClient';
+import { WorkflowStepsTags, pendingPreApprovalSummary } from '../common/WorkflowStageBadge';
 import moment from 'moment';
 
 const { Text } = Typography;
@@ -20,8 +22,16 @@ const gateStatuses = [
   { value: 'pending', label: 'Pending requests' },
   { value: 'approved', label: 'Approved passes' },
   { value: 'outside', label: 'Currently outside' },
+  { value: 'late_return', label: 'Late returns' },
   { value: 'all', label: 'All requests' },
 ];
+
+const awaitingConsent = outpass => {
+  const prePending = pendingPreApprovalSummary(outpass);
+  if (prePending.length > 0) return true;
+  if (outpass?.ApprovalSteps?.length) return false;
+  return Boolean(outpass?.Hostel?.parent_approval_required && outpass.ParentDecision?.decision !== 'approved');
+};
 
 const OutpassApproval = () => {
   const hostelName = useWardenHostelName();
@@ -36,6 +46,9 @@ const OutpassApproval = () => {
   const [selectedOutpass, setSelectedOutpass] = useState(null);
   const [intent, setIntent] = useState();
   const [remarks, setRemarks] = useState('');
+  const [override, setOverride] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [allowOverride, setAllowOverride] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -50,7 +63,7 @@ const OutpassApproval = () => {
     setLogs([]);
     setLoadError('');
     try {
-      const res = await outpassAPI.getWardenOutpasses({ 
+      const res = await outpassAPI.getWardenOutpasses({
         status: activeTab,
         search: search.trim() || undefined
       });
@@ -64,6 +77,9 @@ const OutpassApproval = () => {
 
   useEffect(() => {
     fetchOutpasses();
+    fetchMyHostelWorkflowSettings().then(data => {
+      setAllowOverride(Boolean(data?.configuration?.outpass?.allow_warden_override));
+    });
     return () => { request.current++; };
   }, [fetchOutpasses]);
 
@@ -71,17 +87,27 @@ const OutpassApproval = () => {
     setSelectedOutpass(record);
     setIntent(action);
     setRemarks('');
+    setOverride(false);
+    setOverrideReason('');
     setSaveError('');
     setModalVisible(true);
   };
 
   const handleAction = async (actionType) => {
-    if (selectedOutpass?.status !== 'pending' || !canDecide || actionLoading) return;
+    if (!canDecide || actionLoading) return;
+    const clearing = actionType === 'clear';
+    if (clearing ? !canClearLateReturn : selectedOutpass?.status !== 'pending') return;
     setSaveError('');
     setActionLoading(true);
     try {
-      if (actionType === 'approve') {
-        await outpassAPI.approveOutpass(selectedOutpass.id, remarks);
+      if (clearing) {
+        await outpassAPI.clearLateReturn(selectedOutpass.id, remarks.trim());
+        message.success('Late return cleared');
+      } else if (actionType === 'approve') {
+        await outpassAPI.approveOutpass(
+          selectedOutpass.id,
+          override ? { remarks, override: true, override_reason: overrideReason } : remarks
+        );
         message.success('Outpass request approved successfully');
       } else {
         await outpassAPI.rejectOutpass(selectedOutpass.id, remarks);
@@ -90,11 +116,13 @@ const OutpassApproval = () => {
       setModalVisible(false);
       fetchOutpasses();
     } catch (error) {
-      setSaveError(error.message || 'Could not save this decision.');
+      setSaveError(error.response?.data?.message || error.message || 'Could not save this decision.');
     } finally {
       setActionLoading(false);
     }
   };
+  const canClearLateReturn = canDecide && selectedOutpass?.status === 'late_return' &&
+    !selectedOutpass.late_return_cleared_at;
 
   const getStatusTag = (status) => {
     const statusMap = {
@@ -132,11 +160,11 @@ const OutpassApproval = () => {
       )
     },
     {
-      title: 'Reason / Purpose',
+      title: 'Purpose of visit',
       key: 'purpose',
       render: (_, record) => (
         <Space direction="vertical" size={0}>
-          <Text className="text-slate-700 font-medium">{record.purpose}</Text>
+          <Text className="text-slate-700 font-medium">{record.purpose?.trim() || 'Not recorded'}</Text>
           <Text type="secondary" className="text-xs">To: {record.destination}</Text>
         </Space>
       )
@@ -156,9 +184,14 @@ const OutpassApproval = () => {
     {
       title: 'Status',
       dataIndex: 'status',
-      render: status => status === 'pending'
-        ? <Tag color="warning" className="request-pending-tag">Pending review</Tag>
-        : getStatusTag(status)
+      render: (status, record) => (
+        <Space direction="vertical" size={4}>
+          {status === 'pending'
+            ? <Tag color="warning" className="request-pending-tag">{awaitingConsent(record) ? `Awaiting ${(pendingPreApprovalSummary(record).join(' & ') || 'parent').toLowerCase()} approval` : 'Pending review'}</Tag>
+            : getStatusTag(status)}
+          <WorkflowStepsTags steps={record.ApprovalSteps} />
+        </Space>
+      )
     },
     {
       title: 'Actions',
@@ -169,7 +202,7 @@ const OutpassApproval = () => {
         const pending = canDecide && record.status === 'pending';
         return <RequestActions reviewLabel={`Review outpass for ${record.Student?.userName || 'resident'}`}
           onReview={() => openActionModal(record)} disabled={loading}
-          onAccept={pending ? () => openActionModal(record, 'approve') : undefined}
+          onAccept={pending && !awaitingConsent(record) ? () => openActionModal(record, 'approve') : undefined}
           onReject={pending ? () => openActionModal(record, 'reject') : undefined} />;
       }
     }
@@ -190,11 +223,11 @@ const OutpassApproval = () => {
       )
     },
     {
-      title: 'Outpass Scope',
+      title: 'Purpose of visit',
       key: 'scope',
       render: (_, record) => (
         <Space direction="vertical" size={0}>
-          <Text className="text-slate-700 font-medium">{record.purpose}</Text>
+          <Text className="text-slate-700 font-medium">{record.purpose?.trim() || 'Not recorded'}</Text>
           <Text type="secondary" className="text-xs">To: {record.destination}</Text>
         </Space>
       )
@@ -230,7 +263,12 @@ const OutpassApproval = () => {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (status) => getStatusTag(status)
+      render: (status, record) => (
+        <Space direction="vertical" size={4}>
+          {getStatusTag(status)}
+          <WorkflowStepsTags steps={record.ApprovalSteps} />
+        </Space>
+      )
     },
     {
       title: 'Actions',
@@ -270,17 +308,48 @@ const OutpassApproval = () => {
             ['Departure', moment(selectedOutpass.from_date).format('lll')], ['Return', moment(selectedOutpass.to_date).format('lll')],
             ['Destination', selectedOutpass.destination],
           ] : []}
-          actions={canDecide && selectedOutpass?.status === 'pending' && <>
+          actions={canClearLateReturn ? <Button type="primary" loading={actionLoading}
+            disabled={remarks.trim().length < 5} onClick={() => handleAction('clear')}>Clear late return</Button> :
+          canDecide && selectedOutpass?.status === 'pending' && <>
             {(!intent || intent === 'reject') && <Button danger loading={intent === 'reject' && actionLoading}
               disabled={actionLoading} onClick={() => handleAction('reject')}>{intent ? 'Confirm rejection' : 'Reject'}</Button>}
             {(!intent || intent === 'approve') && <Button type="primary" icon={<Check size={16} aria-hidden="true" />} loading={actionLoading}
+              disabled={awaitingConsent(selectedOutpass) && !override}
               onClick={() => handleAction('approve')}>{intent ? 'Confirm acceptance' : 'Approve'}</Button>}
           </>}>
-          {selectedOutpass && <div><strong className="request-review-label">Purpose</strong>
-            <p className="request-review-note">{selectedOutpass.purpose || 'No purpose recorded.'}</p>
+          {selectedOutpass && <div><strong className="request-review-label">Purpose of visit</strong>
+            <p className="request-review-note">{selectedOutpass.purpose?.trim() || 'Not recorded'}</p>
+            <WorkflowStepsTags steps={selectedOutpass.ApprovalSteps} />
           </div>}
+          {canDecide && selectedOutpass?.status === 'pending' && awaitingConsent(selectedOutpass) && (
+            <Alert type="warning" showIcon title={`Awaiting ${(pendingPreApprovalSummary(selectedOutpass).join(' and ') || 'parent')} approval`} />
+          )}
+          {canDecide && selectedOutpass?.status === 'pending' && awaitingConsent(selectedOutpass) && allowOverride && (
+            <div className="space-y-2">
+              <Checkbox checked={override} onChange={e => setOverride(e.target.checked)}>
+                Override pending pre-approvals (emergency)
+              </Checkbox>
+              {override && (
+                <Input.TextArea
+                  rows={2}
+                  disabled={actionLoading}
+                  value={overrideReason}
+                  onChange={e => setOverrideReason(e.target.value)}
+                  placeholder="Enter emergency override reason (min 10 characters)..."
+                />
+              )}
+            </div>
+          )}
           {selectedOutpass && selectedOutpass.status !== 'pending' && <div><strong className="request-review-label">Warden remarks</strong>
             <p className="request-review-note">{selectedOutpass.remarks || 'No remarks recorded.'}</p>
+          </div>}
+          {selectedOutpass?.late_return_cleared_at && <Alert type="success" showIcon
+            title={`Late return cleared on ${moment(selectedOutpass.late_return_cleared_at).format('lll')}`}
+            description={selectedOutpass.late_return_clearance_reason} />}
+          {canClearLateReturn && <div>
+            <label htmlFor="clearance-reason">Clearance reason (required)</label>
+            <Input.TextArea id="clearance-reason" rows={3} maxLength={1000} disabled={actionLoading}
+              value={remarks} onChange={event => setRemarks(event.target.value)} />
           </div>}
           {canDecide && selectedOutpass?.status === 'pending' && <div>
             <label htmlFor="outpass-remarks">Warden remarks (optional)</label>

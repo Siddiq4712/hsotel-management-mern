@@ -9,6 +9,7 @@ import {
   getWardenOutpasses,
   approveOutpass,
   rejectOutpass,
+  clearLateReturn,
   scanOutpassQR,
   getTodayGateActivity,
   getStudentsCurrentlyOutside,
@@ -33,6 +34,7 @@ router.delete('/cancel/:id', authorize(['student']), cancelOutpass);
 router.get('/warden', authorize(['warden']), getWardenOutpasses);
 router.put('/approve/:id', authorize(['warden']), approveOutpass);
 router.put('/reject/:id', authorize(['warden']), rejectOutpass);
+router.put('/clear-late-return/:id', authorize(['warden']), clearLateReturn);
 
 // Security outpass routes
 router.post('/scan', authorize(['security']), scanOutpassQR);
