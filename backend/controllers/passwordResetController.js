@@ -4,11 +4,13 @@ import sequelize from '../config/database.js';
 import { User } from '../models/index.js';
 import { PasswordReset } from '../models/passwordReset.js';
 import { sendEmail } from '../utils/emailUtils.js';
+import { linkVerifiedParent } from '../services/imsAdmission.js';
 import { normalizeEmail, validEmail, passwordError, secretHash, newOtp, newResetToken } from '../services/passwordSecurity.js';
 
 const genericMessage = 'If this email is registered, a verification code has been sent. It expires in 10 minutes.';
 const findUser = (email, transaction) => User.findOne({ where: where(fn('LOWER', col('email')), email), transaction });
 const invalid = res => res.status(400).json({ message: 'Invalid or expired verification. Request a new code.' });
+const resetProof = (userId, email, secret) => secretHash(`${userId}:${email}:${secret}`);
 
 export const forgotPassword = async (req, res) => {
   const email = normalizeEmail(req.body.email);
@@ -17,10 +19,11 @@ export const forgotPassword = async (req, res) => {
     const user = await findUser(email);
     if (!user) return res.json({ message: genericMessage });
     const code = newOtp();
-    const hash = secretHash(`${user.userId}:${code}`);
+    const hash = resetProof(user.userId, email, code);
     // Lock the account row so concurrent resend requests cannot bypass cooldown.
     const created = await sequelize.transaction(async transaction => {
       const currentUser = await User.findByPk(user.userId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!currentUser || normalizeEmail(currentUser.userMail) !== email) return false;
       const existing = await PasswordReset.findByPk(user.userId, { transaction });
       if (existing && Date.now() - existing.updatedAt.getTime() < 60000) return false;
       await PasswordReset.upsert({ userId: user.userId, otpHash: hash, tokenHash: null, attempts: 0,
@@ -51,12 +54,12 @@ export const verifyPasswordOtp = async (req, res) => {
       if (!user) return null;
       const reset = await PasswordReset.findByPk(user.userId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!reset || reset.expiresAt <= new Date() || reset.attempts >= 5 || reset.tokenHash || reset.passwordHash !== user.password) return null;
-      if (reset.otpHash !== secretHash(`${user.userId}:${req.body.otp}`)) {
+      if (reset.otpHash !== resetProof(user.userId, email, req.body.otp)) {
         await reset.update({ attempts: reset.attempts + 1 }, { transaction });
         return null;
       }
       const resetToken = newResetToken();
-      await reset.update({ tokenHash: secretHash(resetToken) }, { transaction });
+      await reset.update({ tokenHash: resetProof(user.userId, email, resetToken) }, { transaction });
       return resetToken;
     });
     return result ? res.json({ resetToken: result }) : invalid(res);
@@ -76,15 +79,20 @@ export const resetPassword = async (req, res) => {
       const found = await findUser(email, transaction);
       if (!found) return false;
       const user = await User.findByPk(found.userId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!user || normalizeEmail(user.userMail) !== email) return false;
       const reset = await PasswordReset.findByPk(user.userId, { transaction, lock: transaction.LOCK.UPDATE });
-      if (!reset || reset.expiresAt <= new Date() || reset.tokenHash !== secretHash(req.body.resetToken) || reset.passwordHash !== user.password) return false;
+      if (!reset || reset.expiresAt <= new Date() || reset.tokenHash !== resetProof(user.userId, email, req.body.resetToken) || reset.passwordHash !== user.password) return false;
       if (await bcrypt.compare(req.body.newPassword, user.password)) return 'same';
-      await user.update({ password: await bcrypt.hash(req.body.newPassword, 10) }, { transaction });
+      await user.update({
+        password: await bcrypt.hash(req.body.newPassword, 10), must_change_password: false, verified_email: email
+      }, { transaction });
       await reset.destroy({ transaction });
-      return true;
+      return user.userId;
     });
     if (result === 'same') return res.status(400).json({ message: 'Choose a password different from your current password.' });
-    return result ? res.json({ message: 'Password reset successfully. Sign in with your new password.' }) : invalid(res);
+    if (!result) return invalid(res);
+    await linkVerifiedParent(result, email).catch(error => console.warn('IMS parent link unavailable:', error.name));
+    return res.json({ message: 'Password reset successfully. Sign in with your new password.' });
   } catch (error) {
     console.error('Password reset failed:', error.message);
     return res.status(500).json({ message: 'Unable to reset password.' });

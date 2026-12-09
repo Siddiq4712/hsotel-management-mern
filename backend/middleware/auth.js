@@ -1,4 +1,4 @@
-import { resolveStaffWorkspace } from '../services/staffWorkspace.js';
+import { resolveAdminWorkspace, resolveStaffWorkspace } from '../services/staffWorkspace.js';
 import { normalizeRole } from '../../shared/roles.js';
 import { enforceScreenPermissions } from './screenPermissions.js';
 import jwt from 'jsonwebtoken';
@@ -6,6 +6,8 @@ import { User, Role } from '../models/index.js'; // Ensure the .js extension
 import { canAccessRole } from '../utils/workspacePermissions.js';
 import { withActivityRequest } from '../services/activityContext.js';
 import { withNotificationRequest } from '../services/notificationContext.js';
+import { matchesCredentialBinding } from '../services/sessionTokens.js';
+import { allowedMobileAccountPath, getActiveGuestStay, isBrowserRequest, isMobileOnlyRole } from '../services/mobileAccess.js';
 
 
 export const auth = async (req, res, next) => {
@@ -18,11 +20,12 @@ export const auth = async (req, res, next) => {
       return res.status(401).json({ message: 'No token, authorization denied' });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    console.log('Auth middleware - Decoded token:', decoded);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (decoded.purpose || !Number.isSafeInteger(decoded.userId) || decoded.userId <= 0) {
+      return res.status(401).json({ message: 'Token is not valid' });
+    }
 
     const user = await User.findByPk(decoded.userId, {
-      attributes: { exclude: ['password'] },
       include: [{ model: Role, as: 'role', attributes: ['roleName'] }]
     });
 
@@ -34,6 +37,9 @@ export const auth = async (req, res, next) => {
     if (user.status === false) {
       return res.status(401).json({ code: 'ACCOUNT_INACTIVE', message: 'This account is inactive' });
     }
+    if (user.must_change_password || !matchesCredentialBinding(user, decoded.credential)) {
+      return res.status(401).json({ code: 'SESSION_EXPIRED', message: 'Session expired. Sign in again.' });
+    }
 
     const roleFromToken = normalizeRole(decoded.role);
     const roleFromUser = normalizeRole(user.role?.roleName || user.roleName);
@@ -44,9 +50,19 @@ export const auth = async (req, res, next) => {
     }
 
     const resolvedRole = roleFromUser || roleFromToken;
+    req.mobileSession = decoded.mobile === true;
+    if (isMobileOnlyRole(resolvedRole)) {
+      if (!req.mobileSession || isBrowserRequest(req) || !allowedMobileAccountPath(resolvedRole, req.originalUrl)) {
+        return res.status(403).json({ message: 'This action is unavailable for your mobile account.' });
+      }
+      if (resolvedRole === 'guest' && !await getActiveGuestStay(user.userId, user.hostel_id)) {
+        return res.status(401).json({ code: 'GUEST_STAY_ENDED', message: 'Your guest stay is no longer active.' });
+      }
+    }
 
+    const { password: _password, ...publicUser } = user.toJSON();
     req.user = {
-      ...user.toJSON(),
+      ...publicUser,
       role: resolvedRole,
       hostel_id: user.hostel_id ?? null
     };
@@ -63,6 +79,17 @@ export const auth = async (req, res, next) => {
         return res.status(409).json({ code: 'STAFF_WORKSPACE_UNAVAILABLE', message: 'This assignment changed. Refresh the workspace before retrying.' });
       }
       req.staffWorkspace = staff;
+    }
+
+    const workspaceHostel = req.get?.('X-Admin-Workspace-Hostel');
+    const workspaceInventory = req.get?.('X-Admin-Workspace-Inventory');
+    if (workspaceHostel || workspaceInventory) {
+      if (resolvedRole !== 'admin' || staffId) return res.status(403).json({ message: 'Only administrators can select an administrative workspace scope.' });
+      req.adminWorkspaceSelection = true;
+      req.staffWorkspace = await resolveAdminWorkspace(req.get('X-Workspace'), workspaceHostel, workspaceInventory);
+      if (!req.staffWorkspace) return res.status(409).json({
+        code: 'STAFF_WORKSPACE_UNAVAILABLE', message: 'This hostel or inventory assignment changed. Refresh the workspace before retrying.',
+      });
     }
 
     return withNotificationRequest(req, () => withActivityRequest(req, res, () => enforceScreenPermissions(req, res, next)));

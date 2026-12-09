@@ -6,6 +6,7 @@ import Button from '../components/common/Button';
 import ReferenceHeader from '../components/common/ReferenceHeader';
 import colors from '../theme/colors';
 import { authAPI } from '../api/api';
+import { useTemporaryMessage } from '../hooks/useTemporaryMessage';
 import { ShieldCheck, Check } from 'lucide-react-native';
 
 export default function PasswordScreen({ navigation, route }) {
@@ -14,8 +15,8 @@ export default function PasswordScreen({ navigation, route }) {
   const [form, setForm] = useState({ email: '', otp: '', oldPassword: '', newPassword: '', confirmPassword: '' });
   const [resetToken, setResetToken] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useTemporaryMessage();
+  const [notice, setNotice] = useTemporaryMessage();
   const update = (name, value) => { setForm(previous => ({ ...previous, [name]: value })); setError(''); };
   const submit = async () => {
     if (busy) return;
@@ -72,7 +73,7 @@ export default function PasswordScreen({ navigation, route }) {
             ['At least 8 characters', form.newPassword.length >= 8],
             ...(changing ? [['Different from current password', !!form.newPassword && form.newPassword !== form.oldPassword]] : []),
             ['Both new passwords match', !!form.newPassword && form.newPassword === form.confirmPassword],
-          ].map(([label, valid]) => <View key={label} style={styles.check}><Check size={15} color={valid ? '#16805d' : colors.mutedText} /><Text style={[styles.hint, valid && { color: '#16805d' }]}>{label}</Text></View>)}</View>
+          ].map(([label, valid]) => <View key={label} style={styles.check}><Check size={15} color={valid ? colors.success : colors.mutedText} /><Text style={[styles.hint, valid && { color: colors.success }]}>{label}</Text></View>)}</View>
         </>}
         {step === 'done' ? <Button onPress={() => navigation.goBack()}>{changing ? 'Back to profile' : 'Back to sign in'}</Button> : <>
           <Button onPress={submit} loading={busy}>{step === 'email' ? 'Send OTP' : step === 'otp' ? 'Verify OTP' : changing ? 'Update password' : 'Reset password'}</Button>
@@ -88,7 +89,7 @@ const styles = StyleSheet.create({
   info: { flexDirection: 'row', gap: 12, backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryTint, borderRadius: 14, padding: 14 },
   infoText: { color: colors.primaryDark, fontSize: 12, lineHeight: 19, flex: 1 },
   field: { gap: 9 }, label: { fontSize: 14, color: colors.text, fontWeight: '600' },
-  input: { paddingHorizontal: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, minHeight: 52 },
+  input: { paddingHorizontal: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.borderStrong, minHeight: 52 },
   hint: { fontSize: 12, color: colors.mutedText, lineHeight: 18 },
   divider: { color: colors.mutedText, fontSize: 10, textAlign: 'center', letterSpacing: 1.4, paddingVertical: 6 },
   checks: { backgroundColor: colors.surface, borderRadius: 14, padding: 14, gap: 10 }, check: { flexDirection: 'row', gap: 8, alignItems: 'center' },

@@ -1,17 +1,18 @@
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
-import Card from '../components/common/Card';
-import LoadingOverlay from '../components/common/LoadingOverlay';
 import colors from '../theme/colors';
+import { typography } from '../theme/typography';
 import { Text } from '../components/common/ReferenceDesign';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  View, TouchableOpacity, ActivityIndicator,
-  KeyboardAvoidingView, Platform, Alert, ScrollView,
-  TouchableWithoutFeedback, Keyboard, StatusBar, Image } from 'react-native';
+  View, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView,
+  Keyboard, StatusBar, Image, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
-import { API_BASE_URL } from '../api/api';
-import { User, Lock, Info, AlertCircle } from 'lucide-react-native';
+import { useTemporaryMessage } from '../hooks/useTemporaryMessage';
+import { API_BASE_URL, authAPI } from '../api/api';
+import {
+  User, Lock, Eye, EyeOff, Info, AlertCircle, ShieldCheck, Check, ArrowLeft, Type } from 'lucide-react-native';
 import { AntDesign } from '@expo/vector-icons';
 
 // GOOGLE AUTH IMPORTS
@@ -21,12 +22,75 @@ import * as Linking from 'expo-linking';
 // This is required to close the browser popup after redirect
 WebBrowser.maybeCompleteAuthSession();
 
+// Defined outside the screen so typing never remounts the input (keeps focus).
+const Field = React.forwardRef(({ label, icon: Icon, secure, value, onChangeText, ...inputProps }, ref) => {
+  const [focused, setFocused] = useState(false);
+  const [hidden, setHidden] = useState(true);
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={[styles.inputRow, focused && styles.inputRowFocused]}>
+        <Icon size={20} color={focused ? colors.primary : colors.mutedText} />
+        <Input
+          ref={ref}
+          style={styles.input}
+          accessibilityLabel={label}
+          value={value}
+          onChangeText={onChangeText}
+          secureTextEntry={secure && hidden}
+          autoCapitalize="none"
+          autoCorrect={false}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          {...inputProps}
+        />
+        {secure ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={hidden ? `Show ${label.toLowerCase()}` : `Hide ${label.toLowerCase()}`}
+            onPress={() => setHidden(h => !h)}
+            hitSlop={8}
+            style={styles.eye}
+          >
+            {hidden ? <Eye size={20} color={colors.mutedText} /> : <EyeOff size={20} color={colors.mutedText} />}
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+Field.displayName = 'Field';
+
+const Rule = ({ met, children }) => (
+  <View style={styles.rule} accessibilityLabel={`${children}: ${met ? 'done' : 'not yet'}`}>
+    <View style={[styles.ruleDot, met && styles.ruleDotMet]}>
+      {met ? <Check size={12} color={colors.card} strokeWidth={3} /> : null}
+    </View>
+    <Text style={[styles.ruleText, met && styles.ruleTextMet]}>{children}</Text>
+  </View>
+);
+
+const ErrorBanner = ({ message }) => message ? (
+  <View style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+    <AlertCircle size={20} color={colors.danger} />
+    <Text style={styles.errorText}>{message}</Text>
+  </View>
+) : null;
+
 const LoginScreen = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
   const [credentials, setCredentials] = useState({ userName: '', password: '' });
-  const [showError, setShowError] = useState('');
-  const [showLoading, setShowLoading] = useState(false);
-  
+  const [parentSignIn, setParentSignIn] = useState(false);
+  const [showError, setShowError] = useTemporaryMessage();
+  const [busy, setBusy] = useState(''); // '', 'login', 'google' or 'activate'
+  const [activationToken, setActivationToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const passwordRef = useRef(null);
+  const confirmRef = useRef(null);
+
   const { login, completeExternalLogin } = useAuth();
+  const showLoading = Boolean(busy);
 
   // --- STANDARD LOGIN ---
   const handleLogin = async () => {
@@ -34,167 +98,362 @@ const LoginScreen = ({ navigation }) => {
     setShowError('');
 
     if (!credentials.userName.trim() || !credentials.password.trim()) {
-      setShowError('Please enter both userName and password');
+      setShowError(parentSignIn
+        ? 'Enter your registered mobile number and the student date of birth (DDMMYYYY).'
+        : 'Enter your username or roll number and your password.');
       return;
     }
 
-    setShowLoading(true);
+    setBusy('login');
     try {
-      console.log('Attempting login...');
-      const result = await login(credentials);
-      console.log('Login result:', result);
-      if (!result.success) {
-        setShowLoading(false);
+      const result = await login(parentSignIn
+        ? { parentPhone: credentials.userName.trim(), studentDob: credentials.password.trim() }
+        : credentials);
+      if (result.activationToken) {
+        setActivationToken(result.activationToken);
+        setCredentials(current => ({ ...current, password: '' }));
+      } else if (!result.success) {
         setShowError(result.message || 'Sign in failed.');
       }
     } catch (error) {
       console.error('Login exception:', error);
       setShowError(error.message || 'Network error or server unreachable.');
-      setShowLoading(false);
+    } finally {
+      setBusy('');
     }
+  };
+
+  const longEnough = newPassword.length >= 8;
+  const matches = Boolean(confirmPassword) && newPassword === confirmPassword;
+
+  const finishActivation = async () => {
+    Keyboard.dismiss();
+    setShowError('');
+    if (!longEnough) {
+      setShowError('Use at least 8 characters for the new password.');
+      return;
+    }
+    if (!matches) {
+      setShowError('New passwords do not match.');
+      return;
+    }
+    setBusy('activate');
+    try {
+      const { data } = await authAPI.completeStudentActivation({ activationToken, newPassword, confirmPassword });
+      const result = await completeExternalLogin(data.token, data.user);
+      if (!result.success) setShowError('Password saved. Sign in with your new password.');
+      setNewPassword('');
+      setConfirmPassword('');
+      setActivationToken('');
+    } catch (error) {
+      setShowError(error.response?.data?.message || 'Unable to set your password.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const backToSignIn = () => {
+    setActivationToken(''); setNewPassword(''); setConfirmPassword(''); setShowError('');
   };
 
   // --- GOOGLE OAUTH LOGIN ---
   const handleGoogleLogin = async () => {
-    setShowLoading(true);
+    setBusy('google');
     setShowError('');
 
     try {
-      // 1. Define your Backend URL
-      const authUrl = `${API_BASE_URL}/auth/google`;
+      const { data: { verifier, challenge } } = await authAPI.googlePrepare();
+      const authUrl = `${API_BASE_URL}/auth/google?client=mobile&challenge=${encodeURIComponent(challenge)}`;
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, 'hostelapp://auth/callback');
 
-      // 2. Open Web Browser and wait for the redirect back to 'hostelapp://'
-      const result = await WebBrowser.openAuthSessionAsync(authUrl, 'hostelapp://');
-
-      // 3. Handle the result from the redirect URL
       if (result.type === 'success' && result.url) {
-        const parsed = Linking.parse(result.url);
-        const { token, user: userJson } = parsed.queryParams;
-
-        if (token && userJson) {
-          const userData = JSON.parse(decodeURIComponent(userJson));
-          await completeExternalLogin(token, userData);
-        } else {
-          setShowError('Failed to retrieve user data from Google.');
+        const { code } = Linking.parse(result.url).queryParams || {};
+        if (typeof code !== 'string') {
+          setShowError('Google sign-in could not be completed.');
+          return;
         }
+        const { data } = await authAPI.googleExchange({ code, verifier });
+        if (data.activationToken) setActivationToken(data.activationToken);
+        else await completeExternalLogin(data.token, data.user);
       }
     } catch (error) {
-      console.error('Google Auth Error:', error);
       setShowError('An error occurred during Google Sign-in.');
     } finally {
-      setShowLoading(false);
+      setBusy('');
     }
   };
 
   const handleInputChange = (field, value) => {
-    setCredentials({ ...credentials, [field]: value });
+    setCredentials(current => ({ ...current, [field]: value }));
+    setShowError('');
+  };
+
+  const toggleParentSignIn = () => {
+    setParentSignIn(current => !current);
+    setCredentials({ userName: '', password: '' });
     setShowError('');
   };
 
   return (
     <>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="light-content" backgroundColor={colors.primary} />
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        className="flex-1"
-        style={{ backgroundColor: colors.background }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.screen}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-          <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
-            <View className="flex-1 items-center justify-center py-8 px-5">
-              
-              {/* LOGO SECTION */}
-              <View className="mb-8 mt-4 items-center w-full max-w-md">
-                <View className="items-center w-full">
-                  <View className="bg-white rounded-2xl h-16 w-16 justify-center items-center shadow-sm">
-                    <Image 
-                        source={require('../../assets/nec-logo.png')} 
-                        style={{ width: 56, height: 56, borderRadius: 12 }} 
-                    />
-                  </View>
-                  <Text className="mt-3 font-bold text-indigo-900 text-lg text-center"
-                    style={{ maxWidth: 280, lineHeight: 26 }}>National Engineering College</Text>
-                </View>
-              </View>
-
-              {/* LOGIN CARD */}
-              <Card className="bg-white rounded-2xl w-full max-w-md py-8 px-6 shadow-sm border border-slate-200">
-
-                {showError ? (
-                  <View className="flex-row items-center bg-red-50 border border-red-200 rounded-xl p-3 mb-5">
-                    <AlertCircle size={20} color={colors.danger} />
-                    <Text className="text-red-700 text-sm ml-3 flex-1">{showError}</Text>
-                  </View>
-                ) : null}
-
-                <View className="mb-4">
-                  <Text className="text-sm font-semibold text-gray-700 mb-2">Username or Rollnumber</Text>
-                  <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-xl px-4 min-h-[56px]">
-                    <User size={20} color={colors.text} />
-                    <Input
-                      className="flex-1 ml-3 text-base"
-                      accessibilityLabel="Username or Rollnumber"
-                      placeholder="Enter Username or Rollnumber"
-                      value={credentials.userName}
-                      onChangeText={(v) => handleInputChange('userName', v)}
-                      autoCapitalize="none"
-                    />
-                  </View>
-                </View>
-
-                <View className="mb-6">
-                  <Text className="text-sm font-semibold text-gray-700 mb-2">Password</Text>
-                  <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-xl px-4 h-12">
-                    <Lock size={20} color={colors.text} />
-                    <Input
-                      className="flex-1 ml-3 text-base"
-                      accessibilityLabel="Password"
-                      placeholder="Enter your password"
-                      secureTextEntry
-                      value={credentials.password}
-                      onChangeText={(v) => handleInputChange('password', v)}
-                    />
-                  </View>
-                </View>
-
-                <Button
-                  onPress={handleLogin} 
-                  disabled={showLoading}
-                  className="bg-indigo-600 px-4 py-4"
-                >
-                  <Text className="text-white font-bold text-base">Sign In →</Text>
-                </Button>
-
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Forgot password" onPress={() => navigation.navigate('ForgotPassword')} disabled={showLoading} style={{ paddingVertical: 16, alignItems: 'center' }}>
-                  <Text style={{ color: colors.primary, fontWeight: '600' }}>Forgot password?</Text>
-                </TouchableOpacity>
-                <View className="my-6 flex-row items-center">
-                  <View className="flex-1 h-px bg-gray-200" />
-                  <Text className="mx-4 text-gray-400 font-semibold">OR</Text>
-                  <View className="flex-1 h-px bg-gray-200" />
-                </View>
-
-                {/* GOOGLE LOGIN BUTTON */}
-                <Button
-                  className="flex-row justify-center items-center bg-white border border-gray-300 rounded-xl h-12"
-                  onPress={handleGoogleLogin}
-                  disabled={showLoading}
-                >
-                  <AntDesign name="google" size={20} color="#DB4437" />
-                  <Text className="ml-3 font-semibold text-gray-700">Continue with Google</Text>
-                </Button>
-              </Card>
-
-              <Button variant="ghost" onPress={() => navigation.navigate('Settings')}>Text size settings</Button>
-              <Text className="mt-10 text-xs text-gray-400" style={{ alignSelf: 'stretch', textAlign: 'center' }}>© 2026 National Engineering College</Text>
+        <ScrollView
+          contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 24 }]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          {/* BRAND HEADER */}
+          <View style={[styles.hero, { paddingTop: insets.top + 32 }]}>
+            <View style={styles.logoTile}>
+              <Image source={require('../../assets/nec-logo.png')} style={styles.logo} />
             </View>
-          </ScrollView>
-        </TouchableWithoutFeedback>
+            <Text style={styles.college}>National Engineering College</Text>
+            <Text style={styles.product}>Hostel Management</Text>
+          </View>
 
+          <View style={styles.body}>
+            <View style={styles.card}>
+              {activationToken ? (
+                <>
+                  <View style={styles.badge}>
+                    <ShieldCheck size={26} color={colors.primary} />
+                  </View>
+                  <Text accessibilityRole="header" style={styles.title}>Set your password</Text>
+                  <Text style={styles.subtitle}>
+                    This is your first sign-in. Create a password to use from now on instead of your date of birth.
+                  </Text>
+
+                  <ErrorBanner message={showError} />
+
+                  <Field
+                    label="New password"
+                    icon={Lock}
+                    secure
+                    placeholder="At least 8 characters"
+                    value={newPassword}
+                    onChangeText={v => { setNewPassword(v); setShowError(''); }}
+                    returnKeyType="next"
+                    textContentType="newPassword"
+                    autoComplete="new-password"
+                    onSubmitEditing={() => confirmRef.current?.focus()}
+                    blurOnSubmit={false}
+                    autoFocus
+                  />
+                  <Field
+                    ref={confirmRef}
+                    label="Confirm password"
+                    icon={Lock}
+                    secure
+                    placeholder="Re-enter new password"
+                    value={confirmPassword}
+                    onChangeText={v => { setConfirmPassword(v); setShowError(''); }}
+                    returnKeyType="done"
+                    textContentType="newPassword"
+                    autoComplete="new-password"
+                    onSubmitEditing={finishActivation}
+                  />
+
+                  <View style={styles.rules}>
+                    <Rule met={longEnough}>At least 8 characters</Rule>
+                    <Rule met={matches}>Both passwords match</Rule>
+                    <Text style={styles.ruleNote}>Must be different from your date-of-birth password.</Text>
+                  </View>
+
+                  <Button
+                    onPress={finishActivation}
+                    loading={busy === 'activate'}
+                    disabled={showLoading || !longEnough || !matches}
+                    style={styles.primaryButton}
+                  >
+                    Save and sign in
+                  </Button>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={backToSignIn}
+                    disabled={showLoading}
+                    style={styles.backLink}
+                  >
+                    <ArrowLeft size={18} color={colors.primary} />
+                    <Text style={styles.linkText}>Back to sign in</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  <Text accessibilityRole="header" style={styles.title}>{parentSignIn ? 'Parent sign-in' : 'Welcome back'}</Text>
+                  {!parentSignIn && <Text style={styles.subtitle}>Sign in to continue to your hostel account.</Text>}
+
+                  <ErrorBanner message={showError} />
+
+                  <Field
+                    label={parentSignIn ? 'Registered mobile number' : 'Username or roll number'}
+                    icon={User}
+                    placeholder={parentSignIn ? 'Enter registered mobile number' : 'Enter username or roll number'}
+                    value={credentials.userName}
+                    onChangeText={v => handleInputChange('userName', v)}
+                    returnKeyType="next"
+                    textContentType={parentSignIn ? 'telephoneNumber' : 'username'}
+                    autoComplete={parentSignIn ? 'tel' : 'username'}
+                    keyboardType={parentSignIn ? 'phone-pad' : 'default'}
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                    blurOnSubmit={false}
+                  />
+                  <Field
+                    ref={passwordRef}
+                    label={parentSignIn ? 'Student date of birth' : 'Password'}
+                    icon={Lock}
+                    secure
+                    placeholder={parentSignIn ? 'DDMMYYYY' : 'Enter your password'}
+                    value={credentials.password}
+                    onChangeText={v => handleInputChange('password', v)}
+                    returnKeyType="go"
+                    textContentType={parentSignIn ? 'none' : 'password'}
+                    autoComplete={parentSignIn ? 'off' : 'password'}
+                    keyboardType={parentSignIn ? 'number-pad' : 'default'}
+                    maxLength={parentSignIn ? 8 : undefined}
+                    onSubmitEditing={handleLogin}
+                  />
+
+                  {!parentSignIn && <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Forgot password"
+                    onPress={() => navigation.navigate('ForgotPassword')}
+                    disabled={showLoading}
+                    style={styles.forgot}
+                    hitSlop={8}
+                  >
+                    <Text style={styles.linkText}>Forgot password?</Text>
+                  </TouchableOpacity>}
+
+                  <Button
+                    onPress={handleLogin}
+                    loading={busy === 'login'}
+                    disabled={showLoading}
+                    style={styles.primaryButton}
+                  >
+                    Sign in
+                  </Button>
+
+                  <TouchableOpacity accessibilityRole="button" onPress={toggleParentSignIn}
+                    disabled={showLoading} style={styles.backLink}>
+                    <Text style={styles.linkText}>{parentSignIn ? 'Back to account sign-in' : 'Parent sign-in with mobile number'}</Text>
+                  </TouchableOpacity>
+
+                  {!parentSignIn && <>
+                  <View style={styles.tip}>
+                    <Info size={18} color={colors.primary} />
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipStrong}>First time? </Text>
+                      Sign in with your roll number and your date of birth as the password (DDMMYYYY).
+                    </Text>
+                  </View>
+
+                  <View style={styles.divider}>
+                    <View style={styles.rule1} />
+                    <Text style={styles.dividerText}>OR</Text>
+                    <View style={styles.rule1} />
+                  </View>
+
+                  <Button
+                    variant="secondary"
+                    onPress={handleGoogleLogin}
+                    loading={busy === 'google'}
+                    disabled={showLoading}
+                    accessibilityLabel="Continue with Google"
+                  >
+                    {busy === 'google' ? null : <AntDesign name="google" size={20} color="#DB4437" />}
+                    <Text style={styles.googleText}>Continue with Google</Text>
+                  </Button>
+                  </>}
+                </>
+              )}
+            </View>
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => navigation.navigate('Settings')}
+              style={styles.textSize}
+            >
+              <Type size={16} color={colors.mutedText} />
+              <Text style={styles.textSizeLabel}>Text size</Text>
+            </TouchableOpacity>
+            <Text style={styles.footer}>© 2026 National Engineering College</Text>
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
-      <LoadingOverlay visible={showLoading} message="Authenticating..." />
     </>
   );
 };
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  scroll: { flexGrow: 1 },
+  hero: {
+    backgroundColor: colors.primary, alignItems: 'center', paddingHorizontal: 24, paddingBottom: 72,
+    borderBottomLeftRadius: 28, borderBottomRightRadius: 28,
+  },
+  logoTile: {
+    width: 72, height: 72, borderRadius: 20, backgroundColor: colors.card,
+    alignItems: 'center', justifyContent: 'center', boxShadow: '0px 6px 16px rgba(23, 43, 77, 0.25)',
+  },
+  logo: { width: 58, height: 58, borderRadius: 14 },
+  college: { marginTop: 14, color: colors.highlightText, fontSize: typography.heroTitle, fontWeight: '700', textAlign: 'center' },
+  product: { marginTop: 4, color: colors.highlightDescription, fontSize: typography.body, textAlign: 'center' },
+  body: { flex: 1, paddingHorizontal: 16, marginTop: -48, alignItems: 'center' },
+  card: {
+    width: '100%', maxWidth: 440, backgroundColor: colors.card, borderRadius: 20, padding: 24,
+    borderWidth: 1, borderColor: colors.border, boxShadow: '0px 8px 24px rgba(23, 43, 77, 0.08)',
+  },
+  badge: {
+    width: 52, height: 52, borderRadius: 16, backgroundColor: colors.primarySoft,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 14,
+  },
+  title: { color: colors.text, fontSize: typography.pageTitle, fontWeight: '700' },
+  subtitle: { marginTop: 6, marginBottom: 20, color: colors.mutedText, fontSize: typography.body, lineHeight: 20 },
+  error: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: colors.dangerSoft,
+    borderWidth: 1, borderColor: '#FECACA', borderRadius: 12, padding: 12, marginBottom: 16,
+  },
+  errorText: { flex: 1, color: colors.danger, fontSize: typography.body, fontWeight: '500' },
+  field: { marginBottom: 16 },
+  label: { marginBottom: 8, color: colors.text, fontSize: typography.header, fontWeight: '600' },
+  inputRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 14,
+    borderRadius: 12, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.surface,
+  },
+  inputRowFocused: { borderColor: colors.primary, backgroundColor: colors.card },
+  input: { flex: 1, minHeight: 50, paddingVertical: 12, backgroundColor: 'transparent' },
+  eye: { padding: 4 },
+  forgot: { alignSelf: 'flex-end', marginTop: -4, marginBottom: 20, paddingVertical: 4 },
+  linkText: { color: colors.primary, fontSize: typography.body, fontWeight: '600' },
+  primaryButton: { minHeight: 52, borderRadius: 14 },
+  tip: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 20, padding: 12,
+    borderRadius: 12, backgroundColor: colors.primarySoft,
+  },
+  tipText: { flex: 1, color: colors.text, fontSize: typography.supporting, lineHeight: 18 },
+  tipStrong: { fontWeight: '700', color: colors.text, fontSize: typography.supporting },
+  divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 20 },
+  rule1: { flex: 1, height: 1, backgroundColor: colors.border },
+  dividerText: { marginHorizontal: 12, color: colors.mutedText, fontSize: typography.supporting, fontWeight: '600' },
+  googleText: { marginLeft: 10, color: colors.text, fontSize: typography.button, fontWeight: '600' },
+  rules: { marginTop: 2, marginBottom: 20, gap: 8 },
+  rule: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  ruleDot: {
+    width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: colors.borderStrong,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  ruleDotMet: { backgroundColor: colors.success, borderColor: colors.success },
+  ruleText: { color: colors.mutedText, fontSize: typography.body },
+  ruleTextMet: { color: colors.success, fontWeight: '600' },
+  ruleNote: { marginTop: 2, color: colors.mutedText, fontSize: typography.supporting },
+  backLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 14, minHeight: 44 },
+  textSize: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 20, minHeight: 44, paddingHorizontal: 12 },
+  textSizeLabel: { color: colors.mutedText, fontSize: typography.body, fontWeight: '600' },
+  footer: { marginTop: 8, color: colors.mutedText, fontSize: typography.supporting, textAlign: 'center' },
+});
 
 export default LoginScreen;

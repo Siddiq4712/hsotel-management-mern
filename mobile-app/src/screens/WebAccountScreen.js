@@ -3,7 +3,8 @@ import { Monitor, LogOut, Settings } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
 import colors from '../theme/colors';
 import React from 'react';
-import { Alert, Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { AppAlert } from '../utils/appAlert';
 import { Text } from '../components/common/ReferenceDesign';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
@@ -21,7 +22,7 @@ export default function WebAccountScreen() {
     try {
       await Linking.openURL(webUrl);
     } catch {
-      Alert.alert('Could not open dashboard', `Open ${webUrl} in your browser. Make sure the web app is running.`);
+      AppAlert.alert('Could not open dashboard', `Open ${webUrl} in your browser. Make sure the web app is running.`);
     }
   };
 

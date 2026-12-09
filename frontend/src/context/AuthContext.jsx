@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect } from 'react';
 import { authAPI } from '../services/api';
+import { registerWebPushToken, unregisterWebPushToken } from '../services/fcm';
 
 const AuthContext = createContext();
 const normalizeRole = (role) => {
@@ -62,15 +63,26 @@ export const AuthProvider = ({ children }) => {
     setLoading(false);
   }, []);
 
+  useEffect(() => {
+    if (user?.userId || user?.id) {
+      registerWebPushToken({ promptUser: false });
+    }
+  }, [user?.userId, user?.id]);
+
+  const completeLogin = useCallback((token, user) => {
+    const normalizedUser = normalizeUser(user);
+    localStorage.setItem('token', token);
+    localStorage.setItem('user', JSON.stringify(normalizedUser));
+    setUser(normalizedUser);
+  }, []);
+
   const login = async (credentials) => {
     try {
       const response = await authAPI.login(credentials);
-      const { token, user } = response.data;
-      const normalizedUser = normalizeUser(user);
-
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(normalizedUser));
-      setUser(normalizedUser);
+      const { token, user, activationToken } = response.data;
+      if (activationToken) return { success: true, activationToken };
+      completeLogin(token, user);
+      registerWebPushToken({ promptUser: false });
 
       return { success: true };
     } catch (error) {
@@ -82,10 +94,13 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    unregisterWebPushToken();
     sessionStorage.removeItem('rememberedAdminStaffId');
     sessionStorage.removeItem('activeAdminStaffId');
     sessionStorage.removeItem('activeAdminStaffScope');
     sessionStorage.removeItem('adminWorkspace');
+    sessionStorage.removeItem('adminWorkspaceScope');
+    sessionStorage.removeItem('adminMessInventory');
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);
@@ -94,6 +109,7 @@ export const AuthProvider = ({ children }) => {
   const value = {
     user,
     login,
+    completeLogin,
     logout,
     loading
   };
