@@ -1,92 +1,15 @@
-import { cornerRadius } from '../../theme/cornerRadius';
 import { PermissionButton, PermissionPopconfirm as Popconfirm } from '../common/PermissionControls';
-import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import { MessPageHeader } from './MessPageDesign';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Card, Table, Button, Tag, Space, message, Modal, Form, Input, Select, InputNumber, Typography, Divider, ConfigProvider, theme, Row, Col } from 'antd';
-import {
-  Plus, Edit2, Trash2, Search, ChefHat, 
-  BookOpen, Beaker, Save, X, Info, LayoutGrid, Utensils
-} from 'lucide-react';
+import Alert from '../common/WorkspaceAlert';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Table, Button, Tag, Space, message, Modal, Form, Input, Select, InputNumber } from 'antd';
+import { Plus, Edit2, Trash2, Search, Save } from 'lucide-react';
 import { messAPI } from '../../services/api';
 
 const { Option } = Select;
 const { TextArea } = Input;
-const { Title, Text } = Typography;
 
-/* ─── Design Tokens ─── */
-const T = {
-  bg:        '#F7F8FA',
-  surface:   '#FFFFFF',
-  border:    '#E8EAED',
-  borderHov: '#C8CDD5',
-  ink:       '#141820',
-  inkMid:    '#4B5263',
-  inkSoft:   '#8B92A5',
-  accent:    '#2563eb',
-  accentBg:  '#EBF2FF',
-  danger:    '#DC2626',
-  dangerBg:  '#FEF2F2',
-  success:   '#16A34A',
-  successBg: '#F0FDF4',
-  shadow:    '0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)',
-};
-
-/* ─── Shared UI Components ─── */
-const StatCard = ({ label, value, icon: Icon, accent }) => (
-  <div style={{
-    background: T.surface, border: `1px solid ${T.border}`,
-    borderRadius: cornerRadius.surface, padding: '20px 24px',
-    display: 'flex', alignItems: 'center', gap: 16,
-    boxShadow: T.shadow,
-  }}>
-    <div style={{
-      width: 44, height: 44, borderRadius: cornerRadius.control,
-      background: accent ? T.accentBg : T.bg,
-      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-    }}>
-      <Icon size={20} color={accent ? T.accent : T.inkSoft} />
-    </div>
-    <div>
-      <div style={{ fontSize: 22, fontWeight: 700, color: T.ink, lineHeight: 1.2 }}>{value}</div>
-      <div style={{ fontSize: 12, color: T.inkSoft, marginTop: 2, fontWeight: 600, letterSpacing: '0.02em' }}>{label.toUpperCase()}</div>
-    </div>
-  </div>
-);
-
-const FieldLabel = ({ children }) => (
-  <div style={{ fontSize: 12, fontWeight: 600, color: T.inkMid, marginBottom: 6, letterSpacing: '0.04em' }}>
-    {children}
-  </div>
-);
-
-const ActionBtn = ({ icon, children, onClick, variant }) => {
-  const styles = {
-    danger:  { bg: T.dangerBg, color: T.danger, hover: '#FEE2E2' },
-    default: { bg: T.surface, color: T.inkMid, border: T.border, hover: T.bg },
-  };
-  const s = styles[variant] || styles.default;
-
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: 5,
-        padding: children ? '5px 12px' : '6px',
-        borderRadius: cornerRadius.tag, border: s.border ? `1px solid ${s.border}` : 'none',
-        background: s.bg, color: s.color,
-        fontSize: 12, fontWeight: 600, cursor: 'pointer',
-        transition: 'all 0.15s',
-      }}
-      onMouseEnter={e => e.currentTarget.style.background = s.hover}
-      onMouseLeave={e => e.currentTarget.style.background = s.bg}
-    >
-      {icon}{children}
-    </button>
-  );
-};
-
-/* ─── Main Component ─────────────────────────────────────────────── */
 const RecipeManagement = () => {
   const [recipes, setRecipes] = useState([]);
   const [items, setItems] = useState([]);
@@ -115,13 +38,7 @@ const RecipeManagement = () => {
     }
   }, []);
 
-  useEffect(() => {
-    fetchData();
-    const link = document.createElement('link');
-    link.href = 'https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap';
-    link.rel = 'stylesheet';
-    document.head.appendChild(link);
-  }, [fetchData]);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   // FIX: Populate ingredients correctly for Form.List
   const handleEdit = (record) => {
@@ -184,162 +101,108 @@ const RecipeManagement = () => {
     }
   };
 
-  /* ── Stats ── */
-  const stats = useMemo(() => {
-    const totalRecipes = recipes.length;
-    const avgComponents = totalRecipes > 0 
-      ? (recipes.reduce((acc, curr) => acc + (curr.Ingredients?.length || 0), 0) / totalRecipes).toFixed(1)
-      : 0;
-    const mostComplex = recipes.reduce((prev, current) => 
-        ((prev.Ingredients?.length || 0) > (current.Ingredients?.length || 0)) ? prev : current, 
-    { name: 'None', Ingredients: [] });
-
-    return { totalRecipes, avgComponents, mostComplexName: mostComplex.name };
-  }, [recipes]);
-
-  /* ── Table Columns ── */
   const columns = [
-    { 
-      title: <span style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft }}>DISH NAME</span>,
+    {
+      title: 'Dish name',
       dataIndex: 'name',
       key: 'name',
-      render: (t) => <span style={{ fontWeight: 600, color: T.ink, fontSize: 14 }}>{t}</span>
+      render: name => <strong>{name}</strong>,
     },
     {
-      title: <span style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft }}>COMPOSITION (PER SERVING)</span>,
+      title: 'Composition (per serving)',
       key: 'ingredients',
-      render: (_, record) => {
-        const list = record.Ingredients || record.ingredients || [];
-        return (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {list.map((ing, idx) => (
-              <span key={idx} style={{
-                display: 'inline-flex', alignItems: 'center', padding: '3px 10px', borderRadius: cornerRadius.pill,
-                backgroundColor: T.accentBg, color: T.accent, fontSize: 12, fontWeight: 600, border: `1px solid #D4E6FF`
-              }}>
-                {ing.ItemDetail?.name || 'Item'}: {parseFloat(ing.quantity_per_serving).toFixed(3)} {ing.UOMDetail?.abbreviation}
-              </span>
-            ))}
-          </div>
-        );
-      }
+      render: (_, record) => (
+        <Space size={[6, 6]} wrap>
+          {(record.Ingredients || record.ingredients || []).map((ingredient, index) => (
+            <Tag key={index} color="processing" variant="filled" className="mess-recipe-ingredient">
+              {ingredient.ItemDetail?.name || 'Item'}: {parseFloat(ingredient.quantity_per_serving).toFixed(3)} {ingredient.UOMDetail?.abbreviation}
+            </Tag>
+          ))}
+        </Space>
+      ),
     },
     {
       title: 'Actions',
       key: 'actions',
-      align: 'center',
+      align: 'right',
       render: (_, record) => (
-        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-          <ActionBtn icon={<Edit2 size={13}/>} onClick={() => handleEdit(record)}>Edit</ActionBtn>
+        <Space size={6}>
+          <Button icon={<Edit2 size={13} />} onClick={() => handleEdit(record)}>Edit</Button>
           <Popconfirm permissionAction="delete" title="Delete recipe?" onConfirm={() => handleDelete(record.id)}>
-            <ActionBtn icon={<Trash2 size={13}/>} variant="danger" />
+            <PermissionButton permissionAction="delete" danger type="text" aria-label={`Delete ${record.name}`} icon={<Trash2 size={15} />} />
           </Popconfirm>
-        </div>
-      )
-    }
+        </Space>
+      ),
+    },
   ];
 
   return (
-    <ConfigProvider theme={{ token: { colorPrimary: T.accent } }}>
-      <style>{`
-        .pm-form-input .ant-input, .pm-form-input .ant-select-selector, .pm-form-input .ant-input-number { border-radius: var(--ui-radius-control) !important; }
-        .pm-modal .ant-modal-content { border-radius: var(--ui-radius-surface); overflow: hidden; }
-      `}</style>
-
-      <div className="module-page">
-        <WorkspacePageHeader title="Recipe Master" icon={BookOpen} description="Manage ingredient quantities for each serving." />
-        <Card>
-          <WorkspaceToolbar className="mb-4">
-            <Input aria-label="Search recipes" className="workspace-search" prefix={<Search size={16} aria-hidden="true" />}
-              placeholder="Search recipes" value={searchText} onChange={event => setSearchText(event.target.value)} allowClear />
-            <div className="workspace-toolbar-actions">
-              <PermissionButton permissionAction="create" type="primary" icon={<Plus size={16} />}
-                onClick={() => { setEditingRecipe(null); form.resetFields(); setModalVisible(true); }}>New Recipe</PermissionButton>
-            </div>
-          </WorkspaceToolbar>
-          <Table columns={columns} dataSource={recipes.filter(recipe => recipe.name?.toLowerCase().includes(searchText.trim().toLowerCase()))}
-            rowKey="id" loading={loading} pagination={{ pageSize: 8 }} scroll={{ x: 700 }} />
-        </Card>
-
-        {/* Create/Edit Modal */}
-        <Modal
-          className="pm-modal"
-          title={
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ width: 32, height: 32, borderRadius: cornerRadius.control, background: T.accentBg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <ChefHat size={15} color={T.accent} />
-              </div>
-              <span style={{ fontSize: 15, fontWeight: 700, color: T.ink }}>
-                {editingRecipe ? 'Update Recipe' : 'Configure New Recipe'}
-              </span>
-            </div>
-          }
-          open={modalVisible}
-          onCancel={() => setModalVisible(false)}
-          footer={null}
-          width={720}
-          destroyOnHidden // Ensures Form.List re-registers correctly
-        >
-          <Form form={form} layout="vertical" onFinish={onFinish} className="pm-form-input" style={{ marginTop: 8 }}>
-            <Form.Item name="name" label={<FieldLabel>Dish Name</FieldLabel>} rules={[{ required: true }]}>
-              <Input placeholder="e.g. Vegetable Biryani" />
-            </Form.Item>
-            <Form.Item name="description" label={<FieldLabel>Preparation Notes</FieldLabel>}>
-              <TextArea rows={2} placeholder="Brief instructions..." />
-            </Form.Item>
-
-            <div style={{ background: '#FFFBEB', border: '1px solid #FEF3C7', padding: '12px 16px', borderRadius: cornerRadius.surface, marginBottom: 20 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#92400E', fontWeight: 700, fontSize: 12 }}>
-                    <Info size={14} /> INGREDIENT RATIO (PER PERSON)
-                </div>
-                <div style={{ fontSize: 12, color: '#B45309', marginTop: 4 }}>
-                    Enter quantities for exactly 1 plate. The system auto-calculates bulk orders.
-                </div>
-            </div>
-
-            <Form.List name="items">
-              {(fields, { add, remove }) => (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  {fields.map(({ key, name, ...restField }) => (
-                    <div key={key} style={{ 
-                        background: T.bg, border: `1px solid ${T.border}`, 
-                        padding: '16px', borderRadius: cornerRadius.surface, display: 'flex', gap: 12, alignItems: 'start'
-                    }}>
-                      <Form.Item {...restField} name={[name, 'item_id']} label={<FieldLabel>Material</FieldLabel>} style={{ flex: 1, marginBottom: 0 }} rules={[{required: true}]}>
-                        <Select showSearch placeholder="Select item" optionFilterProp="children">
-                          {items.map(i => <Option key={i.id} value={i.id}>{i.name}</Option>)}
-                        </Select>
-                      </Form.Item>
-                      <Form.Item {...restField} name={[name, 'quantity_per_serving']} label={<FieldLabel>Qty/Person</FieldLabel>} style={{ width: 120, marginBottom: 0 }} rules={[{required: true}]}>
-                        <InputNumber precision={3} style={{ width: '100%' }} />
-                      </Form.Item>
-                      <Form.Item {...restField} name={[name, 'unit_id']} label={<FieldLabel>Unit</FieldLabel>} style={{ width: 100, marginBottom: 0 }} rules={[{required: true}]}>
-                        <Select placeholder="Unit">
-                          {uoms.map(u => <Option key={u.id} value={u.id}>{u.abbreviation}</Option>)}
-                        </Select>
-                      </Form.Item>
-                      <button type="button" onClick={() => remove(name)} style={{ marginTop: 30, background: 'none', border: 'none', cursor: 'pointer', color: T.inkSoft }}>
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  ))}
-                  <button type="button" onClick={() => add()} style={{ width: '100%', padding: '12px', borderRadius: cornerRadius.control, border: `2px dashed ${T.border}`, background: 'none', color: T.inkMid, fontWeight: 600, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                    <Plus size={16} /> Add Ingredient Component
-                  </button>
-                </div>
-              )}
-            </Form.List>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 24 }}>
-              <button type="button" onClick={() => setModalVisible(false)} style={{ padding: '9px 20px', borderRadius: cornerRadius.control, border: `1px solid ${T.border}`, background: T.surface, color: T.inkMid, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-              <PermissionNativeButton permissionAction={editingRecipe ? 'edit' : 'create'} type="submit" style={{ padding: '9px 24px', borderRadius: cornerRadius.control, border: 'none', background: T.accent, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Save size={16} /> {editingRecipe ? 'Update Recipe' : 'Save Recipe'}
-              </PermissionNativeButton>
-            </div>
-          </Form>
-        </Modal>
+    <section className="mess-design mess-page-stack">
+      <MessPageHeader title="Recipe Master" description="Manage ingredient quantities for each serving." />
+      <div className="workspace-data-panel inventory-table">
+        <WorkspaceToolbar className="workspace-data-toolbar">
+          <Input aria-label="Search recipes" className="mess-filter-search" prefix={<Search size={16} aria-hidden="true" />}
+            placeholder="Search recipes" value={searchText} onChange={event => setSearchText(event.target.value)} allowClear />
+          <div className="workspace-toolbar-actions">
+            <PermissionButton permissionAction="create" type="primary" icon={<Plus size={16} />}
+              onClick={() => { setEditingRecipe(null); form.resetFields(); setModalVisible(true); }}>New Recipe</PermissionButton>
+          </div>
+        </WorkspaceToolbar>
+        <Table columns={columns} dataSource={recipes.filter(recipe => recipe.name?.toLowerCase().includes(searchText.trim().toLowerCase()))}
+          rowKey="id" loading={loading} pagination={{ pageSize: 8 }} scroll={{ x: 700 }} />
       </div>
-    </ConfigProvider>
+
+      <Modal title={editingRecipe ? 'Update Recipe' : 'Configure New Recipe'} open={modalVisible}
+        onCancel={() => setModalVisible(false)} footer={null} width={720} destroyOnHidden>
+        <Form form={form} layout="vertical" onFinish={onFinish} className="mess-recipe-editor">
+          <Form.Item name="name" label="Dish Name" rules={[{ required: true }]}>
+            <Input placeholder="e.g. Vegetable Biryani" />
+          </Form.Item>
+          <Form.Item name="description" label="Preparation Notes">
+            <TextArea rows={2} placeholder="Brief instructions..." />
+          </Form.Item>
+
+          <Alert type="info" showIcon closable={false} title="Ingredient quantities per serving"
+            description="Enter the quantity for one serving. The system uses these amounts to calculate larger batches." />
+
+          <Form.List name="items">
+            {(fields, { add, remove }) => (
+              <div className="mess-recipe-ingredients">
+                {fields.map(({ key, name, ...restField }) => (
+                  <div key={key} className="mess-recipe-editor-row">
+                    <Form.Item {...restField} name={[name, 'item_id']} label="Material" rules={[{ required: true }]}>
+                      <Select showSearch placeholder="Select item" optionFilterProp="children">
+                        {items.map(item => <Option key={item.id} value={item.id}>{item.name}</Option>)}
+                      </Select>
+                    </Form.Item>
+                    <Form.Item {...restField} name={[name, 'quantity_per_serving']} label="Qty/Person" rules={[{ required: true }]}>
+                      <InputNumber precision={3} />
+                    </Form.Item>
+                    <Form.Item {...restField} name={[name, 'unit_id']} label="Unit" rules={[{ required: true }]}>
+                      <Select placeholder="Unit">
+                        {uoms.map(unit => <Option key={unit.id} value={unit.id}>{unit.abbreviation}</Option>)}
+                      </Select>
+                    </Form.Item>
+                    <Button type="text" danger aria-label={`Remove ingredient ${name + 1}`} icon={<Trash2 size={16} />}
+                      onClick={() => remove(name)} />
+                  </div>
+                ))}
+                <Button className="mess-recipe-add" icon={<Plus size={16} />} onClick={() => add()}>
+                  Add Ingredient Component
+                </Button>
+              </div>
+            )}
+          </Form.List>
+
+          <div className="mess-recipe-actions">
+            <Button onClick={() => setModalVisible(false)}>Cancel</Button>
+            <PermissionButton permissionAction={editingRecipe ? 'edit' : 'create'} type="primary" htmlType="submit" loading={loading} icon={<Save size={16} />}>
+              {editingRecipe ? 'Update Recipe' : 'Save Recipe'}
+            </PermissionButton>
+          </div>
+        </Form>
+      </Modal>
+    </section>
   );
 };
 

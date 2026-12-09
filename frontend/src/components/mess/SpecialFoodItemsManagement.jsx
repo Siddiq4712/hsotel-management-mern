@@ -4,6 +4,7 @@ import { Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typog
 import { Plus, Edit3, Trash2 } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import AdditionalFoodStudentReport from './AdditionalFoodStudentReport';
+import SelectionOptions from '../common/SelectionOptions';
 
 const { Title, Text } = Typography;
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -86,8 +87,12 @@ export default function SpecialFoodItemsManagement() {
         <Form.Item label="Name" name="name" rules={[{ required: true, whitespace: true, message: 'Enter a food name.' }]}><Input maxLength={255} /></Form.Item>
         <Form.Item label="Price (₹)" name="price" rules={[{ required: true, message: 'Enter a price.' }]}><InputNumber min={0} max={99999999.99} precision={2} className="w-full" /></Form.Item>
         <Form.Item label="Maximum quantity per student" name="max_quantity_per_student" extra="Total allowed for this food on one serving date, across all student orders." rules={[{ required: true, type: 'integer', min: 1, max: 1000, message: 'Enter a whole maximum quantity from 1 to 1000.' }]}><InputNumber min={1} max={1000} precision={0} className="w-full" /></Form.Item>
-        <Form.Item label="Category" name="category" rules={[{ required: true, message: 'Select Veg or Non-Veg.' }]}><Select options={['Veg', 'Non-Veg'].map(value => ({ value, label: value }))} /></Form.Item>
-        <Form.Item label="Meal" name="meal_type" rules={[{ required: true, message: 'Select Breakfast, Lunch, or Dinner.' }]}><Select options={['Breakfast', 'Lunch', 'Dinner'].map(value => ({ value, label: value }))} /></Form.Item>
+        <Form.Item label="Category" name="category" rules={[{ required: true, message: 'Select Veg or Non-Veg.' }]}>
+          <SelectionOptions aria-label="Category" options={['Veg', 'Non-Veg'].map(value => ({ value, label: value }))} />
+        </Form.Item>
+        <Form.Item label="Meal" name="meal_type" rules={[{ required: true, message: 'Select Breakfast, Lunch, or Dinner.' }]}>
+          <SelectionOptions aria-label="Meal" options={['Breakfast', 'Lunch', 'Dinner'].map(value => ({ value, label: value }))} />
+        </Form.Item>
         <Form.Item label="Repeat" htmlFor="additional-food-repeat"><Input id="additional-food-repeat" value="Weekly" readOnly /></Form.Item>
         <Form.Item label="Day" name="weekly_day" rules={[{ required: true, message: 'Select a weekly day.' }]}><Select placeholder="Select day" options={days.map((label, value) => ({ label, value }))} /></Form.Item>
         <Form.Item label="Order deadline (IST)" name="order_deadline_time" extra="Students must confirm before this time on the serving day. Latest allowed: 7:00 PM." rules={[{ required: true, message: 'Select an ordering deadline.' }, { validator: (_, value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value || '') && value <= '19:00' ? Promise.resolve() : Promise.reject(new Error('The deadline cannot be later than 7:00 PM.')) }]}><Input type="time" max="19:00" step={60} /></Form.Item>

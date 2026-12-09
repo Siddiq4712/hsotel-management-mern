@@ -1,13 +1,18 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Table, Button, message, Typography, Card, Space, ConfigProvider, Select, Statistic, Row, Col } from 'antd';
-import { RefreshCw, ChefHat } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Table, Button, Drawer, message, Typography, Select } from 'antd';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
 import { DatePicker } from '../common/MomentPickers';
 import AdditionalFoodStudentReport from './AdditionalFoodStudentReport';
-import { additionalFoodSummary, ACTIVE_FOOD_ORDER_STATUSES } from '../../utils/additionalFoodSummary';
+import {
+  additionalFoodSummary, ACTIVE_FOOD_ORDER_STATUSES, foodOrderServingDate, foodOrderItemMeal, foodOrderItemName,
+} from '../../utils/additionalFoodSummary';
+import { MessPageHeader } from './MessPageDesign';
+import { PermissionButton, PermissionModal } from '../common/PermissionControls';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
+import WorkspaceToolbar from '../common/WorkspaceToolbar';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const columns = [
   { title: 'Serving date', dataIndex: 'serving_date', render: value => moment(value).format('DD MMM YYYY') },
   { title: 'Category', dataIndex: 'category' },
@@ -18,49 +23,114 @@ const columns = [
   { title: 'Mess extras (qty)', dataIndex: 'staff_quantity', align: 'right' },
   { title: 'Total quantity', dataIndex: 'quantity', align: 'right', render: value => <Text strong>{value}</Text> },
 ];
+const orderColumns = [
+  { title: 'Order', dataIndex: 'id', render: id => `#${id}` },
+  { title: 'Student', key: 'student', render: (_, order) => order.Student?.userName || `Student #${order.student_id}` },
+  { title: 'Serving date', key: 'serving_date', render: (_, order) => moment(foodOrderServingDate(order)).format('DD MMM YYYY') },
+  { title: 'Source', dataIndex: 'order_source', render: source => source === 'staff' ? 'Mess extra' : 'Student order' },
+  { title: 'Items', dataIndex: 'FoodOrderItems', render: items => (items || []).map(item => `${foodOrderItemName(item)} × ${item.quantity}`).join(', ') },
+  { title: 'Status', dataIndex: 'status', render: status => status.charAt(0).toUpperCase() + status.slice(1) },
+];
 
 export default function MessOrderDashboard() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [date, setDate] = useState(null);
   const [meal, setMeal] = useState('all');
+  const [manageOrdersOpen, setManageOrdersOpen] = useState(false);
+  const [orderToCancel, setOrderToCancel] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
+  const requestVersion = useRef(0);
   const fetchOrders = useCallback(async (automatic = false) => {
+    const version = ++requestVersion.current;
     if (!automatic) setLoading(true);
     try {
       const response = await messAPI.getFoodOrders({ status: ACTIVE_FOOD_ORDER_STATUSES });
-      setOrders(response.data.data || []);
-    } catch (error) { message.error(error.response?.data?.message || 'Unable to load the food order summary.'); }
-    finally { setLoading(false); }
+      if (version === requestVersion.current) setOrders(response.data.data || []);
+    } catch (error) {
+      if (version === requestVersion.current) message.error(error.response?.data?.message || 'Unable to load the food order summary.');
+    } finally {
+      if (version === requestVersion.current) setLoading(false);
+    }
   }, []);
   useEffect(() => {
     fetchOrders();
     const interval = setInterval(() => fetchOrders(true), 30000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      requestVersion.current++;
+    };
   }, [fetchOrders]);
-  const summary = useMemo(() => additionalFoodSummary(orders, { date: date?.format('YYYY-MM-DD'), meal }), [orders, date, meal]);
-  return <ConfigProvider>
-    <div className="module-page p-8 bg-slate-50 min-h-screen">
-      <div className="module-page-header flex justify-between items-center mb-8 flex-wrap gap-4">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-blue-600 rounded-control shadow-lg shadow-blue-100"><ChefHat className="text-white" size={24} /></div>
-          <div><Title level={2} style={{ margin: 0 }}>Additional Food Order Summary</Title>
-            <Text type="secondary">Student orders and extras recorded by mess staff, updated every 30 seconds.</Text></div>
-        </div>
-        <Space wrap><AdditionalFoodStudentReport /><Button icon={<RefreshCw size={16} />} onClick={() => fetchOrders()}>Refresh</Button></Space>
-      </div>
-      <Space wrap className="mb-6">
-        <DatePicker aria-label="Summary serving date" value={date} onChange={setDate} placeholder="All serving dates" format="DD MMM YYYY" />
-        <Select aria-label="Summary meal" value={meal} onChange={setMeal} style={{ minWidth: 160 }} options={['all', 'Breakfast', 'Lunch', 'Dinner'].map(value => ({ value, label: value === 'all' ? 'All meals' : value }))} />
-      </Space>
-      <Row gutter={[16, 16]} className="mb-6">
-        <Col xs={24} sm={8}><Card><Statistic title="Students" value={summary.student_count} /></Card></Col>
-        <Col xs={24} sm={8}><Card><Statistic title="Food entries" value={summary.rows.length} /></Card></Col>
-        <Col xs={24} sm={8}><Card><Statistic title="Total quantity" value={summary.quantity} /></Card></Col>
-      </Row>
-      <Card>
-        <Text type="secondary">Each food's student count is unique: a student with both an order and a mess-recorded extra is counted once. Cancelled orders are excluded.</Text>
-        <Table rowKey="key" dataSource={summary.rows} columns={columns} loading={loading} pagination={{ pageSize: 12 }} scroll={{ x: 1100 }} locale={{ emptyText: 'No additional food selections for these filters.' }} />
-      </Card>
-    </div>
-  </ConfigProvider>;
+  const servingDate = date?.format('YYYY-MM-DD');
+  const summary = useMemo(() => additionalFoodSummary(orders, { date: servingDate, meal }), [orders, servingDate, meal]);
+  const managedOrders = useMemo(() => orders.filter(order => (
+    order.status !== 'cancelled' &&
+    (!servingDate || foodOrderServingDate(order) === servingDate) &&
+    (meal === 'all' || order.FoodOrderItems?.some(item => foodOrderItemMeal(item) === meal))
+  )), [orders, servingDate, meal]);
+
+  const cancelOrder = async () => {
+    if (!orderToCancel || cancelling) return;
+    setCancelling(true);
+    try {
+      await messAPI.cancelFoodOrder(orderToCancel.id);
+      setOrders(current => current.filter(order => order.id !== orderToCancel.id));
+      setOrderToCancel(null);
+      message.success(`Order #${orderToCancel.id} cancelled.`);
+      fetchOrders(true);
+    } catch (error) {
+      message.error(error.response?.data?.message || 'Unable to cancel the order.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  return (
+    <section className="mess-design mess-page-stack">
+      <MessPageHeader title="Additional Food Order Summary"
+        description="Student orders and extras recorded by mess staff, updated every 30 seconds."
+        actions={<>
+          <Button onClick={() => setManageOrdersOpen(true)}>Manage orders</Button>
+          <AdditionalFoodStudentReport />
+          <Button onClick={() => fetchOrders()}>Refresh</Button>
+        </>} />
+      <section className="workspace-data-panel inventory-table">
+        <WorkspaceToolbar className="workspace-data-toolbar">
+          <DatePicker aria-label="Summary serving date" value={date} onChange={setDate} placeholder="All serving dates" format="DD MMM YYYY" />
+          <Select aria-label="Summary meal" value={meal} onChange={setMeal} style={{ minWidth: 160 }} options={['all', 'Breakfast', 'Lunch', 'Dinner'].map(value => ({ value, label: value === 'all' ? 'All meals' : value }))} />
+        </WorkspaceToolbar>
+        <WorkspaceTableSummary entries={[
+          ['Students', summary.student_count], ['Food entries', summary.rows.length], ['Total quantity', summary.quantity],
+        ]} />
+        <p className="mess-table-note">Each food’s student count is unique. A student with both an order and a mess-recorded extra counts once. Cancelled orders are excluded.</p>
+        <Table rowKey="key" dataSource={summary.rows} columns={columns} loading={loading} pagination={{ pageSize: 12 }} scroll={{ x: 880 }} locale={{ emptyText: 'No additional food selections for these filters.' }} />
+      </section>
+      <Drawer title="Manage additional food orders" size="large" open={manageOrdersOpen} destroyOnHidden
+        onClose={() => !orderToCancel && setManageOrdersOpen(false)}>
+        <Table
+          rowKey="id"
+          size="small"
+          dataSource={managedOrders}
+          loading={loading}
+          pagination={{ pageSize: 10 }}
+          scroll={{ x: 680 }}
+          locale={{ emptyText: 'No orders for the selected serving date and meal.' }}
+          columns={[...orderColumns, {
+            title: 'Actions', key: 'actions', render: (_, order) => order.status !== 'delivered' && (
+              <PermissionButton permissionAction="delete" permissionScreen="food-orders" danger size="small"
+                aria-label={`Cancel order #${order.id}`} onClick={() => setOrderToCancel(order)}>
+                Cancel
+              </PermissionButton>
+            ),
+          }]}
+        />
+        <PermissionModal permissionAction="delete" permissionScreen="food-orders" open={Boolean(orderToCancel)}
+          title={`Cancel order #${orderToCancel?.id}?`} okText="Cancel order" cancelText="Keep order"
+          okButtonProps={{ danger: true }} confirmLoading={cancelling}
+          onOk={cancelOrder} onCancel={() => !cancelling && setOrderToCancel(null)}>
+          <p>This will cancel every item in the order.</p>
+        </PermissionModal>
+      </Drawer>
+    </section>
+  );
 }

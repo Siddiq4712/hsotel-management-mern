@@ -1,12 +1,14 @@
 import { withScreenPermission } from '../../auth/PermissionContext';
-import { Text, Segments } from "../../components/common/ReferenceDesign";
+import { Text } from "../../components/common/ReferenceDesign";
+import SelectionOptions from '../../components/common/SelectionOptions';
 import Screen from '../../components/common/Screen';
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, FlatList, ScrollView, ActivityIndicator, Alert, TouchableOpacity, Modal } from 'react-native';
+import { View, FlatList, ScrollView, ActivityIndicator, TouchableOpacity, Modal } from 'react-native';
+import { AppAlert, showNotice } from '../../utils/appAlert';
 import { useFocusEffect } from '@react-navigation/native';
 import useForegroundScreen from '../../hooks/useForegroundScreen';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
@@ -44,7 +46,7 @@ function StudentFoodOrderScreen({ navigation }) {
       const response = await studentAPI.getSpecialFoodItems();
       if (!response.data.success) throw new Error(response.data.message || 'Unable to load additional food.');
       setFoods(response.data.data || []);
-    } catch (error) { Alert.alert('Unable to load food', error.message); }
+    } catch (error) { AppAlert.alert('Unable to load food', error.message); }
     finally { setLoading(false); }
   }, []);
   useFocusEffect(useCallback(() => { loadFoods(); }, [loadFoods]));
@@ -62,25 +64,25 @@ function StudentFoodOrderScreen({ navigation }) {
     if (submittingRef.current) return;
     let payload;
     try { payload = additionalFoodRequest(selected, quantity, servingDate); }
-    catch (error) { Alert.alert('Check your selection', error.message); return; }
+    catch (error) { AppAlert.alert('Check your selection', error.message); return; }
     submittingRef.current = true;
     setSubmitting(true);
     try {
       const response = await studentAPI.createFoodOrder(payload);
       if (!response.data.success) throw new Error(response.data.message || 'Unable to confirm additional food.');
       setSelected(null);
-      Alert.alert('Request confirmed', 'Your additional food request was saved for the selected serving date.', [
-        { text: 'OK' }, { text: 'View orders', onPress: () => navigation.navigate('MyFoodOrders') },
-      ]);
+      showNotice('Request confirmed', 'Your additional food request was saved for the selected serving date.', {
+        text: 'View orders', onPress: () => navigation.navigate('MyFoodOrders'),
+      });
       loadFoods();
-    } catch (error) { Alert.alert('Unable to confirm food', error.message); }
+    } catch (error) { AppAlert.alert('Unable to confirm food', error.message); }
     finally { submittingRef.current = false; setSubmitting(false); }
   };
   const chooseDate = value => {
     setShowDatePicker(false);
     const date = moment(value).format('YYYY-MM-DD');
     try { additionalFoodRequest(selected, 1, date); setServingDate(date); }
-    catch (error) { Alert.alert('Choose a serving date', error.message); }
+    catch (error) { AppAlert.alert('Choose a serving date', error.message); }
   };
   const changeQuantity = change => setQuantity(current => String(Math.min(selected?.max_quantity_per_student ?? 1, Math.max(1, (Number(current) || 1) + change))));
   const categories = ['Veg', 'Non-Veg'];
@@ -99,19 +101,19 @@ function StudentFoodOrderScreen({ navigation }) {
       extraData={now} refreshing={loading} onRefresh={loadFoods}
       initialNumToRender={6} maxToRenderPerBatch={6} windowSize={7}
       ListHeaderComponent={<>
-      <View className="flex-row items-center bg-white border border-gray-200 rounded-xl px-4 mb-4">
+      <View className="flex-row items-center bg-white border border-gray-300 rounded-xl px-4 mb-4">
         <Search size={19} color={colors.mutedText} /><Input accessibilityLabel="Search additional food" placeholder="Search food..." value={search} onChangeText={setSearch} className="flex-1 ml-3" />
       </View>
       <TouchableOpacity accessibilityRole="button" onPress={() => navigation.navigate('MyFoodOrders')} className="flex-row items-center self-start mb-4 py-2">
         <History size={18} color={colors.primary} /><Text className="text-blue-600 font-semibold ml-2">My orders</Text>
       </TouchableOpacity>
-      <View accessibilityLabel="Food category" style={{ gap: 6, marginBottom: 12 }}>
+      <View style={{ gap: 6, marginBottom: 12 }}>
         <Text style={{ color: colors.mutedText, fontSize: 12, fontWeight: '600' }}>Category</Text>
-        <Segments items={[[ 'all', 'All categories' ], ...categories.map(value => [value, value])]} value={category} onChange={setCategory} />
+        <SelectionOptions label="Food category" items={[[ 'all', 'All' ], ...categories.map(value => [value, value])]} value={category} onChange={setCategory} />
       </View>
       <View accessibilityLabel="Meal" style={{ gap: 6, marginBottom: 16 }}>
         <Text style={{ color: colors.mutedText, fontSize: 12, fontWeight: '600' }}>Meal</Text>
-        <Segments items={[[ 'all', 'All meals' ], ...['Breakfast', 'Lunch', 'Dinner'].map(value => [value, value])]} value={meal} onChange={setMeal} />
+        <SelectionOptions label="Meal" items={[[ 'all', 'All' ], ...['Breakfast', 'Lunch', 'Dinner'].map(value => [value, value])]} value={meal} onChange={setMeal} />
       </View>
       </>}
       ListEmptyComponent={loading ? <ActivityIndicator size="large" color={colors.primary} /> : <Text className="text-center text-gray-600 py-12">No additional food available in this category.</Text>}
@@ -142,7 +144,7 @@ function StudentFoodOrderScreen({ navigation }) {
               <Text className="text-xl font-bold text-blue-600 mb-2">Total: ₹{total}</Text>
               <Text className="text-gray-500 mb-6">This request is for the selected serving date only. The amount is added to your additional bill.</Text>
               <View className="flex-row">
-                <TouchableOpacity accessibilityRole="button" disabled={submitting} onPress={close} className="bg-gray-200 rounded-xl items-center justify-center mr-3" style={{ flex: 1, height: 48 }}><Text className="font-semibold text-gray-700">Cancel</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" disabled={submitting} onPress={close} className="bg-white border border-gray-200 rounded-xl items-center justify-center mr-3" style={{ flex: 1, height: 48 }}><Text className="font-semibold text-gray-700">Cancel</Text></TouchableOpacity>
                 <Button accessibilityRole="button" accessibilityLabel="Confirm additional food" accessibilityState={{ disabled: submitting || !!selectionClosed, busy: submitting }} disabled={submitting || selectionClosed} onPress={confirm} className="bg-blue-600 rounded-xl flex-row items-center justify-center" style={{ flex: 1, height: 48, opacity: selectionClosed ? 0.5 : 1 }}>
                   {submitting && <ActivityIndicator size="small" color="white" style={{ marginRight: 8 }} />}<Text className="text-white font-semibold">Confirm</Text>
                 </Button>

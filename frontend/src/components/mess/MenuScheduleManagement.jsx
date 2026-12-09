@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Table, Button, Space, Tag, DatePicker, Select, message, Modal, List, Typography, Row, Col, ConfigProvider, theme, Skeleton, Divider, Empty } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import dayjs from 'dayjs';
+import { useNavigate } from 'react-router-dom';
 import { 
   Search, Eye, CheckCircle2, Calendar, 
   Filter, Utensils, AlertTriangle, Plus, X, ClipboardList, 
@@ -108,6 +109,7 @@ const ActionBtn = ({ icon, children, onClick, variant }) => {
 
 /* ─── Main Component ─────────────────────────────────────────────── */
 const MenuScheduleManagement = () => {
+  const navigate = useNavigate();
   const [schedules, setSchedules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState([dayjs(), dayjs().add(7, 'day')]);
@@ -257,7 +259,7 @@ const MenuScheduleManagement = () => {
             </div>
           </div>
           <button
-            onClick={() => window.location.href='/mess/menu-planner'}
+            onClick={() => navigate('/menu-planner?workspace=mess')}
             style={{
               display: 'flex', alignItems: 'center', gap: 8, background: T.accent, color: '#fff',
               border: 'none', borderRadius: cornerRadius.control, padding: '9px 18px', fontSize: 13, fontWeight: 600,

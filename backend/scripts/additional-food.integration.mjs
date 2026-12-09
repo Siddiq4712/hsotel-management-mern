@@ -77,7 +77,12 @@ try {
   for (let i = 0; i < 2; i++) {
     const otherUser = await User.create({ userName: `Food student ${i}`, roll_number: `AF-${tag.slice(0,8)}-${i}`, userMail: `${tag}-${i}@invalid.test`, password: 'test-only', roleId: role.roleId, hostel_id: hostel.id, status: true });
     await RoomAllotment.create({ student_id: otherUser.userId, room_id: i === 0 ? room2.id : room10.id, allotment_date: period.clone().startOf('month').toDate() });
-    await invoke(createFoodOrder, { user: { ...actor, userId: otherUser.userId }, body: { serving_date: date, items: [{ food_item_id: vegFood.id, quantity: 1 }] } }, 201);
+    const vegOrder = await invoke(createFoodOrder, { user: { ...actor, userId: otherUser.userId }, body: { serving_date: date, items: [{ food_item_id: vegFood.id, quantity: 1 }] } }, 201);
+    if (i === 0) {
+      await invoke(updateFoodOrderStatus, { user: supervisor, params: { id: vegOrder.id }, body: { status: 'delivered' } });
+      await invoke(cancelFoodOrder, { user: supervisor, params: { id: vegOrder.id }, body: {} }, 409);
+      assert.equal((await FoodOrder.findByPk(vegOrder.id)).status, 'delivered');
+    }
   }
   const foodReportRequest = { user: supervisor, query: { date, meal_type: 'Lunch', include_staff: 'false' } };
   let foodReport = await invoke(getAdditionalFoodStudentReport, foodReportRequest);

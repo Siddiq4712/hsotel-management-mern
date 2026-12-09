@@ -7,7 +7,8 @@ import colors from '../../theme/colors';
 import React, { useState } from 'react';
 import usePagedHistory from '../../hooks/usePagedHistory';
 import HistoryFooter from '../../components/common/HistoryFooter';
-import { View, ScrollView, ActivityIndicator, Alert, TouchableOpacity, Modal, FlatList, StyleSheet } from 'react-native';
+import { View, ScrollView, ActivityIndicator, TouchableOpacity, Modal, FlatList, StyleSheet } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
 import { Search, Clock, CheckCircle, XCircle, Eye, Download, Calendar, Utensils, Info } from 'lucide-react-native';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
@@ -20,9 +21,9 @@ import { Picker } from '../../components/common/Picker';
 const PAYMENT_STATUSES = {
   pending: { label: 'Pending', color: colors.warning, backgroundColor: colors.warningTint },
   paid: { label: 'Paid', color: colors.success, backgroundColor: colors.successTint },
-  refunded: { label: 'Refunded', color: colors.accent, backgroundColor: colors.accentTint },
-  not_payable: { label: 'No payment due', color: colors.mutedText, backgroundColor: colors.surface },
-  unknown: { label: 'Unknown', color: colors.mutedText, backgroundColor: colors.surface },
+  refunded: { label: 'Refunded', color: colors.primary, backgroundColor: colors.primarySoft },
+  not_payable: { label: 'No payment due', color: colors.offline, backgroundColor: colors.offlineSoft },
+  unknown: { label: 'Unknown', color: colors.offline, backgroundColor: colors.offlineSoft },
 };
 
 const PaymentStatusBadge = ({ order }) => {
@@ -44,7 +45,7 @@ const MyFoodOrdersScreen = ({ navigation }) => {
 
   const handleSearch = () => {
     if (dateRange.startDate && dateRange.endDate && dateRange.startDate > dateRange.endDate) {
-      Alert.alert('Check dates', 'From date must be on or before To date.');
+      AppAlert.alert('Check dates', 'From date must be on or before To date.');
       return;
     }
     const next = dateRange.startDate && dateRange.endDate ? {
@@ -67,7 +68,7 @@ const MyFoodOrdersScreen = ({ navigation }) => {
   };
 
   const handleCancelOrder = async (id) => {
-    Alert.alert(
+    AppAlert.alert(
       'Confirm Cancellation',
       'Are you sure you want to cancel this order? This action cannot be undone.',
       [
@@ -76,14 +77,14 @@ const MyFoodOrdersScreen = ({ navigation }) => {
             try {
               const response = await studentAPI.cancelFoodOrder(id);
               if (response.data.success) {
-                Alert.alert('Success', 'Order cancelled successfully!');
+                AppAlert.alert('Success', 'Order cancelled successfully!');
                 history.reload();
               } else {
-                Alert.alert('Error', response.data.message || 'Failed to cancel order');
+                AppAlert.alert('Error', response.data.message || 'Failed to cancel order');
               }
             } catch (error) {
               console.error('Failed to cancel order:', error);
-              Alert.alert('Error', error.message || 'Failed to cancel order. Please try again later.');
+              AppAlert.alert('Error', error.message || 'Failed to cancel order. Please try again later.');
             }
           },
           style: 'destructive'
@@ -300,7 +301,7 @@ const MyFoodOrdersScreen = ({ navigation }) => {
           </Button>
           <TouchableOpacity
             onPress={handleReset}
-            className="w-[48%] bg-gray-300 py-3 rounded-xl flex-row items-center justify-center mb-2"
+            className="w-[48%] bg-white border border-gray-200 py-3 rounded-xl flex-row items-center justify-center mb-2"
           >
             <Text className="text-gray-700 font-semibold">Reset</Text>
           </TouchableOpacity>
