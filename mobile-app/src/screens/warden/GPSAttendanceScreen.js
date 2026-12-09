@@ -10,7 +10,8 @@ import useForegroundScreen from '../../hooks/useForegroundScreen';
 import Input from '../../components/common/Input';
 import colors from '../../theme/colors';
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, SectionList, Alert, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, SectionList, ActivityIndicator, StyleSheet } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import * as Location from 'expo-location';
 import Constants from 'expo-constants';
 import { Picker } from '../../components/common/Picker';
@@ -51,9 +52,9 @@ const GPSAttendanceScreen = ({ navigation }) => {
   const [students, setStudents] = useState([]);
   const [studentsLoading, setStudentsLoading] = useState(false);
   const [selectedBatch, setSelectedBatch] = useState('all');
-  const [sessionBatch, setSessionBatch] = useState('all');
   const [yearInput, setYearInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [refreshingSummary, setRefreshingSummary] = useState(false);
   const [starting, setStarting] = useState(false);
   const [closing, setClosing] = useState(false);
   const [radius, setRadius] = useState(String(DEFAULT_RADIUS));
@@ -80,23 +81,29 @@ const GPSAttendanceScreen = ({ navigation }) => {
 
   const studentsById = useMemo(() => {
     const map = new Map();
-    students.forEach((s) => map.set(s.id, s));
+    students.forEach((s) => map.set(Number(s.id), s));
     return map;
   }, [students]);
 
+  const matchesBatch = (student, batch) => {
+    if (batch === 'all') return true;
+    if (!student) return false;
+    const target = String(batch).trim();
+    if (student.erp_batch_year != null && String(student.erp_batch_year) === target) return true;
+    const year = String(student.enrollment_year || '').trim();
+    return year === target || year.startsWith(`${target}-`);
+  };
+
   const filteredStudents = useMemo(() => {
     if (selectedBatch === 'all') return students;
-    return students.filter((s) => String(s.enrollment_year) === String(selectedBatch));
+    return students.filter((s) => matchesBatch(s, selectedBatch));
   }, [students, selectedBatch]);
 
-  const activeBatch = sessionBatch === 'all' ? selectedBatch : sessionBatch;
   const filteredSummary = useMemo(() => {
-    const filteredByStudents = summary.filter((s) => studentsById.has(s.id));
-    if (activeBatch === 'all') return filteredByStudents;
-    return filteredByStudents.filter(
-      (s) => String(studentsById.get(s.id)?.enrollment_year) === String(activeBatch)
-    );
-  }, [summary, activeBatch, studentsById]);
+    return summary.filter(s => s.resident_type !== 'guest' && matchesBatch(studentsById.get(Number(s.id)), selectedBatch));
+  }, [summary, selectedBatch, studentsById]);
+  const guestCheckIns = summary.filter(row => row.resident_type === 'guest' && row.status === 'CHECKED_IN');
+  const guestsPresent = summary.filter(row => row.resident_type === 'guest' && row.status === 'P');
 
   const presentList = useMemo(
     () => filteredSummary.filter((s) => s.status === 'P'),
@@ -106,6 +113,7 @@ const GPSAttendanceScreen = ({ navigation }) => {
     () => filteredSummary.filter((s) => s.status === 'A'),
     [filteredSummary]
   );
+  const checkIns = filteredSummary.filter(student => student.status === 'CHECKED_IN');
 
   const refreshActiveSession = async () => {
     setLoading(true);
@@ -120,7 +128,7 @@ const GPSAttendanceScreen = ({ navigation }) => {
         setActiveSession(null);
       }
     } catch (error) {
-      Alert.alert('Error', error.message || 'Failed to load session');
+      AppAlert.alert('Error', error.message || 'Failed to load session');
     } finally {
       setLoading(false);
     }
@@ -161,21 +169,26 @@ const GPSAttendanceScreen = ({ navigation }) => {
     }
   };
 
+  const handleRefreshSummary = async () => {
+    if (refreshingSummary) return;
+    setRefreshingSummary(true);
+    try {
+      await fetchSummary();
+    } finally {
+      setRefreshingSummary(false);
+    }
+  };
+
   const startSession = () => {
     setStarting(true);
     (async () => {
       try {
-        if (selectedBatch === 'all') {
-          Alert.alert('Select year', 'Please choose a batch/year before starting attendance.');
-          return;
-        }
-
         let geofence_lat = CONFIG_GEOFENCE.latitude;
         let geofence_lng = CONFIG_GEOFENCE.longitude;
         if (!hasConfiguredGeofence) {
           const { status } = await Location.requestForegroundPermissionsAsync();
           if (status !== 'granted') {
-            Alert.alert('Permission required', 'Location permission is needed to start attendance.');
+            AppAlert.alert('Permission required', 'Location permission is needed to start attendance.');
             return;
           }
 
@@ -193,8 +206,7 @@ const GPSAttendanceScreen = ({ navigation }) => {
           duration_minutes,
           geofence_lat,
           geofence_lng,
-          geofence_radius_m,
-          enrollment_year: selectedBatch
+          geofence_radius_m
         });
 
         const serverTime = new Date(res.data.server_time).getTime();
@@ -202,15 +214,14 @@ const GPSAttendanceScreen = ({ navigation }) => {
         setActiveSession(res.data.session);
         setLastClosedSession(null);
         setSummary([]);
-        setSessionBatch(selectedBatch);
       } catch (error) {
         const existingSession = error?.response?.data?.session;
         if (existingSession) {
           setActiveSession(existingSession);
           setSummary([]);
-          Alert.alert('Session Active', error?.response?.data?.message || 'Attendance session already active.');
+          AppAlert.alert('Session Active', error?.response?.data?.message || 'Attendance session already active.');
         } else {
-          Alert.alert('GPS Error', error.message || 'Failed to get location');
+          AppAlert.alert('GPS Error', error.message || 'Failed to get location');
         }
       } finally {
         setStarting(false);
@@ -233,7 +244,7 @@ const GPSAttendanceScreen = ({ navigation }) => {
       setLastClosedSession(summaryRes.data.session || closedSession || null);
       setActiveSession(null);
     } catch (error) {
-      Alert.alert('Error', error.message || 'Failed to close session');
+      AppAlert.alert('Error', error.message || 'Failed to close session');
     } finally {
       setClosing(false);
     }
@@ -242,8 +253,20 @@ const GPSAttendanceScreen = ({ navigation }) => {
   const renderStudent = ({ item }) => {
     const tone = item.status === 'P' ? 'success' : item.status === 'A' ? 'danger' : 'warning';
     return <Card style={styles.studentCard}>
-      <StudentIdentity name={item.userName} meta={[item.roll_number,item.distance != null ? Math.round(item.distance)+' m from center' : null].filter(Boolean).join(' · ')} style={{flex:1}} />
-      <Text style={[styles.statusPill,{backgroundColor:colors[tone+'Soft'],color:colors[tone]}]}>{item.status}</Text>
+      <StudentIdentity name={item.userName} meta={[item.roll_number,item.distance != null ? 'Reported distance: '+Math.round(item.distance)+' m' : null].filter(Boolean).join(' · ')} style={{flex:1}} />
+      {item.status === 'CHECKED_IN' && isSessionActive ? (
+        <Button permissionAction="edit" onPress={() => AppAlert.alert('Confirm attendance', `Verify ${item.userName} in person before confirming.`, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Confirm present', onPress: async () => {
+            try {
+              await gpsAttendanceAPI.confirmAttendance(activeSession.id, item.id, item.resident_type);
+              await fetchSummary();
+            } catch (error) {
+              AppAlert.alert('Attendance confirmation', error.message);
+            }
+          } },
+        ])}>Verify</Button>
+      ) : <Text style={[styles.statusPill,{backgroundColor:colors[tone+'Soft'],color:colors[tone]}]}>{item.status === 'CHECKED_IN' ? 'Unverified' : item.status}</Text>}
     </Card>;
   };
   const renderBatchSection = () => {
@@ -269,7 +292,12 @@ const GPSAttendanceScreen = ({ navigation }) => {
   };
   return <Screen><Header />
     <SectionList style={{flex:1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:16,paddingBottom:32}}
-      sections={sessionForResults?[{title:'Present',data:presentList},{title:'Absent',data:absentList}]:[]}
+      sections={sessionForResults?[
+        ...(isSessionActive ? [{title:'Check-ins awaiting verification',data:checkIns}] : []),
+        ...(isSessionActive && guestCheckIns.length ? [{title:'Guest check-ins awaiting verification',data:guestCheckIns}] : []),
+        ...(guestsPresent.length ? [{title:'Guests present',data:guestsPresent}] : []),
+        {title:'Present',data:presentList},{title:'Absent',data:absentList}
+      ]:[]}
       keyExtractor={item=>String(item.id)} renderItem={renderStudent} stickySectionHeadersEnabled={false}
       renderSectionHeader={({section})=><Text style={styles.sectionHeader}>{section.title} · {section.data.length}</Text>}
       ListHeaderComponent={<View style={{gap:16,paddingBottom:16}}>
@@ -280,35 +308,45 @@ const GPSAttendanceScreen = ({ navigation }) => {
             <Text style={styles.title}>{isSessionActive?'GPS session active':'Session completed'}</Text>
             {isSessionActive&&<SessionCountdown endTime={activeSession.end_time} serverOffsetMs={serverOffsetMs} active={isFocused} />}
             <View style={styles.sessionGrid}>
-              {[[ 'Date',sessionForResults.attendance_date||'Not recorded' ],[ 'Enrollment year',activeBatch==='all'?'All years':activeBatch ],[ 'Radius',Math.round(sessionForResults.geofence_radius_m)+' m' ]].map(([label,value])=><View key={label} style={styles.sessionDetail}><Text style={styles.fieldLabel}>{label}</Text><Text style={styles.summaryValue}>{value}</Text></View>)}
+              {[[ 'Date',sessionForResults.attendance_date||'Not recorded' ],[ 'Enrollment year',selectedBatch==='all'?'All years':selectedBatch ],[ 'Radius',Math.round(sessionForResults.geofence_radius_m)+' m' ]].map(([label,value])=><View key={label} style={styles.sessionDetail}><Text style={styles.fieldLabel}>{label}</Text><Text style={styles.summaryValue}>{value}</Text></View>)}
             </View>
-            {isSessionActive&&<Button permissionAction="edit" variant="danger" onPress={closeSession} loading={closing}>Close session</Button>}
+            {isSessionActive&&(
+              <View style={styles.sessionActions}>
+                <Button variant="ghost" onPress={handleRefreshSummary} loading={refreshingSummary} style={styles.refreshBtn}>Refresh check-ins</Button>
+                <Button permissionAction="edit" variant="danger" onPress={closeSession} loading={closing} style={{flex:1}}>Close session</Button>
+              </View>
+            )}
           </Card>
-          <View style={styles.results}>{[[ 'Present',presentList.length,'success' ],[ 'Absent',absentList.length,'danger' ]].map(([label,count,tone])=><Card key={label} style={{flex:1,gap:6,padding:16}}><Text style={styles.fieldLabel}>{label}</Text><Text style={{fontSize:26,fontWeight:'800',color:colors[tone]}}>{count}</Text></Card>)}</View>
+          <View style={styles.results}>
+            {[
+              ...(isSessionActive ? [[ 'Check-ins',checkIns.length,'warning' ]] : []),
+              [ 'Present',presentList.length,'success' ],
+              [ 'Absent',absentList.length,'danger' ]
+            ].map(([label,count,tone])=><Card key={label} style={{flex:1,gap:6,padding:16}}><Text style={styles.fieldLabel}>{label}</Text><Text style={{fontSize:26,fontWeight:'800',color:colors[tone]}}>{count}</Text></Card>)}
+          </View>
         </>:<Card style={styles.setup}>
           <View style={styles.locationIcon}><MapPin size={25} color={colors.accent}/></View>
           <Text style={styles.title}>Evening GPS attendance</Text>
           <Text style={styles.setupDescription}>{hasConfiguredGeofence?'Start a timed session using the configured hostel coordinates.':'Start a timed session using your live location as the geofence center.'}</Text>
           <View style={styles.parameterGrid}>
             <View style={styles.parameter}><Text style={styles.fieldLabel}>Radius</Text>
-              <View style={styles.picker}><Picker accessibilityLabel="GPS radius" selectedValue={customRadius?'custom':radius} onValueChange={value=>{setCustomRadius(value==='custom');if(value!=='custom')setRadius(value);}}>
+              <Picker accessibilityLabel="GPS radius" triggerStyle={styles.pickerTrigger} selectedValue={customRadius?'custom':radius} onValueChange={value=>{setCustomRadius(value==='custom');if(value!=='custom')setRadius(value);}}>
                 {['150','200','250'].map(value=><Picker.Item key={value} label={value+' m'} value={value}/>)}<Picker.Item label="Other" value="custom"/>
-              </Picker></View>
+              </Picker>
               {customRadius&&<Input accessibilityLabel="Geofence radius in meters" style={styles.input} keyboardType="numeric" value={radius} onChangeText={setRadius} placeholder="Meters"/>}
             </View>
             <View style={styles.parameter}><Text style={styles.fieldLabel}>Duration</Text>
-              <View style={styles.picker}><Picker accessibilityLabel="GPS duration" selectedValue={customDuration?'custom':duration} onValueChange={value=>{setCustomDuration(value==='custom');if(value!=='custom')setDuration(value);}}>
+              <Picker accessibilityLabel="GPS duration" triggerStyle={styles.pickerTrigger} selectedValue={customDuration?'custom':duration} onValueChange={value=>{setCustomDuration(value==='custom');if(value!=='custom')setDuration(value);}}>
                 {['15','20','30'].map(value=><Picker.Item key={value} label={value+' min'} value={value}/>)}<Picker.Item label="Other" value="custom"/>
-              </Picker></View>
+              </Picker>
               {customDuration&&<Input accessibilityLabel="Session duration in minutes" style={styles.input} keyboardType="numeric" value={duration} onChangeText={setDuration} placeholder="Minutes"/>}
             </View>
           </View>
-          <Text style={styles.meta}>Choose an enrollment year below before starting.</Text>
           <Button permissionAction="create" onPress={startSession} loading={starting}><MapPin size={19} color={colors.card}/>Start GPS session</Button>
         </Card>}
-        {renderBatchSection()}
         <InfoNote icon={Clock}>Active results refresh every 10 seconds. This session uses its own geofence radius, separate from the Home location check.</InfoNote>
       </View>}
+      ListFooterComponent={<View style={{paddingTop:16}}>{renderBatchSection()}</View>}
     />
   </Screen>;
 };
@@ -317,11 +355,12 @@ const styles=StyleSheet.create({
   setup:{padding:20,gap:16,borderRadius:18},locationIcon:{width:50,height:50,borderRadius:14,backgroundColor:colors.accentSoft,alignSelf:'center',alignItems:'center',justifyContent:'center'},
   title:{fontSize:20,lineHeight:28,fontWeight:'700',color:colors.primaryDark,textAlign:'center'},setupDescription:{fontSize:13,lineHeight:20,color:colors.mutedText,textAlign:'center'},
   parameterGrid:{flexDirection:'row',flexWrap:'wrap',gap:12},parameter:{flexGrow:1,flexBasis:'44%',minWidth:115,gap:8},
-  input:{backgroundColor:colors.background,borderWidth:1,borderColor:colors.border,borderRadius:12,paddingHorizontal:12},fieldLabel:{fontSize:12,fontWeight:'600',color:colors.mutedText},
-  picker:{minHeight:50,backgroundColor:colors.background,borderWidth:1,borderColor:colors.border,borderRadius:12,overflow:'hidden'},
+  input:{backgroundColor:colors.background,borderWidth:1,borderColor:colors.borderStrong,borderRadius:12,paddingHorizontal:12,color:colors.text},fieldLabel:{fontSize:12,fontWeight:'700',color:colors.text},
+  picker:{minHeight:50,backgroundColor:colors.background,borderWidth:1,borderColor:colors.borderStrong,borderRadius:12,overflow:'hidden'},pickerTrigger:{backgroundColor:colors.background,borderColor:colors.borderStrong},
   meta:{fontSize:12,lineHeight:18,color:colors.mutedText},yearFilter:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8},
   enrollmentSummary:{flexDirection:'row',flexWrap:'wrap',gap:12,paddingBottom:14,borderBottomWidth:1,borderBottomColor:colors.border},summaryValue:{fontSize:14,fontWeight:'700',color:colors.text},
   sessionGrid:{flexDirection:'row',flexWrap:'wrap',gap:10},sessionDetail:{flexGrow:1,flexBasis:'44%',minWidth:110,gap:5,backgroundColor:colors.background,padding:12,borderRadius:12},
+  sessionActions:{flexDirection:'row',flexWrap:'wrap',gap:10},refreshBtn:{flex:1,borderWidth:1,borderColor:colors.borderStrong},
   timer:{alignSelf:'center',flexDirection:'row',alignItems:'center',gap:8,backgroundColor:colors.accentSoft,padding:12,borderRadius:12},timerText:{fontSize:16,fontWeight:'700',color:colors.accent},
   results:{flexDirection:'row',gap:12},sectionHeader:{fontSize:15,fontWeight:'700',color:colors.text,marginVertical:12},
   studentCard:{padding:14,borderRadius:14,marginBottom:8,flexDirection:'row',alignItems:'center',gap:10},statusPill:{fontSize:12,fontWeight:'700',paddingHorizontal:10,paddingVertical:7,borderRadius:9},

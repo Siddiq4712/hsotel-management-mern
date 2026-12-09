@@ -7,6 +7,7 @@ import WorkspaceToolbar from '../common/WorkspaceToolbar';
 import { adminAPI } from '../../services/api';
 import BatchAllocationReview from './BatchAllocationReview';
 import { COLLEGES } from '../../../../shared/colleges.js';
+import SelectionOptions from '../common/SelectionOptions';
 const { Text } = Typography;
 export default function ManageSessions() {
   const [form] = Form.useForm();
@@ -81,7 +82,9 @@ export default function ManageSessions() {
     </Card>
     <Modal title={editing ? 'Edit Batch' : 'Add Batch'} open={open} onCancel={() => !saving && setOpen(false)} onOk={() => form.submit()} confirmLoading={saving} okText="Save Batch">
       <Form form={form} layout="vertical" initialValues={{ college: 'nec' }} onFinish={submit} disabled={saving}>
-        <Form.Item name="college" label="College" rules={[{ required: true }]} extra="NEC and LAPC can use the same admission year and gender with different hostels."><Select options={COLLEGES} /></Form.Item>
+        <Form.Item name="college" label="College" rules={[{ required: true }]} extra="NEC and LAPC can use the same admission year and gender with different hostels.">
+          <SelectionOptions aria-label="College" options={COLLEGES} />
+        </Form.Item>
         <Space align="start"><Form.Item name="start_year" label="Start Year" rules={[{ required: true }]}><InputNumber min={2000} max={2099} onChange={year => { if (!editing && year) form.setFieldsValue({ end_year: year + 4 }); }} /></Form.Item><Form.Item name="end_year" label="End Year" dependencies={['start_year']} rules={[{ required: true }, { validator: (_, value) => value > form.getFieldValue('start_year') ? Promise.resolve() : Promise.reject(new Error('End year must be later')) }]}><InputNumber min={2001} max={2100} /></Form.Item></Space>
         <Form.Item label="Batch Name"><Input readOnly value={start && end ? `${start}-${end}` : ''} /></Form.Item>
         <Form.Item label="ERP Batch Year" htmlFor="erp-batch-year"><Input id="erp-batch-year" readOnly value={start || ''} /></Form.Item>

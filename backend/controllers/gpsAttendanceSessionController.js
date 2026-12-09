@@ -1,8 +1,13 @@
 import { Op } from 'sequelize';
-import { GPSAttendanceSession, GPSAttendance, User, Role } from '../models/index.js';
+import sequelize from '../config/database.js';
+import { GPSAttendanceSession, GPSAttendance, GPSAttendanceClaim, Guest, User, Role } from '../models/index.js';
 import { getTimeZoneDateString } from '../utils/dateUtils.js';
+import { GuestMobileAccount } from '../models/mobileAccess.js';
+import { getActiveGuestStay, isActiveGuestStay, isBrowserRequest } from '../services/mobileAccess.js';
+import { normalizeRole } from '../../shared/roles.js';
 
 const getTodayDate = () => getTimeZoneDateString();
+const effectiveHostel = req => req.staffWorkspace?.hostel?.id || req.user.hostel_id;
 
 const normalizeSessionType = (value) => {
   const v = String(value || '').trim().toUpperCase();
@@ -26,7 +31,7 @@ const getStudentRoleIds = async () => {
     .filter((roleId) => Number.isFinite(roleId));
 };
 
-const markAbsenteesForSession = async (session) => {
+const markAbsenteesForSession = async (session, transaction) => {
   const studentRoleIds = await getStudentRoleIds();
   if (!studentRoleIds.length) return;
 
@@ -34,18 +39,18 @@ const markAbsenteesForSession = async (session) => {
     where: {
       roleId: { [Op.in]: studentRoleIds },
       hostel_id: session.hostel_id,
-      status: { [Op.in]: ['Active', 'active'] }
+      status: true
     },
-    attributes: ['userId']
+    attributes: ['userId'], transaction
   });
 
   const existingRecords = await GPSAttendance.findAll({
     where: {
-      hostel_id: session.hostel_id,
+      user_id: { [Op.in]: students.map(student => student.userId) },
       attendance_date: session.attendance_date,
       session: session.session
     },
-    attributes: ['user_id']
+    attributes: ['user_id'], transaction
   });
 
   const existingSet = new Set(existingRecords.map((r) => r.user_id));
@@ -65,7 +70,7 @@ const markAbsenteesForSession = async (session) => {
     }));
 
   if (absentees.length) {
-    await GPSAttendance.bulkCreate(absentees);
+    await GPSAttendance.bulkCreate(absentees, { transaction });
   }
 };
 
@@ -88,7 +93,7 @@ const resolveActiveSession = async (hostel_id, sessionType) => {
 
 export const startGpsSession = async (req, res) => {
   try {
-    const hostel_id = req.user?.hostel_id;
+    const hostel_id = effectiveHostel(req);
     if (!hostel_id) {
       return res.status(400).json({ message: 'Hostel binding missing on your account.' });
     }
@@ -99,11 +104,14 @@ export const startGpsSession = async (req, res) => {
     const geofence_lng = Number(req.body.geofence_lng);
     const geofence_radius_m = Number(req.body.geofence_radius_m || 150);
 
-    if (!Number.isFinite(geofence_lat) || !Number.isFinite(geofence_lng)) {
+    if (!Number.isFinite(geofence_lat) || Math.abs(geofence_lat) > 90 || !Number.isFinite(geofence_lng) || Math.abs(geofence_lng) > 180) {
       return res.status(400).json({ message: 'Geofence center (lat/lng) is required.' });
     }
     if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
       return res.status(400).json({ message: 'Duration must be greater than 0.' });
+    }
+    if (!Number.isFinite(geofence_radius_m) || geofence_radius_m <= 0) {
+      return res.status(400).json({ message: 'Radius must be greater than 0.' });
     }
 
     const active = await resolveActiveSession(hostel_id, sessionType);
@@ -166,7 +174,7 @@ export const startGpsSession = async (req, res) => {
 
 export const getActiveGpsSession = async (req, res) => {
   try {
-    const hostel_id = req.user?.hostel_id;
+    const hostel_id = effectiveHostel(req);
     if (!hostel_id) {
       return res.status(400).json({ message: 'Hostel binding missing on your account.' });
     }
@@ -184,43 +192,46 @@ export const getActiveGpsSession = async (req, res) => {
       order: [['start_time', 'DESC']]
     });
 
-    if (session && now > session.end_time) {
-      session.is_active = false;
-      session.closed_at = now;
-      await session.save();
-      await markAbsenteesForSession(session);
+    if (session && now >= session.end_time) {
+      await sequelize.transaction(async transaction => {
+        const current = await GPSAttendanceSession.findByPk(session.id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (current?.is_active && current.end_time <= new Date()) await finishGpsSession(current, transaction);
+      });
     }
-
-    if (!session || now > session.end_time) {
+    if (!session || now >= session.end_time) {
       return res.json({ active: false, session: null, server_time: now });
     }
-
-    return res.json({ active: true, session, server_time: now });
+    if (['warden', 'admin'].includes(req.user.role)) return res.json({ active: true, session, server_time: now });
+    const claimDate = req.user.role === 'guest'
+      ? { [Op.or]: [{ verified_by: { [Op.ne]: null } }, { submitted_at: { [Op.gte]: session.start_time } }] }
+      : { submitted_at: { [Op.gte]: session.start_time } };
+    const claim = await GPSAttendanceClaim.findOne({ where: { session_id: session.id, user_id: req.user.userId, ...claimDate } });
+    return res.json({ active: true, server_time: now, session: {
+      id: session.id, end_time: session.end_time,
+      check_in_status: claim ? (claim.verified_by ? 'P' : 'PENDING') : null,
+    } });
   } catch (error) {
     console.error('Get GPS session error:', error);
     res.status(500).json({ message: 'Internal server error' });
   }
 };
 
+async function finishGpsSession(session, transaction) {
+  await session.update({ is_active: false, closed_at: new Date() }, { transaction });
+  await markAbsenteesForSession(session, transaction);
+}
+
 export const closeGpsSession = async (req, res) => {
   try {
-    const hostel_id = req.user?.hostel_id;
-    const session = await GPSAttendanceSession.findByPk(req.params.id);
-
+    const hostel_id = effectiveHostel(req);
+    if (!hostel_id) return res.status(403).json({ message: 'Hostel binding missing.' });
+    const session = await sequelize.transaction(async transaction => {
+      const current = await GPSAttendanceSession.findOne({ where: { id: req.params.id, hostel_id },
+        transaction, lock: transaction.LOCK.UPDATE });
+      if (current?.is_active) await finishGpsSession(current, transaction);
+      return current;
+    });
     if (!session) return res.status(404).json({ message: 'Session not found' });
-    if (hostel_id && session.hostel_id !== hostel_id) {
-      return res.status(403).json({ message: 'Access denied' });
-    }
-
-    if (!session.is_active) {
-      return res.json({ message: 'Session already closed', session });
-    }
-
-    session.is_active = false;
-    session.closed_at = new Date();
-    await session.save();
-
-    await markAbsenteesForSession(session);
 
     return res.json({ message: 'Session closed', session });
   } catch (error) {
@@ -229,30 +240,67 @@ export const closeGpsSession = async (req, res) => {
   }
 };
 
+export const confirmGpsAttendance = async (req, res) => {
+  const hostel_id = effectiveHostel(req);
+  const userId = req.body?.student_id;
+  const guest = req.body?.resident_type === 'guest';
+  if (!hostel_id) return res.status(403).json({ message: 'Hostel binding missing.' });
+  if (!Number.isSafeInteger(userId) || userId <= 0) return res.status(400).json({ message: 'Invalid check-in account.' });
+  if (guest && (req.user.role !== 'warden' || isBrowserRequest(req))) return res.status(403).json({ message: 'Verify guests in the warden mobile app.' });
+  try {
+    const roles = guest ? [] : await getStudentRoleIds();
+    const confirmed = await sequelize.transaction(async transaction => {
+      const session = await GPSAttendanceSession.findOne({ where: { id: req.params.id, hostel_id },
+        transaction, lock: transaction.LOCK.UPDATE });
+      const now = new Date();
+      if (!session?.is_active || now < session.start_time || now >= session.end_time) return false;
+      if (guest && !await getActiveGuestStay(userId, hostel_id, transaction)) return false;
+      const account = await User.findOne({ where: { userId, hostel_id, status: true, ...(guest ? {} : { roleId: { [Op.in]: roles } }) },
+        attributes: guest ? ['userId', 'roleId'] : ['userId'], transaction, lock: transaction.LOCK.UPDATE });
+      if (!account || (guest && normalizeRole((await Role.findByPk(account.roleId, { transaction }))?.roleName) !== 'guest')) return false;
+      const claim = await GPSAttendanceClaim.findOne({ where: { session_id: session.id, user_id: userId,
+        ...(guest ? {} : { submitted_at: { [Op.gte]: session.start_time } }) }, transaction });
+      if (!claim) return false;
+      if (claim.verified_by && (guest || claim.submitted_at >= session.start_time)) return true;
+      if (claim.submitted_at < session.start_time) return false;
+
+      if (guest) {
+        await claim.update({ verified_by: req.user.userId }, { transaction });
+        return true;
+      }
+
+      const where = { user_id: userId, attendance_date: session.attendance_date, session: session.session };
+      const attendance = await GPSAttendance.findOne({ where, transaction, lock: transaction.LOCK.UPDATE });
+      if (attendance && Number(attendance.hostel_id) !== Number(hostel_id)) return false;
+      const values = { ...where, hostel_id, latitude: claim.latitude, longitude: claim.longitude,
+        distance: claim.distance, status: 'P', device_id: 'WARDEN', marked_at: now };
+      if (attendance) await attendance.update(values, { transaction });
+      else await GPSAttendance.create(values, { transaction });
+      await claim.update({ verified_by: req.user.userId }, { transaction });
+      return true;
+    });
+    if (!confirmed) return res.status(409).json({ message: 'No eligible check-in for this active hostel session.' });
+    return res.json({ status: 'P', message: 'Attendance confirmed.' });
+  } catch (error) {
+    console.error('GPS confirmation failed:', error.name);
+    return res.status(500).json({ message: 'Unable to confirm attendance.' });
+  }
+};
+
 export const getGpsSessionSummary = async (req, res) => {
   try {
-    const hostel_id = req.user?.hostel_id;
-    const session = await GPSAttendanceSession.findByPk(req.params.id);
+    const hostel_id = effectiveHostel(req);
+    if (!hostel_id) return res.status(403).json({ message: 'Hostel binding missing.' });
+    const session = await GPSAttendanceSession.findOne({ where: { id: req.params.id, hostel_id } });
 
     if (!session) return res.status(404).json({ message: 'Session not found' });
-    if (hostel_id && session.hostel_id !== hostel_id) {
-      return res.status(403).json({ message: 'Access denied' });
-    }
 
     const studentRoleIds = await getStudentRoleIds();
-    if (!studentRoleIds.length) {
-      return res.json({
-        session,
-        summary: [],
-        server_time: new Date()
-      });
-    }
-
     const students = await User.findAll({
       where: {
         roleId: { [Op.in]: studentRoleIds },
         hostel_id: session.hostel_id,
-        status: { [Op.in]: ['Active', 'active'] }
+        status: true
       },
       attributes: ['userId', 'userName', 'roll_number']
     });
@@ -268,19 +316,40 @@ export const getGpsSessionSummary = async (req, res) => {
     const recordMap = new Map(records.map((r) => [r.user_id, r]));
     const now = new Date();
     const isClosed = !session.is_active || now > session.end_time;
+    const claims = isClosed ? [] : await GPSAttendanceClaim.findAll({
+      where: { session_id: session.id, submitted_at: { [Op.gte]: session.start_time }, verified_by: null }
+    });
+    const claimsByUser = new Map(claims.map(claim => [claim.user_id, claim]));
 
     const summary = students.map((student) => {
       const record = recordMap.get(student.userId);
-      const status = record ? record.status : isClosed ? 'A' : 'PENDING';
+      const claim = claimsByUser.get(student.userId);
+      const status = record?.status === 'P' ? 'P' : claim ? 'CHECKED_IN' : record?.status || (isClosed ? 'A' : 'PENDING');
       return {
         id: student.userId,
         userName: student.userName,
         roll_number: student.roll_number,
         status,
         marked_at: record?.marked_at || null,
-        distance: record?.status === 'P' ? record?.distance ?? null : null
+        distance: status === 'CHECKED_IN' ? claim.distance : record?.status === 'P' ? record.distance : null
       };
     });
+
+    if (req.query?.includeGuests === 'true' && req.user.role === 'warden' && !isBrowserRequest(req)) {
+      const verified = await GPSAttendanceClaim.findAll({ where: { session_id: session.id, verified_by: { [Op.ne]: null } } });
+      const guestClaims = [...claims, ...verified];
+      const guestClaimsByUser = new Map(guestClaims.map(claim => [claim.user_id, claim]));
+      const accounts = await GuestMobileAccount.findAll({ where: { user_id: [...guestClaimsByUser.keys()] } });
+      const stays = await Guest.findAll({ where: { id: accounts.map(account => account.guest_id), hostel_id } });
+      const staysById = new Map(stays.map(stay => [stay.id, stay]));
+      for (const { user_id, guest_id } of accounts) {
+        const stay = staysById.get(guest_id);
+        const claim = guestClaimsByUser.get(user_id);
+        if (!stay || (!claim.verified_by && !isActiveGuestStay(stay, hostel_id, now))) continue;
+        summary.push({ id: user_id, userName: stay.name, roll_number: 'Guest', resident_type: 'guest',
+          status: claim.verified_by ? 'P' : 'CHECKED_IN', marked_at: claim.submitted_at, distance: claim.distance });
+      }
+    }
 
     res.json({
       session,
@@ -292,3 +361,20 @@ export const getGpsSessionSummary = async (req, res) => {
     res.status(500).json({ message: 'Internal server error' });
   }
 };
+
+export async function findGuestAttendanceHistory(userId, hostel_id) {
+  const claims = await GPSAttendanceClaim.findAll({ where: { user_id: userId, verified_by: { [Op.ne]: null } },
+    attributes: ['session_id'] });
+  return GPSAttendanceSession.findAll({ where: { id: claims.map(claim => claim.session_id), hostel_id },
+    attributes: ['id', 'attendance_date', 'session'], order: [['attendance_date', 'DESC'], ['start_time', 'DESC']] });
+}
+
+export async function getGuestAttendanceHistory(req, res) {
+  try {
+    const { userId, hostel_id } = req.user;
+    res.json({ success: true, data: await findGuestAttendanceHistory(userId, hostel_id) });
+  } catch (error) {
+    console.error('Guest attendance history failed:', error.name);
+    res.status(500).json({ message: 'Unable to load attendance history.' });
+  }
+}

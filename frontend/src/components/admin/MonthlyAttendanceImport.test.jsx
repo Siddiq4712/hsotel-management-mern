@@ -8,12 +8,13 @@ import MonthlyAttendanceImport from './MonthlyAttendanceImport';
 const api=vi.hoisted(()=>({getHostels:vi.fn(),getMonthlyAttendanceRoster:vi.fn(),getMonthlyAttendanceImports:vi.fn(),
   previewMonthlyAttendance:vi.fn(),importMonthlyAttendance:vi.fn(),file:null}));
 vi.mock('../../services/api',()=>({adminAPI:api}));
-vi.mock('lucide-react',()=>({Download:()=>null,FileSpreadsheet:()=>null,Upload:()=>null}));
+vi.mock('lucide-react',()=>({Download:()=>null,FileSpreadsheet:()=>null,Upload:()=>null,ChevronLeft:()=>null,ChevronRight:()=>null}));
 vi.mock('antd',()=>{
   const Wrap=({children})=><div>{children}</div>;
   return {Card:Wrap,Space:Wrap,Typography:{Title:Wrap,Text:Wrap},message:{error:vi.fn(),info:vi.fn(),success:vi.fn()},
     Alert:({message,description})=><div>{message}{description}</div>,
-    Button:({children,onClick,disabled})=><button onClick={onClick} disabled={disabled}>{children}</button>,
+    Button:({children,onClick,disabled,'aria-label':label})=><button aria-label={label} onClick={onClick} disabled={disabled}>{children}</button>,
+    DatePicker:({id,value})=><input id={id} value={value?.format('MMMM YYYY') || ''} readOnly />,
     Input:({id,value,onChange,type,disabled})=><input id={id} value={value} onChange={onChange} type={type} disabled={disabled}/>,
     Select:({id,value,onChange,options,disabled})=><select id={id} value={value??''} onChange={e=>onChange(Number(e.target.value))} disabled={disabled}>
       <option value="">Select hostel</option>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>,
@@ -52,7 +53,7 @@ it('previews the Excel without saving, then submits only on explicit confirmatio
 });
 it('invalidates the preview when the selected month changes',async()=>{
   await previewFile();
-  fireEvent.change(screen.getByLabelText('Month'),{target:{value:'2026-10'}});
+  fireEvent.click(screen.getByRole('button',{name:'Next attendance month'}));
   expect(screen.queryByRole('button',{name:/Confirm Import/})).not.toBeInTheDocument();
   expect(api.importMonthlyAttendance).not.toHaveBeenCalled();
 });

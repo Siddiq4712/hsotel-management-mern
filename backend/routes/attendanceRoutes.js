@@ -4,14 +4,15 @@ import {
   startGpsSession,
   getActiveGpsSession,
   getGpsSessionSummary,
-  closeGpsSession
+  closeGpsSession,
+  confirmGpsAttendance
 } from '../controllers/gpsAttendanceSessionController.js';
 import { auth as protect, authorize } from '../middleware/auth.js';
 
 const router = express.Router();
 
 // Apply routes
-router.post('/gps/mark', protect, markGpsAttendance);        // student
+router.post('/gps/mark', protect, authorize(['student']), markGpsAttendance);
 router.get('/summary/today', protect, getTodaySummary); // all roles
 
 // GPS session management (warden)
@@ -19,5 +20,6 @@ router.post('/gps/session/start', protect, authorize(['warden']), startGpsSessio
 router.get('/gps/session/active', protect, getActiveGpsSession);
 router.get('/gps/session/:id/summary', protect, authorize(['warden']), getGpsSessionSummary);
 router.post('/gps/session/:id/close', protect, authorize(['warden']), closeGpsSession);
+router.post('/gps/session/:id/confirm', protect, authorize(['warden']), confirmGpsAttendance);
 
 export default router;

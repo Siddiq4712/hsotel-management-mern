@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Button, Card, Input, Select, Space, Table, Typography, Upload, message } from 'antd';
+import { Button, Card, Select, Space, Table, Typography, Upload, message } from 'antd';
+import { MonthStringSelector } from '../common/MonthSelector';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
@@ -91,8 +92,8 @@ export default function MonthlyAttendanceImport() {
             className="workspace-toolbar-filter" onChange={id => { setHostelId(id); reset(); }}
             options={hostels.map(h => ({ label: h.name, value: h.id }))} /></div>
         <div className="flex flex-col gap-1"><label htmlFor="attendance-month">Month</label>
-          <Input id="attendance-month" type="month" value={month} disabled={busy} min="2000-01" max="2100-12"
-            onChange={e => { setMonth(e.target.value); reset(); }} /></div>
+          <MonthStringSelector id="attendance-month" aria-label="Attendance month" value={month} disabled={busy} min="2000-01" max="2100-12"
+            onChange={value => { setMonth(value); reset(); }} /></div>
         <div className="workspace-toolbar-actions">
           <Button icon={<Download size={16} />} disabled={!hostelId || !month || busy} onClick={download}>Download Template</Button>
           <Upload beforeUpload={upload} accept=".xlsx" showUploadList={false} disabled={!hostelId || !month || busy}>
