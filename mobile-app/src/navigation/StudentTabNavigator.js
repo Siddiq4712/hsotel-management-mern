@@ -70,6 +70,7 @@ export default function StudentStackNavigator() {
     <Stack.Screen name="ReductionRequestDetails" options={{ presentation: 'fullScreenModal' }}>{props => <MessReductionsScreen {...props} studentLayout view="details" requestId={props.route.params?.id} />}</Stack.Screen>
     <Stack.Screen name="MessReductions">{props => <MessReductionsScreen {...props} studentLayout />}</Stack.Screen>
     <Stack.Screen name="Complaints" component={MyComplaintsScreen} />
+    <Stack.Screen name="ComplaintRequest" options={{ presentation: 'fullScreenModal' }}>{props => <MyComplaintsScreen {...props} view="form" />}</Stack.Screen>
     <Stack.Screen name="FoodOrder" component={StudentFoodOrderScreen} />
     <Stack.Screen name="Rooms" component={ViewRoomsScreen} />
     <Stack.Screen name="Transactions" component={TransactionHistoryScreen} />

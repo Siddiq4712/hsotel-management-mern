@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Home, CalendarCheck, Bell } from 'lucide-react-native';
+import { Home, CalendarCheck, Bell, ClipboardList } from 'lucide-react-native';
 import MobileTabBar from '../components/common/MobileTabBar';
 import ParentDashboardScreen from '../screens/parent/ParentDashboardScreen';
 import { ParentStudentContext } from '../hooks/useParentStudent';
@@ -15,6 +15,8 @@ export default function ParentNavigator() {
         options={{ tabBarLabel: 'Overview', tabBarIcon: ({ color, size }) => <Home color={color} size={size} /> }} />
       <Tab.Screen name="ParentAttendance" component={ParentDashboardScreen} initialParams={{ section: 'attendance' }}
         options={{ tabBarLabel: 'Attendance', tabBarIcon: ({ color, size }) => <CalendarCheck color={color} size={size} /> }} />
+      <Tab.Screen name="ParentRequests" component={ParentDashboardScreen} initialParams={{ section: 'requests' }}
+        options={{ tabBarLabel: 'Requests', tabBarIcon: ({ color, size }) => <ClipboardList color={color} size={size} /> }} />
       <Tab.Screen name="ParentAlerts" component={ParentDashboardScreen} initialParams={{ section: 'alerts' }}
         options={{ tabBarLabel: 'Alerts', tabBarIcon: ({ color, size }) => <Bell color={color} size={size} /> }} />
     </Tab.Navigator>

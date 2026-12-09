@@ -1,7 +1,6 @@
-import { withScreenPermission } from '../../auth/PermissionContext';
+import { usePermissions, withScreenPermission } from '../../auth/PermissionContext';
 import { SectionTitle, ui } from '../../components/common/ReferenceDesign';
-import { AttendanceBreakdown } from '../../components/common/DashboardSummary';
-import HighlightCard, { highlightStyles } from '../../components/common/HighlightCard';
+import { AttendanceBreakdown, RoomOccupancyBreakdown } from '../../components/common/DashboardSummary';
 import { Text } from "../../components/common/ReferenceDesign";
 import QuickActionsRow from '../../components/common/QuickActionsRow';
 import Screen from '../../components/common/Screen';
@@ -11,18 +10,20 @@ import colors from '../../theme/colors';
 import { typography } from '../../theme/typography';
 import React, { useState, useCallback, useMemo } from 'react';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
-import { View, ScrollView, RefreshControl, StyleSheet, Alert } from 'react-native';
+import { ActivityIndicator, View, ScrollView, RefreshControl, StyleSheet } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import * as Location from 'expo-location';
 import { getDashboardResource } from '../../api/api';
 import Header from '../../components/common/Header';
 import WardenHomeDetails from '../../components/warden/WardenHomeDetails';
+import RoomOccupancyDetailsModal from '../../components/warden/RoomOccupancyDetailsModal';
 import {
   Users,
   Bed,
   Clock,
   MapPin,
   CheckCircle2,
-  DoorOpen, TriangleAlert, RotateCw,
+  DoorOpen, TriangleAlert,
   CalendarCheck, FileText, DollarSign, MessageSquare, QrCode, ChevronRight,
 } from 'lucide-react-native';
 import moment from 'moment';
@@ -34,11 +35,14 @@ const HOSTEL_LON = 77.8276993;
 const ALLOWED_RADIUS = 50; // meters
 
 const WardenDashboardScreen = ({ navigation }) => {
+  const { can } = usePermissions();
   const [stats, setStats] = useState(null);
+  const [statsLoadError, setStatsLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [detailRefresh, setDetailRefresh] = useState(0);
   const [isVerifying, setIsVerifying] = useState(false); // GPS Loading state
   const [isVerified, setIsVerified] = useState(false);   // GPS Success state
+  const [roomDetailsOpen, setRoomDetailsOpen] = useState(false);
 
   // --- GPS LOGIC ---
   const calculateDistance = (lat1, lon1, lat2, lon2) => {
@@ -56,7 +60,7 @@ const WardenDashboardScreen = ({ navigation }) => {
     try {
       let { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Permission Denied', 'Please enable location to verify presence.');
+        AppAlert.alert('Permission Denied', 'Please enable location to verify presence.');
         return;
       }
 
@@ -73,14 +77,14 @@ const WardenDashboardScreen = ({ navigation }) => {
 
       if (distance <= ALLOWED_RADIUS) {
         setIsVerified(true);
-        Alert.alert('Success', 'Location verified! You are in the hostel.');
+        AppAlert.alert('Success', 'Location verified! You are in the hostel.');
         // Optional: Call API to log warden's daily check-in
       } else {
         setIsVerified(false);
-        Alert.alert('Out of Range', `You are ${Math.round(distance)}m away from the hostel.`);
+        AppAlert.alert('Out of Range', `You are ${Math.round(distance)}m away from the hostel.`);
       }
     } catch (error) {
-      Alert.alert('Error', 'Could not fetch location.');
+      AppAlert.alert('Error', 'Could not fetch location.');
     } finally {
       setIsVerifying(false);
     }
@@ -88,10 +92,12 @@ const WardenDashboardScreen = ({ navigation }) => {
 
   // --- API LOGIC ---
   const fetchStats = useCallback(async (force = false) => {
+    setStatsLoadError(false);
     try {
       const response = await getDashboardResource('/warden/dashboard-stats', {}, { force });
       setStats(response.data.data);
     } catch (error) {
+      setStatsLoadError(true);
       console.error('Dashboard fetch error:', error);
     }
   }, []);
@@ -118,45 +124,61 @@ const WardenDashboardScreen = ({ navigation }) => {
     { label: 'Students', icon: Users, onPress: () => navigation.navigate('More', { screen: 'Students', initial: false }) },
   ], [navigation]);
 
-  const pendingLeaves = Number(stats?.pendingLeaves || 0);
-  const pendingPasses = Number(stats?.outpasses?.pending || 0);
-  const pendingComplaints = Number(stats?.pendingComplaints || 0);
-  const pendingTotal = pendingLeaves + pendingPasses + pendingComplaints;
-  const reviewRequests = () => navigation.navigate('Requests', {
-    kind: pendingLeaves ? 'leave' : pendingPasses ? 'passes' : pendingComplaints ? 'complaints' : 'leave',
-    request: Date.now(),
-  });
+  const queues = [
+    { kind: 'leave', screen: 'leave-approvals', label: 'Leave requests', count: Number(stats?.pendingLeaves || 0) },
+    { kind: 'passes', screen: 'outpass-approvals', label: 'Gate passes', count: Number(stats?.outpasses?.pending || 0) },
+    { kind: 'complaints', screen: 'complaint-management', label: 'Complaints', count: Number(stats?.pendingComplaints || 0) },
+  ];
+  const pendingTotal = queues.reduce((total, queue) => total + queue.count, 0);
+  const nextQueue = queues.find(queue => queue.count > 0 && can(queue.screen));
+  const allClear = Boolean(stats) && pendingTotal === 0;
+  const PriorityIcon = allClear ? CheckCircle2 : FileText;
+  const priorityTitle = !stats
+    ? statsLoadError ? 'Could not load requests' : 'Loading requests…'
+    : allClear ? 'No requests need review' : pendingTotal === 1 ? '1 request needs review' : `${pendingTotal} requests need review`;
 
   return <Screen className="flex-1 bg-background">
     <Header />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.content, styles.content]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />}>
       <View style={styles.intro}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View style={styles.roleBadge}><Text style={styles.roleText}>WARDEN</Text></View>
-          <Button variant="ghost" accessibilityLabel="Refresh hostel overview" disabled={refreshing} onPress={onRefresh} style={styles.refresh}>
-            <RotateCw size={21} color={colors.highlightStart} />
-          </Button>
-        </View>
         <Text accessibilityRole="header" style={styles.title}>Hostel overview</Text>
         <Text style={styles.date}>{moment().format('dddd, D MMMM')}</Text>
       </View>
-      <HighlightCard gradientColors={[colors.highlightEnd, colors.highlightStart]} style={styles.priority}>
-        <Text style={styles.priorityEyebrow}>NEXT PRIORITY</Text>
-        <View style={styles.priorityContent}>
-          <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-            <Text style={styles.priorityTitle}>{stats ? pendingTotal === 1 ? '1 request needs review' : `${pendingTotal} requests need review` : 'Loading requests…'}</Text>
-            <Text style={styles.priorityDetail}>{stats ? `${pendingLeaves} leave · ${pendingPasses} gate pass · ${pendingComplaints} complaints` : 'Fetching current review counts'}</Text>
+      <Card style={styles.priority}>
+        <View style={styles.priorityHeading}>
+          <View style={[styles.priorityIcon, allClear && styles.priorityIconClear]}>
+            {!stats && !statsLoadError
+              ? <ActivityIndicator size="small" color={colors.primary} />
+              : <PriorityIcon size={22} color={allClear ? colors.success : colors.primary} />}
           </View>
-          <Button variant="secondary" disabled={!stats} onPress={reviewRequests} style={[highlightStyles.button, styles.reviewButton]}>
-            <Text style={styles.reviewText}>Review now</Text><ChevronRight size={17} color={colors.highlightEnd} />
-          </Button>
+          <View style={styles.priorityHeadingText}>
+            <Text accessibilityRole="header" style={styles.priorityLabel}>Next priority</Text>
+            <Text accessibilityLiveRegion="polite" style={styles.priorityTitle}>{priorityTitle}</Text>
+          </View>
         </View>
-      </HighlightCard>
+        {pendingTotal > 0 && (
+          <View style={styles.priorityQueues}>
+            {queues.map(queue => (
+              <View key={queue.kind} style={styles.priorityQueue}>
+                <Text style={styles.priorityCount}>{queue.count}</Text>
+                <Text style={styles.priorityQueueLabel}>{queue.label}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        {nextQueue && (
+          <Button style={styles.reviewButton} onPress={() => navigation.navigate('Requests', { kind: nextQueue.kind, request: Date.now() })}>
+            <Text style={styles.reviewText}>Review {nextQueue.label.toLowerCase()}</Text>
+            <ChevronRight size={18} color={colors.buttonText} />
+          </Button>
+        )}
+        {!stats && statsLoadError && <Button variant="secondary" onPress={() => fetchStats(true)}>Retry</Button>}
+      </Card>
       <View style={styles.metrics}>
         {[
           ['Students', stats?.totalStudents, Users],
-          ['Free beds', stats?.availableBeds, DoorOpen],
+          ['Free rooms', stats?.availableRooms, DoorOpen],
           ['Pending', stats ? pendingTotal : null, TriangleAlert],
         ].map(([label, value, Icon]) => <Card key={label} style={styles.metric}>
           <Icon size={23} color={colors.highlightStart} />
@@ -166,6 +188,48 @@ const WardenDashboardScreen = ({ navigation }) => {
       </View>
       <QuickActionsRow actions={actions} />
       <WardenHomeDetails navigation={navigation} refreshToken={detailRefresh} />
+      <SectionTitle title="Room occupancy analysis" />
+      <Card style={{ gap: 12 }}>
+        <RoomOccupancyBreakdown stats={stats} />
+        <View style={styles.occupancyTrack}>
+          {(stats?.totalRooms ?? 0) > 0 && (
+            <>
+              <View style={[styles.occupancySegment, { flex: stats?.fullRooms || 0, backgroundColor: colors.primary }]} />
+              <View style={[styles.occupancySegment, { flex: stats?.partiallyOccupiedRooms || 0, backgroundColor: colors.warning }]} />
+              <View style={[styles.occupancySegment, { flex: stats?.emptyRooms ?? stats?.availableRooms ?? 0, backgroundColor: colors.success }]} />
+            </>
+          )}
+        </View>
+        <Text style={ui.small}>
+          {stats
+            ? `${stats.occupiedRooms ?? 0} of ${stats.totalRooms ?? 0} rooms occupied (${stats.roomOccupancyRate ?? 0}%)${
+                stats.roomAnalysis?.summary?.unallottedStudents != null
+                  ? ` • ${stats.roomAnalysis.summary.unallottedStudents} unallotted student(s)`
+                  : ''
+              }`
+            : 'Loading room occupancy…'}
+        </Text>
+        {(stats?.roomAnalysis?.byRoomType || []).slice(0, 3).map((roomType) => (
+          <View key={`${roomType.hostelId}-${roomType.roomTypeId}`} style={styles.floorRow}>
+            <Text style={styles.floorLabel}>{roomType.roomTypeName} ({roomType.capacity}-bed)</Text>
+            <Text style={styles.floorMeta}>
+              {roomType.occupiedRooms}/{roomType.totalRooms} occupied ({roomType.emptyRooms} empty)
+            </Text>
+          </View>
+        ))}
+        {Boolean(stats) && (
+          <Button variant="secondary" onPress={() => setRoomDetailsOpen(true)}>
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>View detailed analysis</Text>
+            <ChevronRight size={17} color={colors.primary} />
+          </Button>
+        )}
+      </Card>
+      <RoomOccupancyDetailsModal
+        visible={roomDetailsOpen}
+        onClose={() => setRoomDetailsOpen(false)}
+        stats={stats}
+        navigation={navigation}
+      />
       <SectionTitle title="Today's attendance" />
       <Card style={{ gap: 14 }}>
         <AttendanceBreakdown records={stats?.attendanceStatus} />
@@ -189,23 +253,31 @@ const WardenDashboardScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   content: { padding: 20, gap: 12 },
   intro: { gap: 5, marginBottom: 6 },
-  roleBadge: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: colors.primarySoft },
-  roleText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5, color: colors.highlightStart },
-  refresh: { minHeight: 40, minWidth: 40, paddingHorizontal: 8, paddingVertical: 8 },
   title: { color: colors.text, fontSize: typography.pageTitle, lineHeight: 36, fontWeight: '800', letterSpacing: -0.7 },
   date: { color: colors.mutedText, fontSize: 14, lineHeight: 21 },
   metrics: { flexDirection: 'row', gap: 10 },
   metric: { flex: 1, minWidth: 0, padding: 14, gap: 7, borderRadius: 16 },
   metricValue: { color: colors.text, fontSize: 24, lineHeight: 32, fontWeight: '800' },
   metricLabel: { color: colors.mutedText, fontSize: 11 },
-  priority: { padding: 20, gap: 12, borderRadius: 22, minHeight: 140, justifyContent: 'center', boxShadow: 'none' },
-  priorityEyebrow: { color: colors.highlightDescription, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
-  priorityContent: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  priorityTitle: { color: colors.card, fontSize: 20, lineHeight: 27, fontWeight: '700' },
-  priorityDetail: { color: colors.highlightDescription, fontSize: 11, lineHeight: 18 },
-  reviewButton: { minHeight: 42, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, flexWrap: 'nowrap', gap: 2 },
-  reviewText: { color: colors.highlightEnd, fontSize: 11, fontWeight: '700' },
+  priority: { padding: 16, gap: 14, borderRadius: 18 },
+  priorityHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  priorityIcon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
+  priorityIconClear: { backgroundColor: colors.successSoft },
+  priorityHeadingText: { flex: 1, minWidth: 0, gap: 2 },
+  priorityLabel: { color: colors.mutedText, fontSize: 13, fontWeight: '600' },
+  priorityTitle: { color: colors.text, fontSize: 19, lineHeight: 26, fontWeight: '800' },
+  priorityQueues: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, padding: 6, backgroundColor: colors.surface, borderRadius: 12 },
+  priorityQueue: { flexBasis: 80, flexGrow: 1, minWidth: 0, paddingHorizontal: 5, paddingVertical: 6, alignItems: 'center' },
+  priorityCount: { color: colors.text, fontSize: 17, fontWeight: '800' },
+  priorityQueueLabel: { color: colors.mutedText, fontSize: 12, textAlign: 'center' },
+  reviewButton: { gap: 6 },
+  reviewText: { color: colors.buttonText, fontSize: 14, fontWeight: '700', flexShrink: 1, textAlign: 'center' },
   locationHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  occupancyTrack: { flexDirection: 'row', height: 8, borderRadius: 4, backgroundColor: colors.surface, overflow: 'hidden', gap: 2 },
+  occupancySegment: { height: '100%' },
+  floorRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, borderTopWidth: 1, borderTopColor: colors.border },
+  floorLabel: { fontSize: 13, fontWeight: '600', color: colors.text },
+  floorMeta: { fontSize: 12, color: colors.mutedText },
   locationIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
 });
 export default withScreenPermission(WardenDashboardScreen, 'dashboard');

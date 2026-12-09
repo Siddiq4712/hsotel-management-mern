@@ -6,7 +6,8 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, ScrollView, ActivityIndicator, Alert, TouchableOpacity, Modal } from 'react-native';
+import { View, ScrollView, ActivityIndicator, TouchableOpacity, Modal } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
 import { Wifi, Plus, Clock, DollarSign, CheckCircle, AlertCircle, TrendingUp, History } from 'lucide-react-native';
 import moment from 'moment';
@@ -35,7 +36,7 @@ const FacilityUsageScreen = () => {
       setFacilities(response.data.data || []);
     } catch (error) {
       console.error('Error fetching facilities:', error);
-      Alert.alert('Error', error.message || 'Failed to load facilities.');
+      AppAlert.alert('Error', error.message || 'Failed to load facilities.');
     } finally {
       setLoading(false);
     }
@@ -47,7 +48,7 @@ const FacilityUsageScreen = () => {
       setUsageHistory(response.data.data || []);
     } catch (error) {
       console.error('Error fetching usage history:', error);
-      Alert.alert('Error', error.message || 'Failed to load usage history.');
+      AppAlert.alert('Error', error.message || 'Failed to load usage history.');
     }
   };
 
@@ -61,7 +62,7 @@ const FacilityUsageScreen = () => {
     setSubmittingUsage(true);
     try {
       if (!selectedFacility || !usageForm.duration_minutes) {
-        Alert.alert('Validation Error', 'Duration is required.');
+        AppAlert.alert('Validation Error', 'Duration is required.');
         setSubmittingUsage(false);
         return;
       }
@@ -72,14 +73,14 @@ const FacilityUsageScreen = () => {
         remarks: usageForm.remarks
       });
       
-      Alert.alert('Success', 'Facility usage recorded successfully!');
+      AppAlert.alert('Success', 'Facility usage recorded successfully!');
       setShowUseModal(false);
       setSelectedFacility(null);
       setUsageForm({ duration_minutes: '', remarks: '' });
       fetchUsageHistory();
     } catch (error) {
       console.error('Facility usage error:', error);
-      Alert.alert('Error', error.message || 'Failed to record facility usage');
+      AppAlert.alert('Error', error.message || 'Failed to record facility usage');
     } finally {
       setSubmittingUsage(false);
     }
@@ -166,7 +167,7 @@ const FacilityUsageScreen = () => {
                     <Text className="text-white font-semibold">Use Facility</Text>
                   </Button>
                 ) : (
-                  <View className="w-full bg-gray-300 py-2 px-4 rounded-xl items-center">
+                  <View className="w-full bg-gray-100 border border-gray-200 py-2 px-4 rounded-xl items-center">
                     <Text className="text-gray-600">
                       {facility.status === 'maintenance' ? 'Under Maintenance' : 'Not Available'}
                     </Text>
@@ -328,7 +329,7 @@ const FacilityUsageScreen = () => {
                       setSelectedFacility(null);
                       setUsageForm({ duration_minutes: '', remarks: '' });
                     }}
-                    className="bg-gray-300 py-3 rounded-xl flex-row items-center justify-center" style={{ minHeight: 48 }}
+                    className="bg-white border border-gray-200 py-3 rounded-xl flex-row items-center justify-center" style={{ minHeight: 48 }}
                   >
                     <Text className="text-gray-700 font-semibold">Cancel</Text>
                   </TouchableOpacity>

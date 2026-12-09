@@ -49,7 +49,7 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: colors.buttonBackground, paddingHorizontal: 18, paddingVertical: 14 },
   primaryPalette: { backgroundColor: colors.buttonBackground, boxShadow: `0px 4px 12px ${colors.buttonShadow}` },
   focus: { outlineColor: colors.buttonFocus, outlineWidth: 3, outlineOffset: 3, outlineStyle: 'solid' },
-  secondary: { backgroundColor: colors.primarySoft, paddingHorizontal: 18, paddingVertical: 14, borderWidth: 1, borderColor: colors.primaryTint },
+  secondary: { backgroundColor: colors.card, paddingHorizontal: 18, paddingVertical: 14, borderWidth: 1, borderColor: colors.border, boxShadow: '0px 1px 4px rgba(23, 43, 77, 0.06)' },
   ghost: { paddingHorizontal: 12, paddingVertical: 10 },
   danger: { backgroundColor: colors.danger, paddingHorizontal: 18, paddingVertical: 14 },
   disabled: { opacity: 0.55 },

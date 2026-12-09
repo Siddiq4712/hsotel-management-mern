@@ -6,7 +6,8 @@ import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Modal, Alert } from 'react-native';
+import { View, FlatList, TouchableOpacity, Modal } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { Picker } from '../../components/common/Picker';
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
@@ -31,7 +32,7 @@ const RoomRequestsScreen = () => {
       const res = await wardenAPI.getRoomRequests();
       setRequests(res.data.data);
     } catch (error) {
-      Alert.alert('Error', 'Failed to fetch requests');
+      AppAlert.alert('Error', 'Failed to fetch requests');
     } finally {
       setLoading(false);
     }
@@ -40,11 +41,11 @@ const RoomRequestsScreen = () => {
   const processRequest = async () => {
     try {
       await wardenAPI.decideRoomRequest(selectedRequest.id, { decision, remarks });
-      Alert.alert('Success', `Request ${decision}`);
+      AppAlert.alert('Success', `Request ${decision}`);
       setModalVisible(false);
       fetchRequests();
     } catch (error) {
-      Alert.alert('Error', error.message);
+      AppAlert.alert('Error', error.message);
     }
   };
 

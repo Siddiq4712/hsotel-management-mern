@@ -10,6 +10,7 @@ import StudentTabNavigator from './StudentTabNavigator';
 import WardenTabNavigator from './WardenTabNavigator';
 import SecurityNavigator from './SecurityNavigator';
 import ParentNavigator from './ParentNavigator';
+import TutorNavigator from './TutorNavigator';
 import WebAccountScreen from '../screens/WebAccountScreen';
 import { useAuth } from '../hooks/useAuth';
 import { View, ActivityIndicator } from 'react-native';
@@ -64,6 +65,8 @@ const AppNavigator = () => {
               <SecurityNavigator />
             ) : resolvedRole === 'parent' ? (
               <ParentNavigator />
+            ) : resolvedRole === 'tutor' ? (
+              <TutorNavigator />
             ) : (
               <OriginalDesign><WebAccountScreen /></OriginalDesign>
             )

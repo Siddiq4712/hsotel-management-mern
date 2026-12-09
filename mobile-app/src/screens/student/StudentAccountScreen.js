@@ -1,7 +1,8 @@
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import React, { useCallback, useRef, useState } from 'react';
-import { View, ScrollView, Image, TouchableOpacity, Alert, Linking, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, ScrollView, Image, TouchableOpacity, Linking, StyleSheet, ActivityIndicator } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import { BedDouble, MessageSquare, ReceiptText, Utensils, ChevronRight, Building2, LogOut, UserRound, ShieldCheck, Settings } from 'lucide-react-native';
 import HighlightCard from '../../components/common/HighlightCard';
@@ -41,7 +42,7 @@ function StudentAccountScreen({ navigation }) {
   const openWeb = async () => {
     const url = process.env.EXPO_PUBLIC_WEB_URL || API_BASE_URL.replace(/:\d+\/api\/?$/, ':3000');
     try { await Linking.openURL(url); }
-    catch { Alert.alert('Unable to open web dashboard', `Open ${url} in your browser.`); }
+    catch { AppAlert.alert('Unable to open web dashboard', `Open ${url} in your browser.`); }
   };
   const menu = [
     [Settings, 'Settings', 'Adjust text size and preview your preference', () => navigation.navigate('Settings')],
@@ -103,7 +104,7 @@ function StudentAccountScreen({ navigation }) {
           <ChevronRight size={18} color={colors.mutedText} />
         </TouchableOpacity>
       </Card>
-      <Button variant="ghost" onPress={() => Alert.alert('Sign out', 'Sign out of your student account?', [
+      <Button variant="ghost" onPress={() => AppAlert.alert('Sign out', 'Sign out of your student account?', [
         { text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: logout },
       ])} style={{ borderWidth: 1, borderColor: colors.dangerTint, backgroundColor: colors.card, padding: 14 }}>
         <LogOut size={18} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '600', marginLeft: 8 }}>Sign out</Text>

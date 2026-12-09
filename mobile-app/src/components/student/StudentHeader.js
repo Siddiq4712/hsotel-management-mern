@@ -4,7 +4,7 @@ import { Image, View, StyleSheet } from 'react-native';
 import TouchableOpacity from '../common/Touchable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
-import { ArrowLeft, UserRound, Settings } from 'lucide-react-native';
+import { ArrowLeft } from 'lucide-react-native';
 import { typography } from '../../theme/typography';
 import colors from '../../theme/colors';
 import { useStudentPresentation } from './StudentPresentation';
@@ -12,17 +12,12 @@ import NotificationBell from '../common/NotificationBell';
 import ReferenceHeader from '../common/ReferenceHeader';
 import { useReferenceDesign } from '../common/ReferenceDesign';
 
-export default function StudentHeader({ title = 'Hostel Management', back = false }) {
+export default function StudentHeader({ title = 'NEC Hostel', back = false }) {
   const navigation = useNavigation();
   const { embedded } = useStudentPresentation();
   const { enabled } = useReferenceDesign();
   if (embedded) return null;
-  if (enabled) return <ReferenceHeader title={title} back={back}
-    actions={<TouchableOpacity
-      accessibilityRole="button" accessibilityLabel="Open student profile" style={styles.control}
-      onPress={() => navigation.navigate('StudentTabs', { screen: 'Profile', params: { screen: 'StudentAccount' } })}>
-      <UserRound size={21} color={colors.primary} />
-    </TouchableOpacity>} />;
+  if (enabled) return <ReferenceHeader title={title} back={back} settings={false} />;
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safe}>
       <View style={styles.row}>
@@ -34,14 +29,6 @@ export default function StudentHeader({ title = 'Hostel Management', back = fals
         <Text style={[styles.title, back && styles.center]} numberOfLines={back ? 1 : 2}>{title}</Text>
         <View style={styles.actions}>
         <NotificationBell />
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open settings"
-          onPress={() => navigation.navigate('Settings')} style={styles.control}>
-          <Settings size={20} color={colors.mutedText} />
-        </TouchableOpacity>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open student profile"
-          onPress={() => navigation.navigate('StudentTabs', { screen: 'Profile', params: { screen: 'StudentAccount' } })} style={styles.control}>
-          <UserRound size={21} color={colors.primary} />
-        </TouchableOpacity>
         </View>
       </View>
     </SafeAreaView>

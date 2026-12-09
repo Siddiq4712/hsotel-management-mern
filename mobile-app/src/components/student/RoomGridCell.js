@@ -20,10 +20,10 @@ const RequestStatusBadge = ({ status }) => {
       styleClasses = "bg-red-100 text-red-700 border-red-300";
       break;
     case "cancelled":
-      styleClasses = "bg-gray-100 text-gray-500 border-gray-300";
+      styleClasses = "bg-gray-100 text-gray-500 border-gray-200";
       break;
     default:
-      styleClasses = "bg-gray-100 text-gray-500 border-gray-300";
+      styleClasses = "bg-gray-100 text-gray-500 border-gray-200";
   }
 
   return (

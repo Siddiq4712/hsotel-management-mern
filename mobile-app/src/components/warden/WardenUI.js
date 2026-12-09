@@ -25,12 +25,17 @@ export function SearchField({ style, ...props }) {
 export function AttendanceSort({ value, onChange }) {
   return <View style={styles.sort}>
     <Text style={styles.sortLabel}>Sort by</Text>
-    {[['name', 'Name'], ['room_asc', 'Room ↑'], ['room_desc', 'Room ↓']].map(([key, label]) => <Button key={key} variant="ghost"
-      onPress={() => onChange(key)} accessibilityState={{ selected: value === key }}
-      accessibilityLabel={key === 'name' ? 'Sort by student name' : `Sort by room number ${key === 'room_asc' ? 'ascending' : 'descending'}`}
-      style={[styles.sortButton, key === value && styles.sortSelected]}>
-      <Text style={[styles.sortText, key === value && { color: colors.primary }]}>{label}</Text>
-    </Button>)}
+    <View style={styles.sortGroup}>
+      {[['name', 'Name'], ['room_asc', 'Room ↑'], ['room_desc', 'Room ↓']].map(([key, label]) => {
+        const active = key === value;
+        return <Button key={key} variant="ghost"
+          onPress={() => onChange(key)} accessibilityState={{ selected: active }}
+          accessibilityLabel={key === 'name' ? 'Sort by student name' : `Sort by room number ${key === 'room_asc' ? 'ascending' : 'descending'}`}
+          style={[styles.sortButton, active && styles.sortSelected]}>
+          <Text style={[styles.sortText, active && { color: colors.primary }]}>{label}</Text>
+        </Button>;
+      })}
+    </View>
   </View>;
 }
 
@@ -42,11 +47,12 @@ const styles = StyleSheet.create({
   initials: { fontSize: 12, fontWeight: '700', color: colors.primary },
   name: { fontSize: 14, fontWeight: '700', color: colors.text, lineHeight: 20 },
   meta: { fontSize: 12, lineHeight: 18, color: colors.mutedText },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, minHeight: 50 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 14, minHeight: 48 },
   searchInput: { flex: 1, fontSize: 14 },
-  sort: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
-  sortLabel: { flexGrow: 1, fontSize: 12, color: colors.mutedText, marginRight: 4 },
-  sortButton: { minHeight: 48, paddingHorizontal: 10, paddingVertical: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 9, backgroundColor: colors.card },
-  sortSelected: { backgroundColor: colors.primarySoft, borderColor: colors.primaryTint },
+  sort: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sortLabel: { fontSize: 12, fontWeight: '600', color: colors.mutedText },
+  sortGroup: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 3, gap: 2 },
+  sortButton: { minHeight: 34, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: 'transparent' },
+  sortSelected: { backgroundColor: colors.primarySoft },
   sortText: { fontSize: 12, fontWeight: '700', color: colors.mutedText },
 });

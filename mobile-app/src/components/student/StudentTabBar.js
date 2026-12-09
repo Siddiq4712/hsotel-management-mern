@@ -13,7 +13,7 @@ export default function StudentTabBar({ state, descriptors, navigation }) {
     return () => { show.remove(); hide.remove(); };
   }, []);
   if (keyboardShown) return null;
-  return <View style={[styles.bar, { paddingBottom: Math.max(8, insets.bottom) }]}>
+  return <View style={[styles.bar, { paddingBottom: Math.max(4, insets.bottom) }]}>
     {state.routes.map((route, index) => {
       const focused = index === state.index;
       const { options } = descriptors[route.key];
@@ -34,9 +34,9 @@ export default function StudentTabBar({ state, descriptors, navigation }) {
   </View>;
 }
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', paddingTop: 6, paddingHorizontal: 8, backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border },
-  item: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 58, gap: 3, paddingVertical: 3, marginHorizontal: 3, borderRadius: 22, borderWidth: 1, borderColor: 'transparent', overflow: 'hidden' },
-  icon: { paddingVertical: 4, paddingHorizontal: 12, borderRadius: 24, overflow: 'hidden' },
-  active: { backgroundColor: colors.primarySoft, borderColor: colors.primaryTint, borderRadius: 22 },
+  bar: { flexDirection: 'row', paddingTop: 4, paddingHorizontal: 8, backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border },
+  item: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 48, gap: 2, paddingVertical: 2, marginHorizontal: 3, borderRadius: 18, borderWidth: 1, borderColor: 'transparent', overflow: 'hidden' },
+  icon: { paddingVertical: 2, paddingHorizontal: 12, borderRadius: 24, overflow: 'hidden' },
+  active: { backgroundColor: colors.primarySoft, borderColor: colors.primaryTint, borderRadius: 18 },
   label: { fontSize: 11, fontWeight: '700', letterSpacing: 0.5, textTransform: 'uppercase' },
 });

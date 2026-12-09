@@ -27,6 +27,26 @@ export function AttendanceBreakdown({ records }) {
   </View>;
 }
 
+export function RoomOccupancyBreakdown({ stats }) {
+  const totalRooms = stats?.totalRooms ?? 0;
+  const occupiedRooms = stats?.occupiedRooms ?? 0;
+  const emptyRooms = stats?.emptyRooms ?? stats?.availableRooms ?? 0;
+  const fullRooms = stats?.fullRooms ?? 0;
+  const partialRooms = stats?.partiallyOccupiedRooms ?? Math.max(0, occupiedRooms - fullRooms);
+
+  return <View style={styles.breakdown}>
+    {[
+      [fullRooms, 'Full', 'primary'],
+      [partialRooms, 'Partial', 'warning'],
+      [emptyRooms, 'Empty', 'success'],
+    ].map(([count, label, tone]) =>
+      <View key={label} style={[styles.status, { backgroundColor: colors[`${tone}Soft`] }]}>
+        <Text style={[styles.count, { color: colors[tone] }]}>{stats && totalRooms >= 0 ? count : '—'}</Text>
+        <Text style={styles.statusLabel}>{label}</Text>
+      </View>)}
+  </View>;
+}
+
 const styles = StyleSheet.create({
   metric: { flexGrow: 1, flexBasis: '46%', minWidth: 130, padding: 16, gap: 10 },
   metricTop: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 9 },

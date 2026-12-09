@@ -163,7 +163,7 @@ const StudentDashboardScreen = ({ navigation }) => {
         </View>
         <Button variant="secondary" onPress={() => navigation.navigate('MessCharges', { screen: 'MessOverview' })}
           style={[highlightStyles.button, { alignSelf: 'flex-start', marginTop: 12, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 14, gap: 10 }]}>
-          <Text style={{ color: '#39359D', fontSize: 12, fontWeight: '700' }}>View statement</Text><ChevronRight size={18} color="#39359D" />
+          <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>View statement</Text><ChevronRight size={18} color={colors.primary} />
         </Button>
       </HighlightCard>
       <View style={styles.sectionRow}><Text style={styles.sectionTitle}>Quick actions</Text>
@@ -207,13 +207,22 @@ const StudentDashboardScreen = ({ navigation }) => {
     </ScrollView>
   </View>;
 };
+const ATTENDANCE_CALENDAR_TONES = {
+  P: [colors.successSoft, colors.success],
+  A: [colors.dangerSoft, colors.danger],
+  OD: [colors.primarySoft, colors.primary],
+};
 const AttendanceCalendar = React.memo(function AttendanceCalendar({ days }) {
   return <View style={styles.calendar}>
     {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((label, index) => <Text key={index} style={styles.dayLabel}>{label}</Text>)}
-    {days.map(day => <View key={day.key} style={[styles.day, !day.isCurrentMonth && { opacity: 0.4 },
-      day.status === 'P' && { backgroundColor: colors.success }, day.status === 'A' && { backgroundColor: colors.danger }, day.status === 'OD' && { backgroundColor: colors.accent }]}>
-      <Text style={[styles.dayText, ['P', 'A', 'OD'].includes(day.status) && { color: colors.card }]}>{day.date.date()}</Text>
-    </View>)}
+    {days.map(day => {
+      const tone = ATTENDANCE_CALENDAR_TONES[day.status];
+      return <View key={day.key} style={[styles.day, !day.isCurrentMonth && { opacity: 0.4 },
+        tone && { backgroundColor: tone[0] }]}>
+        <Text style={[styles.dayText, tone && { color: tone[1] }]}>{day.date.date()}</Text>
+        {tone && <Text allowSmallText style={{ fontSize: 9, lineHeight: 11, fontWeight: '700', color: tone[1] }}>{day.status}</Text>}
+      </View>;
+    })}
   </View>;
 });
 const ExpenseChart = React.memo(function ExpenseChart({ data, width }) {

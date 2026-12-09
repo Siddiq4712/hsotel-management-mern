@@ -58,6 +58,6 @@ const styles = StyleSheet.create({
   preview: { gap: 12 },
   previewTitle: { fontSize: typography.heroTitle, fontWeight: '700' },
   previewBody: { fontSize: typography.body },
-  input: { borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12 },
+  input: { borderWidth: 1, borderColor: colors.borderStrong, paddingHorizontal: 12 },
   error: { color: colors.danger },
 });

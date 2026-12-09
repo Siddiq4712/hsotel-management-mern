@@ -210,7 +210,7 @@ Successful sign-in with an unsupported mobile role goes to the Web Account fallb
 3. “National Engineering College” under the logo, deep indigo, 18/bold, centred, max width 280, line-height 26.
 4. White rounded-16 bordered form card, maximum width around 448, horizontal padding 24 and vertical padding 32.
 5. Conditional error banner above fields: pale red, red border, alert icon and red message.
-6. Persistent “Username or roll number” label; pale-gray outlined wrapper with user icon and placeholder “Enter username or roll number”. Wrapper minimum 56 high.
+6. Persistent “Username or Rollnumber” label; pale-gray outlined wrapper with user icon and placeholder “Enter Username or Rollnumber”. Wrapper minimum 56 high.
 7. “Password” label; pale-gray outlined wrapper, lock icon, secure-entry input, placeholder “Enter your password”. Wrapper uses height 48 while shared input itself has a 48 minimum; verify fit on-device.
 8. Indigo full-width “Sign In →” button; bold white label.
 9. Horizontal divider with centred “OR”.

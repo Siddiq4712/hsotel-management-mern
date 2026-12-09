@@ -20,11 +20,11 @@ function ScanNavigator() {
   </Stack.Navigator>;
 }
 export default function SecurityNavigator() {
-  return <Tab.Navigator tabBar={props => <MobileTabBar {...props} />} screenOptions={{ headerShown: false, freezeOnBlur: true }}>
+  return <Tab.Navigator id="SecurityTabs" tabBar={props => <MobileTabBar {...props} />} screenOptions={{ headerShown: false, freezeOnBlur: true }}>
     <Tab.Screen name="SecurityDashboard" component={SecurityDashboardScreen} initialParams={{ section: 'overview' }}
       options={{ tabBarLabel: 'Overview', tabBarIcon: ({ color, size }) => <Home color={color} size={size} /> }} />
     <Tab.Screen name="Scan" component={ScanNavigator}
-      options={{ tabBarLabel: 'Scan', tabBarIcon: ({ color, size }) => <ScanLine color={color} size={size} /> }} />
+      options={{ tabBarLabel: 'Scan', popToTopOnBlur: true, tabBarIcon: ({ color, size }) => <ScanLine color={color} size={size} /> }} />
     <Tab.Screen name="SecurityActivity" component={SecurityDashboardScreen} initialParams={{ section: 'activity' }}
       options={{ tabBarLabel: 'Activity', tabBarIcon: ({ color, size }) => <History color={color} size={size} /> }} />
   </Tab.Navigator>;

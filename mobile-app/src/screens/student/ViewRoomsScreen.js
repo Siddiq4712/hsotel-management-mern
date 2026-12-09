@@ -2,7 +2,8 @@ import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import colors from '../../theme/colors';
 import React, { useEffect, useMemo, useState, useCallback } from "react";
-import { View, ScrollView, ActivityIndicator, TouchableOpacity, StyleSheet, Dimensions, Modal, Image, Alert } from 'react-native';
+import { View, ScrollView, ActivityIndicator, TouchableOpacity, StyleSheet, Dimensions, Modal, Image } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { SafeAreaView } from "react-native-safe-area-context";
 import { 
   Bed, ShieldCheck, ShowerHead, Laptop, 
@@ -117,11 +118,11 @@ const ViewRoomsScreen = ({ navigation }) => {
     setRequestingRoomId(roomId);
     try {
       await studentAPI.requestRoom({ room_id: roomId, is_change_request: hasActiveAllotment });
-      Alert.alert("Success", "Room request submitted.");
+      AppAlert.alert("Success", "Room request submitted.");
       setSelectedRoom(null);
       loadData();
     } catch (err) {
-      Alert.alert("Error", err.response?.data?.message || "Booking failed.");
+      AppAlert.alert("Error", err.response?.data?.message || "Booking failed.");
     } finally {
       setRequestingRoomId(null);
     }
