@@ -1,9 +1,11 @@
+import MonthSelector from '../common/MonthSelector';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Card, DatePicker, Form, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Button, Card, Form, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
 import { Boxes, Plus, RefreshCw, Search } from 'lucide-react';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
+import SelectionOptions from '../common/SelectionOptions';
 import dayjs from 'dayjs';
 import { adminAPI, inventoryAPI } from '../../services/api';
 
@@ -113,11 +115,13 @@ export default function ManageInventories() {
             label: `${hostel.name}${inventories.find(pool => pool.hostels.some(row => row.id === hostel.id)) ? ` — ${inventories.find(pool => pool.hostels.some(row => row.id === hostel.id)).name}` : ''}` }))} />
         </Form.Item>
         <Form.Item name="description" label="Description"><Input.TextArea rows={2} /></Form.Item>
-        <Form.Item name="billing_mode" label="Consumption and billing mode" rules={[{ required: true }]}>
-          <Select options={[{ value: 'shared', label: 'Shared inventory — combined reports and one daily rate' }, { value: 'hostel', label: 'Hostel-wise attribution — separate reports and rates' }]} />
+        <Form.Item name="billing_mode" label="Consumption and billing mode" rules={[{ required: true }]}
+          extra="Shared combines reports and uses one daily rate. Hostel-wise keeps reports and rates separate.">
+          <SelectionOptions aria-label="Consumption and billing mode"
+            options={[{ value: 'shared', label: 'Shared' }, { value: 'hostel', label: 'Hostel-wise' }]} />
         </Form.Item>
         <Form.Item name="effective_month" label="Effective billing month" rules={[{ required: true }]} extra="Earlier months are allowed when every affected month has no consumption, expenses, meal entries, or finalized bills. Hostel assignments must stay unchanged.">
-          <DatePicker picker="month" allowClear={false} minDate={dayjs('1900-01-01')} maxDate={dayjs('2100-12-31')} />
+          <MonthSelector allowClear={false} minDate={dayjs('1900-01-01')} maxDate={dayjs('2100-12-31')} />
         </Form.Item>
       </Form>
     </Modal>

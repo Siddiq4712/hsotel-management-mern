@@ -16,6 +16,7 @@ vi.mock('antd', () => {
   const Input = Wrap; Input.TextArea = Wrap;
   return {
     Alert: Wrap, Card: Wrap, DatePicker: Wrap, Form, Input, Modal, Select: Wrap, Space: Wrap, Tag: Wrap,
+    Radio: { Group: Wrap, Button: Wrap },
     Typography: { Title: Wrap, Text: Wrap }, message: { success: vi.fn(), error: mocks.error },
     Button: ({ children, onClick, disabled }) => <button onClick={onClick} disabled={disabled}>{children}</button>,
     Table: ({ dataSource, columns }) => <div>{dataSource.map(pool => <div key={pool.id}>{pool.name}{columns.at(-1).render(null, pool)}</div>)}</div>,

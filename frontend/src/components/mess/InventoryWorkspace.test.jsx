@@ -33,14 +33,21 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it('shows the chosen staff hostel and the assigned shared inventory', async () => {
-  const staff = { id: 20, hostel: { id: 2, name: 'Hostel B' }, inventory: { id: 10, name: 'Central Inventory' } };
+it('loads the selected inventory without a duplicate scope bar', async () => {
+  const staff = { id: 20, inventory: { id: 20, name: 'Separate Inventory' } };
   render(<MemoryRouter><StaffWorkspaceContext.Provider value={staff}>
     <InventoryWorkspace><Entry /></InventoryWorkspace>
   </StaffWorkspaceContext.Provider></MemoryRouter>);
-  expect(await screen.findByText('Loaded stock: Central Inventory')).toBeInTheDocument();
-  expect(screen.getByText('Workspace hostel: Hostel B · Supplies: Hostel A, Hostel B')).toBeInTheDocument();
+  expect(await screen.findByText('Loaded stock: Separate Inventory')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Inventory scope' })).not.toBeInTheDocument();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+});
+
+it('blocks the workflow when the selected inventory is missing from the response', async () => {
+  const staff = { id: 30, inventory: { id: 30, name: 'Missing Inventory' } };
+  render(<StaffWorkspaceContext.Provider value={staff}><InventoryWorkspace><Entry /></InventoryWorkspace></StaffWorkspaceContext.Provider>);
+  await screen.findByText('An inventory assignment is required to open this page.');
+  expect(screen.queryByLabelText('Entry quantity')).not.toBeInTheDocument();
 });
 
 it('blocks inventory workflows when the hostel needs an assignment', async () => {

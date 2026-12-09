@@ -1,52 +1,18 @@
+import MonthSelector from '../common/MonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { exportWorkbook } from '../../utils/reportExport';
-import React, { useEffect, useState, useMemo } from 'react';
-import { Card, DatePicker, Table, message, Typography, ConfigProvider, Skeleton, Space, Tag, Tooltip } from 'antd';
-import {
-  FileSpreadsheet, Calendar, Search, RefreshCw,
-  ShoppingBag, ClipboardList, Info, PackageSearch
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Table, Tag, message } from 'antd';
+import { PackageSearch } from 'lucide-react';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 import { messAPI } from '../../services/api';
+import WorkspaceToolbar from '../common/WorkspaceToolbar';
+import { MessEmpty } from './MessPageDesign';
 
-const { Title, Text } = Typography;
+const formatQuantity = (value, unit) => `${Number(value).toFixed(2)}${unit ? ` ${unit}` : ''}`;
 
-// --- 1. Meaningful Empty State for Purchase Suggestions ---
-const EmptySuggestions = () => (
-  <div className="flex flex-col items-center justify-center p-20 text-center bg-white rounded-surface border-2 border-dashed border-slate-100 my-4 animate-in fade-in zoom-in duration-500">
-    <div className="p-6 bg-blue-50 rounded-full mb-6">
-      <PackageSearch size={64} className="text-blue-300" strokeWidth={1.5} />
-    </div>
-    <Title level={4} className="text-slate-800 mb-2">No Suggestions Found</Title>
-    <Text className="text-slate-500 block mb-8 max-w-sm mx-auto">
-      There are no purchase suggestions for the selected month. This usually means your stock levels are sufficient or no consumption patterns were detected.
-    </Text>
-  </div>
-);
-
-// --- 2. Skeleton Loader ---
-const PurchaseSkeleton = () => (
-  <Card className="border-none shadow-sm rounded-surface p-6 bg-white overflow-hidden">
-    <div className="space-y-6">
-      <div className="flex justify-between">
-        <Skeleton.Input active style={{ width: 250 }} />
-        <Skeleton.Button active style={{ width: 120 }} />
-      </div>
-      {[...Array(6)].map((_, i) => (
-        <div key={i} className="flex gap-4 items-center border-b border-slate-50 pb-6">
-          <Skeleton.Avatar active shape="square" size="large" />
-          <div className="flex-1">
-            <Skeleton active title={{ width: '40%' }} paragraph={{ rows: 1, width: '20%' }} />
-          </div>
-          <Skeleton.Button active style={{ width: 100 }} />
-        </div>
-      ))}
-    </div>
-  </Card>
-);
-
-const PurchaseSuggestions = ({ onReceiveItem }) => {
+const PurchaseSuggestions = ({ onReceiveItem, receiveDisabled }) => {
   const [loading, setLoading] = useState(true);
   const [pickerValue, setPickerValue] = useState(dayjs());
   const [data, setData] = useState([]);
@@ -95,129 +61,39 @@ const PurchaseSuggestions = ({ onReceiveItem }) => {
   };
 
   const columns = [
+    { title: 'Material', dataIndex: 'item_name', render: name => <strong>{name}</strong> },
+    { title: 'Current stock', dataIndex: 'current_stock', render: (value, row) => formatQuantity(value, row.unit) },
+    { title: 'Suggested quantity', dataIndex: 'quantity_needed', render: (value, row) => formatQuantity(value, row.unit) },
     {
-      title: 'Item Description',
-      dataIndex: 'item_name',
-      key: 'item_name',
-      render: (text) => (
-        <Space direction="vertical" size={0}>
-          <Text strong className="text-slate-700 text-base">{text}</Text>
-          <Text className="text-[10px] text-slate-400 uppercase tracking-widest font-bold">Inventory Item</Text>
-        </Space>
-      )
-    },
-    {
-      title: 'Stock Status',
+      title: 'Status',
       dataIndex: 'current_stock',
-      key: 'current_stock',
-      align: 'right',
-      render: (val) => (
-        <Space direction="vertical" align="end" size={0}>
-          <Text strong className={val <= 0 ? 'text-rose-500' : 'text-amber-500'}>
-            {parseFloat(val).toFixed(2)} units
-          </Text>
-          <Tag color={val <= 0 ? 'error' : 'warning'} className="m-0 border-none rounded-full px-2 text-[9px] font-bold">
-            {val <= 0 ? 'DEPLETED' : 'LOW STOCK'}
-          </Tag>
-        </Space>
-      )
+      render: value => <Tag variant="filled" className="mess-stock-status is-low">{Number(value) <= 0 ? 'Out of stock' : 'Low stock'}</Tag>,
     },
-    {
-      title: 'Quantity Needed',
-      dataIndex: 'quantity_needed',
-      key: 'quantity_needed',
-      align: 'right',
-      render: (val) => (
-        <div className="bg-blue-50 py-1 px-4 rounded-control inline-block border border-blue-100">
-          <Text strong className="text-blue-600 text-lg">
-            {parseFloat(val).toFixed(2)}
-          </Text>
-        </div>
-      )
-    },
-    {
+    ...(onReceiveItem ? [{
       title: 'Actions',
       key: 'actions',
       align: 'right',
-      render: (_, row) => <Button onClick={() => onReceiveItem(row)}>Receive item</Button>
-    }
+      render: (_, row) => <Button disabled={receiveDisabled} onClick={() => onReceiveItem(row)}>Receive item</Button>,
+    }] : []),
   ];
 
   return (
-    <ConfigProvider>
-      <div className="module-page p-8 bg-slate-50 min-h-screen">
-
-        {/* Header Section */}
-        <div className="module-page-header flex justify-between items-center mb-8">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-blue-600 rounded-control shadow-lg shadow-blue-100">
-              <ClipboardList className="text-white" size={24} />
-            </div>
-            <div>
-              <Title level={2} style={{ margin: 0 }}>Purchase Suggestions</Title>
-              <Text type="secondary">Monthly stock replenishment suggestions</Text>
-            </div>
-          </div>
-          <Space size="middle">
-            <Button
-                icon={<RefreshCw size={16} className={loading ? 'animate-spin' : ''} />}
-                onClick={fetchData}
-                className="rounded-control h-12"
-            >
-                Refresh
-            </Button>
-            <Button permissionAction="export"
-                type="primary"
-                icon={<FileSpreadsheet size={18}/>}
-                onClick={handleExport}
-                className="rounded-control h-12 shadow-lg shadow-blue-100 flex items-center gap-2 font-semibold"
-            >
-                Export Order
-            </Button>
-          </Space>
+    <section className="mess-panel mess-order-panel">
+      <div className="mess-panel-heading"><h2>Purchase Suggestions</h2></div>
+      <p className="mess-order-description">Review monthly stock replenishment suggestions.</p>
+      <WorkspaceToolbar className="mess-order-toolbar">
+        <MonthSelector aria-label="Suggestion month"
+          value={pickerValue} onChange={value => setPickerValue(value || dayjs())} />
+        <div className="workspace-toolbar-actions">
+          <Button onClick={fetchData} loading={loading}>Refresh</Button>
+          <Button permissionScreen="purchase-orders" permissionAction="export" onClick={handleExport}>Export Order</Button>
         </div>
-
-        {/* Filter Toolbar */}
-        <Card className="border-none shadow-sm rounded-surface mb-6">
-          <div className="flex justify-between items-center">
-            <Space size="large">
-              <div className="flex items-center gap-3 bg-slate-100 p-2 px-4 rounded-control border border-slate-200">
-                <Calendar size={16} className="text-slate-500" />
-                <DatePicker
-                  picker="month"
-                  allowClear={false}
-                  bordered={false}
-                  value={pickerValue}
-                  onChange={(value) => setPickerValue(value || dayjs())}
-                  className="p-0 font-medium"
-                />
-              </div>
-            </Space>
-            <Space className="bg-blue-50/50 p-2 px-4 rounded-control border border-blue-100">
-                <Info size={16} className="text-blue-500" />
-                <Text className="text-blue-700 text-xs">Suggestions are based on monthly minimum stock requirements.</Text>
-            </Space>
-          </div>
-        </Card>
-
-        {/* Data Content */}
-        {loading ? (
-          <PurchaseSkeleton />
-        ) : data.length === 0 ? (
-          <EmptySuggestions />
-        ) : (
-          <Card className="border-none shadow-sm rounded-surface overflow-hidden" bodyStyle={{ padding: 0 }}>
-            <Table
-              rowKey="item_id"
-              columns={columns}
-              dataSource={data}
-              pagination={false}
-              className="purchase-order-table"
-            />
-          </Card>
-        )}
+      </WorkspaceToolbar>
+      <div className="mess-order-table">
+        <Table rowKey="item_id" columns={columns} dataSource={data} loading={loading} pagination={false} scroll={{ x: 600 }}
+          locale={{ emptyText: <MessEmpty icon={PackageSearch} title="No purchase suggestions" description="There are no stock replenishment suggestions for this month." /> }} />
       </div>
-    </ConfigProvider>
+    </section>
   );
 };
 

@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Button } from 'antd';
 import Alert from '../common/WorkspaceAlert';
-import { Link } from 'react-router-dom';
 import { inventoryAPI } from '../../services/api';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
 import WorkspaceScope from '../common/WorkspaceScope';
@@ -11,6 +10,7 @@ export const useInventoryWorkspace = () => useContext(InventoryContext);
 
 export default function InventoryWorkspace({ children, pageName = 'this page' }) {
   const staff = useStaffWorkspace();
+  const selectedId = staff?.inventory?.id;
   const [inventory, setInventory] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -20,22 +20,26 @@ export default function InventoryWorkspace({ children, pageName = 'this page' })
     setLoading(true);
     setError('');
     inventoryAPI.list().then(({ data }) => {
-      if (active) setInventory(data.data?.[0] || null);
+      if (!active) return;
+      const inventories = data.data || [];
+      const assigned = selectedId == null
+        ? inventories[0]
+        : inventories.find(row => Number(row.id) === Number(selectedId));
+      setInventory(assigned || null);
     }).catch(failure => {
       if (active) setError(failure.message || 'Unable to load the inventory assignment.');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [staff?.id, revision]);
+  }, [selectedId, revision]);
 
-  const name = inventory?.name || staff?.inventory?.name;
-  const context = [staff && `Workspace hostel: ${staff.hostel.name}`,
-    inventory?.hostels.length && `Supplies: ${inventory.hostels.map(hostel => hostel.name).join(', ')}`].filter(Boolean).join(' · ');
+  const selectedInventory = selectedId == null || Number(inventory?.id) === Number(selectedId) ? inventory : null;
+  const name = selectedInventory?.name || staff?.inventory?.name;
   return (
-    <WorkspaceScope scope={{ kind: 'inventory', id: inventory?.id, name }} label="Inventory" description={context}
-      actions={staff && <Link to="/manage-inventories?workspace=admin">Manage inventories</Link>}>
+    <WorkspaceScope scope={{ kind: 'inventory', id: selectedInventory?.id, name, headerScope: staff?.headerScope }} label="Inventory"
+      showBar={!staff && !loading && !error && Boolean(selectedInventory)}>
       {loading ? <Alert type="info" title="Loading assigned inventory..." />
         : error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} />
-          : inventory ? <InventoryContext.Provider value={inventory}>{children}</InventoryContext.Provider>
+          : selectedInventory ? <InventoryContext.Provider value={selectedInventory}>{children}</InventoryContext.Provider>
             : <Alert type="warning" showIcon title={`An inventory assignment is required to open ${pageName}.`} />}
     </WorkspaceScope>
   );

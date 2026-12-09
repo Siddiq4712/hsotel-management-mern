@@ -1,8 +1,9 @@
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
-import { Hostel, ItemStock, InventoryBatch, InventoryTransaction, RestockPlan, DailyConsumption, MessDailyExpense } from '../models/index.js';
+import { Hostel, ItemStock, InventoryBatch, InventoryTransaction, RestockPlan, DailyConsumption, MessDailyExpense, Menu, MenuSchedule, Recipe, CreditToken, AdditionalIncome, SpecialConsumption } from '../models/index.js';
 import { Inventory, InventoryHostel } from '../models/inventory.js';
-import { InventoryBillingPolicy, InventoryMealEntry } from '../models/inventoryBilling.js';
+import { InventoryMenuPlanningSettings, MenuPlanningSettings, WeeklyMenuPlan, PlannedDailyMeal, MenuPlanningChange } from '../models/menuPlanning.js';
+import { InventoryBillingPolicy, InventoryMealEntry, MonthlyConsumption } from '../models/inventoryBilling.js';
 import { inventoryPolicy, datePeriod, schoolToday, hasPeriodActivity } from '../services/inventoryBilling.js';
 
 export async function listInventories(req, res) {
@@ -33,13 +34,16 @@ export async function deleteInventory(req, res) {
       if (await InventoryHostel.count({ where, transaction })) {
         throw Object.assign(new Error('Reassign all hostels to another inventory before deleting this inventory.'), { status: 409 });
       }
-      for (const model of [ItemStock, InventoryBatch, InventoryTransaction, RestockPlan, DailyConsumption, MessDailyExpense, InventoryMealEntry]) {
+      for (const model of [ItemStock, InventoryBatch, InventoryTransaction, RestockPlan, DailyConsumption, MessDailyExpense,
+        InventoryMealEntry, MonthlyConsumption, Menu, MenuSchedule, Recipe, CreditToken, AdditionalIncome, SpecialConsumption,
+        MenuPlanningSettings, WeeklyMenuPlan, PlannedDailyMeal, MenuPlanningChange]) {
         if (await model.count({ where, transaction })) {
           throw Object.assign(new Error('This inventory has stock or history and cannot be deleted.'), { status: 409 });
         }
       }
       if (await InventoryBillingPolicy.count({ where: { ...where, mode: 'shared' }, transaction })) throw Object.assign(new Error('This inventory has shared billing policy history and cannot be deleted.'), { status: 409 });
       await InventoryBillingPolicy.destroy({ where, transaction });
+      await InventoryMenuPlanningSettings.destroy({ where, transaction });
       await inventory.destroy({ transaction });
     });
     return res.json({ success: true, message: 'Inventory deleted successfully.' });

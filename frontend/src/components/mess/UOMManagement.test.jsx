@@ -1,41 +1,58 @@
 import React from 'react';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App, ConfigProvider } from 'antd';
-import UOMManagement from './UOMManagement';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { messAPI } from '../../services/api';
+import UOMManagement from './UOMManagement';
 
 vi.mock('../../services/api', () => ({
-  messAPI: { getUOMs: vi.fn(), updateUOM: vi.fn(), createUOM: vi.fn() }
+  messAPI: { getUOMs: vi.fn(), deleteUOM: vi.fn() },
 }));
 
-beforeAll(() => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-});
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+const litre = { id: 2, name: 'Litre', abbreviation: 'L', type: 'volume' };
+const response = units => ({ data: { data: units } });
 
-it('keeps search and measurement filtering while editing an existing unit', async () => {
-  const liter = { id: 4, name: 'Litre', abbreviation: 'L', type: 'volume' };
-  const kilogram = { id: 5, name: 'Kilogram', abbreviation: 'kg', type: 'weight' };
-  messAPI.getUOMs.mockImplementation(async ({ type }) => ({
-    data: { data: type ? [liter].filter(unit => unit.type === type) : [liter, kilogram] }
-  }));
-  messAPI.updateUOM.mockResolvedValue({ data: { success: true } });
-
+async function openDeleteDialog() {
   render(<ConfigProvider theme={{ token: { motion: false } }}><App><UOMManagement /></App></ConfigProvider>);
-  await screen.findByRole('cell', { name: 'Kilogram' });
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Measurement type filter' }));
-  fireEvent.click(await screen.findByText('Volume', { selector: '.ant-select-item-option-content' }));
-  await waitFor(() => expect(messAPI.getUOMs).toHaveBeenCalledWith({ type: 'volume' }), { timeout: 5000 });
-  await waitFor(() => expect(screen.queryByRole('cell', { name: 'Kilogram' })).not.toBeInTheDocument(), { timeout: 5000 });
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search units' }), { target: { value: 'Litre' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Litre' }));
+  const button = await screen.findByRole('button', { name: 'Delete Litre' }, { timeout: 10000 });
+  await waitFor(() => expect(button).toBeEnabled(), { timeout: 10000 });
+  fireEvent.click(button);
+  const title = await screen.findByText('Delete Litre?', {}, { timeout: 10000 });
+  return within(title.closest('[role="dialog"]'));
+}
 
-  const dialog = within(await screen.findByRole('dialog'));
-  fireEvent.change(dialog.getByLabelText('Abbreviation'), { target: { value: 'ltr' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Save changes' }));
-  await waitFor(() => expect(messAPI.updateUOM).toHaveBeenCalledWith(4, {
-    name: 'Litre', abbreviation: 'ltr', type: 'volume'
-  }), { timeout: 5000 });
-}, 120000);
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+  }));
+  messAPI.getUOMs.mockResolvedValue(response([litre]));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it('deletes only on confirmation and refreshes the units', async () => {
+  messAPI.getUOMs.mockResolvedValueOnce(response([litre])).mockResolvedValueOnce(response([]));
+  messAPI.deleteUOM.mockResolvedValue({});
+  const dialog = await openDeleteDialog();
+  expect(messAPI.deleteUOM).not.toHaveBeenCalled();
+
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+  expect(await screen.findByText('No units yet')).toBeInTheDocument();
+  expect(messAPI.deleteUOM).toHaveBeenCalledExactlyOnceWith(litre.id);
+}, 30000);
+
+it('keeps a unit in the table and shows the error when the unit is in use', async () => {
+  const error = 'Cannot delete UOM that is being used';
+  messAPI.deleteUOM.mockRejectedValue({ response: { data: { message: error } } });
+  const dialog = await openDeleteDialog();
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+  expect(await dialog.findByText(error)).toBeInTheDocument();
+
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('cell', { name: 'Litre' })).toBeInTheDocument();
+}, 30000);

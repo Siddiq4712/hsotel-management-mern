@@ -1,6 +1,6 @@
 import { Op } from 'sequelize';
 import { InventoryTransaction, Item, Store } from '../models/index.js';
-import { inventoryScope } from '../services/inventoryScope.js';
+import { inventoryScope, messInventoryContext } from '../services/inventoryScope.js';
 import { normalizeReceivedOrder, RECEIVED_ORDER_PREFIX, parseReceivedOrderNotes } from '../services/receivedPurchaseOrder.js';
 import { recordInventoryPurchase } from './messController.js';
 
@@ -15,8 +15,12 @@ export async function receivePurchaseOrder(req, res) {
 
 export async function listReceivedPurchaseOrders(req, res) {
   try {
+    const context = await messInventoryContext(req);
+    const scope = context.inventory_id
+      ? await inventoryScope({ inventory_id: context.inventory_id })
+      : await inventoryScope(context.primary_hostel_id);
     const rows = await InventoryTransaction.findAll({
-      where: { ...(await inventoryScope(req.user.hostel_id)), transaction_type: 'purchase', notes: { [Op.like]: `${RECEIVED_ORDER_PREFIX}%` } },
+      where: { ...scope, transaction_type: 'purchase', notes: { [Op.like]: `${RECEIVED_ORDER_PREFIX}%` } },
       include: [{ model: Item }, { model: Store }], order: [['id', 'DESC']],
     });
     const groups = new Map();

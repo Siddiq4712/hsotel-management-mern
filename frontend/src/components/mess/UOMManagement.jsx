@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Button, Card, Form, Input, Select, Table, Tag } from 'antd';
-import { Pencil, Plus, RefreshCw, Ruler, Search } from 'lucide-react';
+import { App, Button, Form, Input, Select, Table, Tag, Typography } from 'antd';
+import { Pencil, Plus, RefreshCw, Ruler, Search, Trash2 } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import WorkspaceAlert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
@@ -25,6 +25,9 @@ export default function UOMManagement() {
   const loadRevision = useRef(0);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [unitToDelete, setUnitToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [form] = Form.useForm();
 
   const load = useCallback(async () => {
@@ -64,36 +67,56 @@ export default function UOMManagement() {
     }
   };
 
+  const deleteUnit = async () => {
+    if (!unitToDelete || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await messAPI.deleteUOM(unitToDelete.id);
+      message.success('Unit deleted.');
+      setUnitToDelete(null);
+      await load();
+    } catch (failure) {
+      setDeleteError(failure.response?.data?.message || failure.message || 'Unable to delete the unit.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const query = search.trim().toLowerCase();
   const visibleUnits = units.filter(unit =>
     [unit.name, unit.abbreviation].some(value => String(value ?? '').toLowerCase().includes(query)));
   const columns = [
-    { title: 'Unit name', dataIndex: 'name' },
-    { title: 'Abbreviation', dataIndex: 'abbreviation', render: value => <Tag>{value}</Tag> },
-    { title: 'Measurement type', dataIndex: 'type', render: value => types.find(option => option.value === value)?.label || value },
-    { title: 'Actions', key: 'actions', align: 'center', width: 110, render: (_, unit) => (
-      <PermissionButton permissionAction="edit" icon={<Pencil size={14} />} aria-label={`Edit ${unit.name}`} disabled={loading || Boolean(error)} onClick={() => open(unit)}>Edit</PermissionButton>
-    ) },
+    { title: 'Unit name', dataIndex: 'name', className: 'configuration-table-name', render: value => <Typography.Text strong>{value}</Typography.Text> },
+    { title: 'Abbreviation', dataIndex: 'abbreviation', width: 132, render: value => <Tag variant="filled">{value}</Tag> },
+    { title: 'Measurement type', dataIndex: 'type', width: 160, render: value => types.find(option => option.value === value)?.label || value },
+    { title: 'Actions', key: 'actions', align: 'right', width: 182, render: (_, unit) => <div className="configuration-table-actions">
+      <PermissionButton permissionAction="edit" size="small" type="text" icon={<Pencil size={15} />} aria-label={`Edit ${unit.name}`} disabled={loading || Boolean(error)} onClick={() => open(unit)}>Edit</PermissionButton>
+      <PermissionButton permissionAction="delete" size="small" type="text" danger icon={<Trash2 size={15} />} aria-label={`Delete ${unit.name}`}
+        disabled={loading || Boolean(error)} onClick={() => { setDeleteError(''); setUnitToDelete(unit); }}>Delete</PermissionButton>
+    </div> },
   ];
 
   return <section className="module-page" aria-labelledby="units-title">
-    <WorkspacePageHeader id="units-title" title="Units of Measure" icon={Ruler} description="Manage the units used for inventory and ingredients." />
-    <Card>
-      <WorkspaceToolbar className="mb-4">
+    <WorkspacePageHeader id="units-title" title="Units of Measure" icon={Ruler} description="Manage the units used for inventory and ingredients.">
+      <PermissionButton permissionAction="create" type="primary" icon={<Plus size={16} />} onClick={() => open()}>Add New Unit</PermissionButton>
+    </WorkspacePageHeader>
+    <section className="workspace-data-panel configuration-table" aria-label="Units register">
+      <WorkspaceToolbar className="workspace-data-toolbar">
         <Input aria-label="Search units" className="workspace-search" prefix={<Search size={16} aria-hidden="true" />}
           placeholder="Search by name or abbreviation" allowClear value={search} onChange={event => setSearch(event.target.value)} />
         <Select aria-label="Measurement type filter" className="workspace-toolbar-filter" placeholder="All types"
           options={types} allowClear value={type} onChange={setType} />
-        <div className="workspace-toolbar-actions">
-          <Button icon={<RefreshCw size={16} />} loading={loading} onClick={load}>Refresh</Button>
-          <PermissionButton permissionAction="create" type="primary" icon={<Plus size={16} />} onClick={() => open()}>Add New Unit</PermissionButton>
-        </div>
+        <Button icon={<RefreshCw size={16} />} loading={loading} onClick={load}>Refresh</Button>
+        {!loading && !error && <Typography.Text type="secondary" aria-live="polite" className="configuration-table-count">
+          {query ? `${visibleUnits.length} of ` : ''}{units.length} {units.length === 1 ? 'unit' : 'units'}
+        </Typography.Text>}
       </WorkspaceToolbar>
-      {error && <WorkspaceAlert type="error" showIcon title={error} className="mb-4" />}
-      <Table rowKey="id" columns={columns} dataSource={visibleUnits} loading={loading} scroll={{ x: 560 }}
+      {error && <div className="workspace-data-content"><WorkspaceAlert type="error" showIcon title={error} /></div>}
+      <Table size="small" tableLayout="fixed" rowKey="id" columns={columns} dataSource={visibleUnits} loading={loading} scroll={{ x: 620 }}
         locale={{ emptyText: error ? 'Units could not be loaded' : (query || type ? 'No units match your filters' : 'No units yet') }}
-        pagination={{ pageSize: 10, showTotal: total => `${total} ${total === 1 ? 'unit' : 'units'}` }} />
-    </Card>
+        pagination={{ pageSize: 10, hideOnSinglePage: true }} />
+    </section>
     <PermissionModal permissionAction={editing?.id ? 'edit' : 'create'} title={editing?.id ? 'Edit Unit' : 'Add Unit'} open={Boolean(editing)}
       onCancel={() => setEditing(null)} onOk={() => form.submit()} okText={editing?.id ? 'Save changes' : 'Add unit'} confirmLoading={saving}
       forceRender closable={!saving} keyboard={!saving} mask={{ closable: !saving }} cancelButtonProps={{ disabled: saving }}>
@@ -108,6 +131,12 @@ export default function UOMManagement() {
           <Select placeholder="Choose a type" options={types} />
         </Form.Item>
       </Form>
+    </PermissionModal>
+    <PermissionModal permissionAction="delete" title={unitToDelete && `Delete ${unitToDelete.name}?`} open={Boolean(unitToDelete)}
+      onCancel={() => { if (!deleting) setUnitToDelete(null); }} onOk={deleteUnit} okText="Delete" okButtonProps={{ danger: true }}
+      confirmLoading={deleting} closable={!deleting} keyboard={!deleting} mask={{ closable: !deleting }} cancelButtonProps={{ disabled: deleting }}>
+      <p>This removes the unit from Units of Measure.</p>
+      {deleteError && <WorkspaceAlert type="error" showIcon title={deleteError} />}
     </PermissionModal>
   </section>;
 }
