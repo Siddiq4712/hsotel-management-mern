@@ -1,6 +1,8 @@
 import { Op } from 'sequelize';
-import { GPSAttendance, GPSAttendanceSession } from '../models/index.js';
+import sequelize from '../config/database.js';
+import { GPSAttendance, GPSAttendanceClaim, GPSAttendanceSession } from '../models/index.js';
 import { getTimeZoneDateString } from '../utils/dateUtils.js';
+import { getActiveGuestStay } from '../services/mobileAccess.js';
 
 const getLocalDateString = () => getTimeZoneDateString();
 
@@ -21,100 +23,39 @@ const getDistance = (lat1, lon1, lat2, lon2) => {
 };
 
 export const markGpsAttendance = async (req, res) => {
+  const { latitude, longitude, session = 'EVENING' } = req.body || {};
+  const { hostel_id, userId } = req.user;
+  if (!hostel_id) return res.status(400).json({ message: 'Hostel binding missing on your account.' });
+  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
+    return res.status(400).json({ message: 'Valid latitude and longitude are required.' });
+  }
+  const sessionType = typeof session === 'string' ? session.toUpperCase() : null;
+  if (!['MORNING', 'EVENING', 'NIGHT'].includes(sessionType)) return res.status(400).json({ message: 'Invalid attendance session.' });
+
   try {
-    const { latitude, longitude, device_id } = req.body;
-    const user_id = req.user?.userId || req.user?.id;
-    const hostel_id = req.user?.hostel_id;
-
-    if (!user_id) return res.status(401).json({ message: 'User not authenticated' });
-    if (!hostel_id) return res.status(400).json({ message: 'Hostel binding missing on your account.' });
-    if (!Number.isFinite(Number(latitude)) || !Number.isFinite(Number(longitude))) {
-      return res.status(400).json({ message: 'Valid latitude and longitude are required.' });
-    }
-    if (!device_id) return res.status(400).json({ message: 'Device ID is required.' });
-
-    const sessionType = String(req.body.session || 'EVENING').toUpperCase();
-    const now = new Date();
-    const today = getLocalDateString();
-
-    const activeSession = await GPSAttendanceSession.findOne({
-      where: {
-        hostel_id,
-        session: sessionType,
-        attendance_date: today,
-        is_active: true,
-        start_time: { [Op.lte]: now },
-        end_time: { [Op.gte]: now }
-      },
-      order: [['start_time', 'DESC']]
-    });
-
-    if (!activeSession) {
-      return res.status(404).json({ message: 'No active attendance session' });
-    }
-
-    const distance = getDistance(
-      activeSession.geofence_lat,
-      activeSession.geofence_lng,
-      Number(latitude),
-      Number(longitude)
-    );
-
-    const exists = await GPSAttendance.findOne({
-      where: {
-        user_id,
-        hostel_id,
-        attendance_date: today,
-        session: sessionType
-      }
-    });
-
-    const within = distance <= activeSession.geofence_radius_m;
-
-    if (exists) {
-      if (within && exists.status !== 'P') {
-        exists.status = 'P';
-        exists.latitude = Number(latitude);
-        exists.longitude = Number(longitude);
-        exists.distance = distance;
-        exists.marked_at = now;
-        exists.device_id = device_id;
-        await exists.save();
-      }
-
-      const statusMessage =
-        exists.status === 'P'
-          ? 'Attendance marked present'
-          : 'Attendance marked absent';
-
-      return res.json({
-        message: statusMessage,
-        status: exists.status,
-        distance,
-        record: exists
+    const result = await sequelize.transaction(async transaction => {
+      const now = new Date();
+      const active = await GPSAttendanceSession.findOne({
+        where: { hostel_id, session: sessionType, attendance_date: getLocalDateString(), is_active: true,
+          start_time: { [Op.lte]: now }, end_time: { [Op.gt]: now } },
+        transaction, lock: transaction.LOCK.UPDATE
       });
-    }
-
-    const record = await GPSAttendance.create({
-      user_id,
-      hostel_id,
-      attendance_date: today,
-      session: sessionType,
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      distance,
-      status: within ? 'P' : 'A',
-      device_id
+      if (!active || active.end_time <= new Date()) return null;
+      const guest = req.user.role === 'guest';
+      if (guest && !await getActiveGuestStay(userId, hostel_id, transaction)) return { status: 'ENDED' };
+      const where = { session_id: active.id, user_id: userId };
+      const claim = await GPSAttendanceClaim.findOne({ where, transaction });
+      if (claim?.verified_by && (guest || claim.submitted_at >= active.start_time)) return { status: 'P', message: 'Attendance confirmed by your warden.' };
+      const distance = getDistance(active.geofence_lat, active.geofence_lng, latitude, longitude);
+      await GPSAttendanceClaim.upsert({ ...where, latitude, longitude, distance, submitted_at: new Date(), verified_by: null }, { transaction });
+      return { status: 'PENDING', message: 'Check-in submitted. Your warden must verify your presence.' };
     });
-
-    const message = within
-      ? 'Attendance marked present'
-      : 'Outside geofence, marked absent';
-
-    res.json({ message, status: record.status, distance, record });
+    if (!result) return res.status(404).json({ message: 'No active attendance session' });
+    if (result.status === 'ENDED') return res.status(401).json({ code: 'GUEST_STAY_ENDED', message: 'Your guest stay is no longer active.' });
+    return res.status(result.status === 'PENDING' ? 202 : 200).json(result);
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Internal server error' });
+    console.error('GPS check-in failed:', error.name);
+    return res.status(500).json({ message: 'Unable to submit your check-in.' });
   }
 };
 

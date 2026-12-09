@@ -1,17 +1,24 @@
 import { assertAdditionalFoodMonthOpen, syncAdditionalFoodFee } from '../services/additionalFoodBilling.js';
+import { paginationOptions, paginationMeta } from '../utils/pagination.js';
 import { assertAdditionalFoodQuantity } from '../services/additionalFoodQuantity.js';
 import { normalizeAdditionalFood, validateAdditionalFoodOrder } from '../utils/additionalFood.js';
 import { freezeSharedBilling } from '../services/freezeSharedBilling.js';
-import { inventoryScope } from '../services/inventoryScope.js';
+import { inventoryOwnedWhere, inventoryScope, messInventoryContext } from '../services/inventoryScope.js';
+import { loadWorkbookMonthlyMessReport } from '../services/monthlyMessReport.js';
+import { allocateWeightedStockIssue } from '../services/weightedStockIssue.js';
+import { loadHistoricalStockItemLinks, historicalStockItemError } from '../services/historicalStockItemLinks.js';
 import { RECEIVED_ORDER_PREFIX, parseReceivedOrderNotes } from '../services/receivedPurchaseOrder.js';
 import { randomUUID } from 'node:crypto';
-import { consumptionPolicy, hostelPolicy, datePeriod, schoolToday, consumptionReadScope } from '../services/inventoryBilling.js';
+import { assertBillingOpen, consumptionPolicy, hostelPolicy, inventoryFinancialWhere, inventoryPolicy, datePeriod, schoolToday, consumptionReadScope } from '../services/inventoryBilling.js';
 import { InventoryMealEntry } from '../models/inventoryBilling.js';
+import { assertDailyConsumptionAllowed, assertDailyEntryCompatible, DAILY_TOTAL } from '../services/monthlyConsumptionPeriod.js';
 import { Inventory } from '../models/inventory.js';
-import { getBillingDays } from '../services/billingDays.js';
-import { getMessCalculation } from '../services/messCalculation.js';
-import { buildMonthlyMessReport } from '../services/monthlyMessReport.js';
+import { billingMonth, getBillingDays } from '../services/billingDays.js';
+import { assertBillingDetails, getMessCalculation } from '../services/messCalculation.js';
+import { buildMonthlyMessReport, loadMonthlyMessReport } from '../services/monthlyMessReport.js';
 import ExcelJS from 'exceljs';
+import { buildUnitRateWorkbook } from '../utils/unitRateWorkbook.js';
+import { loadHistoricalUnitRateRows } from '../services/historicalUnitRateRows.js';
 import {
   Menu, Item, ItemCategory, User, MenuItem, Hostel, Attendance, Enrollment, DailyMessCharge,
   MenuSchedule, UOM, ItemStock, DailyConsumption, MessBill, Session, CreditToken, Concern, Holiday,
@@ -23,10 +30,9 @@ import { sendMessBillToStudent } from '../utils/emailUtils.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js'; // Default export from your converted config
 import moment from 'moment';
-import { getMonthDateRange } from '../utils/dateUtils.js'; // Added .js extension
 import { sendConsumptionNotificationToAdmin } from '../utils/emailUtils.js'; // Added .js extension
-import { fetchStudentsFromERP } from '../services/erpStudentService.js';
-import { getHistoricalBilling, monthlyHistoricalReport, sendHistoricalDailyReport } from '../utils/historicalBilling.js';
+import { findImsStudentsByRolls, normalizeRoll } from '../services/imsStudentRecords.js';
+import { getHistoricalBilling } from '../utils/historicalBilling.js';
 
 async function studentRoleId() {
   const role = await Role.findOne({ where: { roleName: 'Student' } });
@@ -51,12 +57,44 @@ const UNIVERSAL_ROUNDING_INCOME_TYPE_NAME = 'Rounding Adjustments';
 const MENU_ROUNDING_INCOME_TYPE_NAME = 'Menu Rounding Adjustments';
 const DAILY_CHARGE_ROUNDING_INCOME_TYPE_NAME = 'Daily Charge Calculation Adjustments';
 
+async function stockScopeFromContext(ctx, transaction) {
+  return ctx.inventory_id
+    ? inventoryScope({ inventory_id: ctx.inventory_id }, transaction)
+    : inventoryScope(ctx.primary_hostel_id, transaction);
+}
+
+async function resolveStudentHostelId(ctx, studentId, transaction) {
+  const enrollment = await Enrollment.findOne({
+    where: { student_id: studentId, hostel_id: { [Op.in]: ctx.hostel_ids }, status: 'active' },
+    attributes: ['hostel_id'],
+    transaction,
+  });
+  if (enrollment?.hostel_id) return Number(enrollment.hostel_id);
+  const user = await User.findOne({
+    where: { userId: studentId, hostel_id: { [Op.in]: ctx.hostel_ids } },
+    attributes: ['hostel_id'],
+    transaction,
+  });
+  return user?.hostel_id ? Number(user.hostel_id) : null;
+}
+
+async function consumptionWhereForContext(ctx, date) {
+  if (ctx.inventory_id) {
+    const policy = await inventoryPolicy(ctx.inventory_id, date);
+    const shared = policy.mode === 'shared';
+    const hostelIds = shared ? policy.hostel_ids : ctx.hostel_ids.filter(id => policy.hostel_ids.includes(id));
+    return inventoryFinancialWhere(ctx.inventory_id, hostelIds, shared);
+  }
+  return consumptionReadScope(ctx.primary_hostel_id, date);
+}
+
 // MENU MANAGEMENT - Complete CRUD
 export const createMenu = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { name, meal_type, description, estimated_servings, preparation_time, items } = req.body;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = ctx.primary_hostel_id;
 
     console.log('Received menu data:', req.body); // Debug log
 
@@ -71,6 +109,7 @@ export const createMenu = async (req, res) => {
     // Step 1: Create the main menu record
     const menu = await Menu.create({
       hostel_id,
+      inventory_id: ctx.inventory_id || null,
       name,
       meal_type,
       description,
@@ -150,9 +189,9 @@ export const createMenu = async (req, res) => {
 export const getMenus = async (req, res) => {
   try {
     const { meal_type, search } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
-    let whereClause = { hostel_id };
+    let whereClause = inventoryOwnedWhere(ctx);
 
     if (meal_type && meal_type !== 'all') {
       whereClause.meal_type = meal_type;
@@ -198,10 +237,10 @@ export const getMenus = async (req, res) => {
 export const getMenuById = async (req, res) => {
   try {
     const { id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     const menu = await Menu.findOne({
-      where: { id, hostel_id },
+      where: { id, ...inventoryOwnedWhere(ctx) },
       include: [
         {
           model: MenuItem,
@@ -240,7 +279,8 @@ export const updateMenu = async (req, res) => {
   try {
     const { id } = req.params;
     const { name, meal_type, description, estimated_servings, preparation_time, items } = req.body;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
+    const ownedWhere = inventoryOwnedWhere(ctx);
 
     console.log('Received menu update data:', req.body); // Debug log
 
@@ -254,7 +294,7 @@ export const updateMenu = async (req, res) => {
 
     // Step 1: Fetch the existing menu to verify ownership
     const menu = await Menu.findOne({
-      where: { id, hostel_id },
+      where: { id, ...ownedWhere },
       include: [{ model: MenuItem, as: 'tbl_Menu_Items' }]
     }, { transaction });
 
@@ -359,7 +399,7 @@ export const updateMenu = async (req, res) => {
 
     // Fetch updated menu with items for response
     const updatedMenu = await Menu.findOne({
-      where: { id, hostel_id },
+      where: { id, ...ownedWhere },
       include: [
         {
           model: MenuItem,
@@ -395,11 +435,12 @@ export const deleteMenu = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
+    const ownedWhere = inventoryOwnedWhere(ctx);
 
     // Step 1: Check if menu is used in any schedules
     const scheduleCount = await MenuSchedule.count({
-      where: { menu_id: id, hostel_id }
+      where: { menu_id: id, ...ownedWhere }
     }, { transaction });
 
     if (scheduleCount > 0) {
@@ -412,7 +453,7 @@ export const deleteMenu = async (req, res) => {
 
     // Step 2: Fetch and delete the menu
     const menu = await Menu.findOne({
-      where: { id, hostel_id }
+      where: { id, ...ownedWhere }
     }, { transaction });
 
     if (!menu) {
@@ -446,7 +487,8 @@ export const applyMenuDateRange = async (req, res) => {
   try {
     const { id } = req.params;
     const { start_date, end_date, days } = req.body;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = ctx.primary_hostel_id;
 
     // Validation
     if (!start_date || !end_date || !days) {
@@ -467,7 +509,7 @@ export const applyMenuDateRange = async (req, res) => {
 
     // Check if menu exists
     const menu = await Menu.findOne({
-      where: { id, hostel_id }
+      where: { id, ...inventoryOwnedWhere(ctx) }
     }, { transaction });
 
     if (!menu) {
@@ -535,6 +577,7 @@ export const applyMenuDateRange = async (req, res) => {
         schedules.push({
           menu_id: id,
           hostel_id: hostel_id,
+          inventory_id: ctx.inventory_id || null,
           scheduled_date: current.toDate(),
           meal_time: mealTime,
           estimated_servings: menu.estimated_servings,
@@ -583,10 +626,11 @@ export const applyMenuDateRange = async (req, res) => {
 export const recalculateMenuCostWithFIFO = async (req, res) => {
   try {
     const { menu_id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
 
     const menu = await Menu.findOne({
-      where: { id: menu_id, hostel_id },
+      where: { id: menu_id, ...inventoryOwnedWhere(ctx) },
       include: [
         {
           model: MenuItem,
@@ -621,7 +665,7 @@ export const recalculateMenuCostWithFIFO = async (req, res) => {
         const batches = await InventoryBatch.findAll({
           where: {
             item_id: itemId,
-            ...(await inventoryScope(hostel_id)),
+            ...scope,
             status: 'active',
             quantity_remaining: { [Op.gt]: 0 }
           },
@@ -1163,10 +1207,10 @@ export const addItemsToMenu = async (req, res) => {
 export const getMenuWithItems = async (req, res) => {
   try {
     const { menu_id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     const menu = await Menu.findOne({
-      where: { id: menu_id, hostel_id },
+      where: { id: menu_id, ...inventoryOwnedWhere(ctx) },
       include: [
         {
           model: MenuItem,
@@ -1207,10 +1251,11 @@ export const getMenuWithItems = async (req, res) => {
 export const removeItemFromMenu = async (req, res) => {
   try {
     const { menu_id, item_id } = req.params;
+    const ctx = await messInventoryContext(req);
 
-    // Verify menu belongs to user's hostel
+    // Verify menu belongs to user's inventory/hostel
     const menu = await Menu.findOne({
-      where: { id: menu_id, hostel_id: req.user.hostel_id }
+      where: { id: menu_id, ...inventoryOwnedWhere(ctx) }
     });
 
     if (!menu) {
@@ -1249,7 +1294,8 @@ export const scheduleMenu = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { menu_id, scheduled_date, meal_time } = req.body;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = ctx.primary_hostel_id;
 
     if (!menu_id || !scheduled_date || !meal_time) {
       await transaction.rollback();
@@ -1257,7 +1303,7 @@ export const scheduleMenu = async (req, res) => {
     }
 
     const menu = await Menu.findOne({
-      where: { id: menu_id, hostel_id },
+      where: { id: menu_id, ...inventoryOwnedWhere(ctx) },
       include: [{ model: MenuItem, as: 'tbl_Menu_Items', include: [{ model: Item, as: 'tbl_Item', attributes: ['id', 'name', 'unit_price'] }] }],
       transaction
     });
@@ -1284,7 +1330,7 @@ const totals = await InventoryBatch.findOne({
   ],
   where: {
     item_id: menuItem.item_id,
-    ...(await inventoryScope(hostel_id, transaction)),
+    ...(await stockScopeFromContext(ctx, transaction)),
     status: 'active',
     quantity_remaining: { [Op.gt]: 0 },
   },
@@ -1316,6 +1362,7 @@ if (totalQty > 0) {
 
     const schedule = await MenuSchedule.create({
       hostel_id,
+      inventory_id: ctx.inventory_id || null,
       menu_id,
       scheduled_date,
       meal_time,
@@ -1341,9 +1388,9 @@ if (totalQty > 0) {
 export const getMenuSchedule = async (req, res) => {
   try {
     const { start_date, end_date, meal_time } = req.query; // â† ADD meal_time
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
-    let whereClause = { hostel_id };
+    let whereClause = inventoryOwnedWhere(ctx);
 
     // Date filter
     if (start_date && end_date) {
@@ -1400,9 +1447,10 @@ export const updateMenuSchedule = async (req, res) => {
   try {
     const { id } = req.params;
     const { menu_id, meal_time, estimated_servings, status } = req.body;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const ownedWhere = inventoryOwnedWhere(ctx);
 
-    const schedule = await MenuSchedule.findOne({ where: { id, hostel_id } });
+    const schedule = await MenuSchedule.findOne({ where: { id, ...ownedWhere } });
     if (!schedule) {
       return res.status(404).json({ success: false, message: "Schedule not found" });
     }
@@ -1413,7 +1461,7 @@ export const updateMenuSchedule = async (req, res) => {
 
     if (estimated_servings > 0 && (schedule.menu_id !== menu_id || schedule.estimated_servings !== estimated_servings)) {
       const menu = await Menu.findOne({
-        where: { id: menu_id, hostel_id },
+        where: { id: menu_id, ...ownedWhere },
         include: [{ model: MenuItem, as: 'tbl_Menu_Items', include: [{ model: Item, as: 'tbl_Item' }] }]
       });
       if (menu) {
@@ -1441,9 +1489,9 @@ export const updateMenuSchedule = async (req, res) => {
 export const deleteMenuSchedule = async (req, res) => {
   try {
     const { id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
-    const result = await MenuSchedule.destroy({ where: { id, hostel_id } });
+    const result = await MenuSchedule.destroy({ where: { id, ...inventoryOwnedWhere(ctx) } });
 
     if (result === 0) {
       return res.status(404).json({ success: false, message: "Schedule not found" });
@@ -1572,10 +1620,10 @@ export const deleteUOM = async (req, res) => {
 export const calculateMenuCost = async (req, res) => {
   try {
     const { menu_id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     const menu = await Menu.findOne({
-      where: { id: menu_id, hostel_id },
+      where: { id: menu_id, ...inventoryOwnedWhere(ctx) },
       include: [
         {
           model: MenuItem,
@@ -1635,15 +1683,15 @@ export const calculateMenuCost = async (req, res) => {
 // DASHBOARD AND STATISTICS
 export const getMessDashboardStats = async (req, res) => {
   try {
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
-    const totalMenus = await Menu.count({ where: { hostel_id } });
+    const totalMenus = await Menu.count({ where: inventoryOwnedWhere(ctx) });
     const totalItems = await Item.count();
 
     // Low stock items
     const lowStockCount = await ItemStock.count({
       where: {
-        ...(await inventoryScope(hostel_id)),
+        ...(await stockScopeFromContext(ctx)),
         [Op.where]: sequelize.where(
           sequelize.col('current_stock'),
           Op.lte,
@@ -1669,19 +1717,27 @@ export const getMessDashboardStats = async (req, res) => {
 export const getMonthlyExpensesChartData = async (req, res) => {
   try {
     const { month, year } = req.query; // Expect month (1-12) and year
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     if (!month || !year) {
       return res.status(400).json({ success: false, message: 'Month and year are required query parameters.' });
     }
 
-    const { startDate, endDate } = getMonthDateRange(parseInt(month), parseInt(year));
-
-    console.log(`[Chart Data] Fetching monthly expenses for hostel ${hostel_id} from ${startDate} to ${endDate}`);
-
-    const calculation = await getMessCalculation(hostel_id, Number(month), Number(year));
-    const foodConsumptionCosts = calculation.expenses[0]?.amount || 0;
-    const otherMessExpenses = calculation.expenses.slice(1).map(row => ({ expense_type_name: row.name, total_amount: row.amount }));
+    const period = billingMonth(month, year);
+    const policy = ctx.inventory_id ? await inventoryPolicy(ctx.inventory_id, period.start) : null;
+    const members = policy ? ctx.hostel_ids.filter(id => policy.hostel_ids.includes(id)) : ctx.hostel_ids;
+    const hosts = policy?.mode === 'shared' ? members.slice(0, 1) : members;
+    const calculations = await Promise.all(hosts.map(id => getMessCalculation(id, period.month, period.year)));
+    const expenseTotals = new Map();
+    for (const calc of calculations) {
+      for (const row of calc.expenses || []) {
+        expenseTotals.set(row.name, (expenseTotals.get(row.name) || 0) + Number(row.amount || 0));
+      }
+    }
+    const foodConsumptionCosts = expenseTotals.get('Rice & Grocery') || 0;
+    const otherMessExpenses = [...expenseTotals.entries()]
+      .filter(([name]) => name !== 'Rice & Grocery')
+      .map(([expense_type_name, total_amount]) => ({ expense_type_name, total_amount }));
 
     // Combine and format data
     const labels = [];
@@ -1733,12 +1789,13 @@ export const getMonthlyExpensesChartData = async (req, res) => {
 // NEW: API for Item Stock Chart Data (Top 10 items by quantity)
 export const getItemStockChartData = async (req, res) => {
   try {
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
 
-    console.log(`[Chart Data] Fetching item stock data for hostel ${hostel_id}`);
+    console.log(`[Chart Data] Fetching item stock data for inventory ${scope.inventory_id}`);
 
     const itemStocks = await ItemStock.findAll({
-      where: { ...(await inventoryScope(hostel_id))},
+      where: scope,
       attributes: [
         'item_id',
         'current_stock',
@@ -1789,8 +1846,8 @@ export const getItemStockChartData = async (req, res) => {
 export const updateItemStock = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
-    // Extract hostel_id from the authenticated user rather than the request body
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = ctx.primary_hostel_id;
     const { item_id, quantity, unit_price, purchase_date, expiry_date } = req.body;
 
     // Validate inputs
@@ -1800,6 +1857,13 @@ export const updateItemStock = async (req, res) => {
     }
 
     // Ensure Item and Hostel exist
+    const scope = await stockScopeFromContext(ctx, transaction);
+    const links = await loadHistoricalStockItemLinks(scope.inventory_id, transaction);
+    const itemError = historicalStockItemError(links, item_id);
+    if (itemError) {
+      await transaction.rollback();
+      return res.status(409).json({ success: false, message: itemError });
+    }
     const item = await Item.findByPk(item_id, { transaction });
     if (!item) {
       await transaction.rollback();
@@ -1813,7 +1877,7 @@ export const updateItemStock = async (req, res) => {
     }
 
     // Update or create ItemStock with the user's hostel_id
-    let itemStock = await ItemStock.findOne({ where: { item_id, ...(await inventoryScope(hostel_id, transaction))}, transaction });
+    let itemStock = await ItemStock.findOne({ where: { item_id, ...scope }, transaction });
     if (itemStock) {
       await itemStock.update(
         {
@@ -1826,7 +1890,7 @@ export const updateItemStock = async (req, res) => {
       itemStock = await ItemStock.create(
         {
           item_id,
-          hostel_id, ...(await inventoryScope(hostel_id, transaction)),
+          hostel_id, ...scope,
           current_stock: quantity,
           minimum_stock: 0,
           last_purchase_date: purchase_date || new Date()
@@ -1839,7 +1903,7 @@ export const updateItemStock = async (req, res) => {
     const batch = await InventoryBatch.create(
       {
         item_id,
-        hostel_id, ...(await inventoryScope(hostel_id, transaction)),
+        hostel_id, ...scope,
         quantity_purchased: parseFloat(quantity),
         quantity_remaining: parseFloat(quantity),
         unit_price: parseFloat(unit_price),
@@ -1859,8 +1923,189 @@ export const updateItemStock = async (req, res) => {
   }
 };
 
+export const editItemStockDetails = async (req, res) => {
+  const itemId = Number(req.params.item_id);
+  if (!Number.isInteger(itemId) || itemId <= 0) {
+    return res.status(400).json({ success: false, message: 'A valid item ID is required.' });
+  }
+
+  const { name, category_id, unit_id, current_stock, minimum_stock, unit_rate, rate_edited } = req.body;
+  const hasAnyUpdate = [name, category_id, unit_id, current_stock, minimum_stock, unit_rate].some((value) => value !== undefined);
+  if (!hasAnyUpdate) {
+    return res.status(400).json({ success: false, message: 'Provide at least one item or stock field to update.' });
+  }
+
+  const trimmedName = name !== undefined ? String(name).trim() : undefined;
+  if (trimmedName !== undefined && !trimmedName) {
+    return res.status(400).json({ success: false, message: 'Item name cannot be empty.' });
+  }
+  if (category_id !== undefined && (!Number.isInteger(Number(category_id)) || Number(category_id) <= 0)) {
+    return res.status(400).json({ success: false, message: 'Choose a valid category.' });
+  }
+  if (unit_id !== undefined && (!Number.isInteger(Number(unit_id)) || Number(unit_id) <= 0)) {
+    return res.status(400).json({ success: false, message: 'Choose a valid unit.' });
+  }
+  if (current_stock !== undefined && (!Number.isFinite(Number(current_stock)) || Number(current_stock) < 0)) {
+    return res.status(400).json({ success: false, message: 'Current stock must be zero or a positive number.' });
+  }
+  if (minimum_stock !== undefined && (!Number.isFinite(Number(minimum_stock)) || Number(minimum_stock) < 0)) {
+    return res.status(400).json({ success: false, message: 'Minimum stock must be zero or a positive number.' });
+  }
+  if (unit_rate !== undefined && (!Number.isFinite(Number(unit_rate)) || Number(unit_rate) < 0)) {
+    return res.status(400).json({ success: false, message: 'Unit rate must be zero or a positive number.' });
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = ctx.primary_hostel_id;
+    const scope = await stockScopeFromContext(ctx, transaction);
+    const item = await Item.findByPk(itemId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!item) {
+      await transaction.rollback();
+      return res.status(404).json({ success: false, message: 'Item not found.' });
+    }
+
+    if (current_stock !== undefined || unit_rate !== undefined) {
+      const links = await loadHistoricalStockItemLinks(scope.inventory_id, transaction);
+      const itemError = historicalStockItemError(links, itemId);
+      if (itemError) {
+        await transaction.rollback();
+        return res.status(409).json({ success: false, message: itemError });
+      }
+    }
+
+    const itemUpdates = {};
+    if (trimmedName !== undefined && trimmedName !== item.name) {
+      itemUpdates.name = trimmedName;
+    }
+    if (category_id !== undefined && Number(category_id) !== Number(item.category_id)) {
+      const category = await ItemCategory.findByPk(Number(category_id), { transaction });
+      if (!category) {
+        await transaction.rollback();
+        return res.status(404).json({ success: false, message: 'Category not found.' });
+      }
+      itemUpdates.category_id = Number(category_id);
+    }
+    if (unit_id !== undefined && Number(unit_id) !== Number(item.unit_id)) {
+      const uom = await UOM.findByPk(Number(unit_id), { transaction });
+      if (!uom) {
+        await transaction.rollback();
+        return res.status(404).json({ success: false, message: 'Unit not found.' });
+      }
+      itemUpdates.unit_id = Number(unit_id);
+    }
+    if (Object.keys(itemUpdates).length > 0) {
+      await item.update(itemUpdates, { transaction });
+    }
+
+    let itemStock = await ItemStock.findOne({
+      where: { item_id: itemId, ...scope },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!itemStock) {
+      const hostel = await Hostel.findByPk(hostel_id, { transaction });
+      if (!hostel) {
+        await transaction.rollback();
+        return res.status(404).json({ success: false, message: 'Hostel not found.' });
+      }
+      itemStock = await ItemStock.create({
+        item_id: itemId,
+        hostel_id,
+        ...scope,
+        current_stock: 0,
+        minimum_stock: 0,
+      }, { transaction });
+    }
+
+    const activeBatches = await InventoryBatch.findAll({
+      where: { item_id: itemId, ...scope, status: 'active', quantity_remaining: { [Op.gt]: 0 } },
+      order: [['purchase_date', 'ASC'], ['id', 'ASC']],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const currentBatchTotal = activeBatches.reduce((sum, batch) => sum + Number(batch.quantity_remaining), 0);
+    const currentBatchValue = activeBatches.reduce(
+      (sum, batch) => sum + Number(batch.quantity_remaining) * Number(batch.unit_price),
+      0
+    );
+    const currentWeightedRate = currentBatchTotal > 0 ? currentBatchValue / currentBatchTotal : Number(item.unit_price || 0);
+
+    const targetStock = current_stock !== undefined
+      ? Number(Number(current_stock).toFixed(2))
+      : Number(itemStock.current_stock);
+    const targetMinStock = minimum_stock !== undefined
+      ? Number(Number(minimum_stock).toFixed(2))
+      : Number(itemStock.minimum_stock);
+    const hasRate = unit_rate !== undefined;
+    const targetRate = hasRate ? Number(unit_rate) : currentWeightedRate;
+    const shouldUpdateRate = hasRate && (
+      rate_edited === true
+      || Math.abs(targetRate - Number(currentWeightedRate.toFixed(2))) > 1e-4
+    );
+
+    if (current_stock !== undefined || shouldUpdateRate) {
+      if (targetStock === 0) {
+        for (const batch of activeBatches) {
+          await batch.update({ quantity_remaining: 0, status: 'depleted' }, { transaction });
+        }
+      } else {
+        const diff = Number((targetStock - currentBatchTotal).toFixed(8));
+        if (diff > 1e-8) {
+          const createdBatch = await InventoryBatch.create({
+            item_id: itemId,
+            hostel_id,
+            ...scope,
+            quantity_purchased: Number(diff.toFixed(2)),
+            quantity_remaining: diff,
+            unit_price: shouldUpdateRate ? targetRate : currentWeightedRate,
+            purchase_date: schoolToday(),
+            status: 'active',
+          }, { transaction });
+          activeBatches.push(createdBatch);
+        } else if (diff < -1e-8) {
+          for (const { batch, remaining } of allocateWeightedStockIssue(activeBatches, Number((-diff).toFixed(8)))) {
+            batch.quantity_remaining = remaining;
+            if (remaining <= 0) {
+              batch.status = 'depleted';
+            }
+            await batch.save({ transaction });
+          }
+        }
+
+        if (shouldUpdateRate) {
+          for (const batch of activeBatches) {
+            if (Number(batch.quantity_remaining) > 0 && batch.status === 'active') {
+              await batch.update({ unit_price: targetRate }, { transaction });
+            }
+          }
+        }
+      }
+    }
+
+    await itemStock.update({
+      current_stock: targetStock,
+      minimum_stock: targetMinStock,
+      last_updated: new Date(),
+    }, { transaction });
+
+    await transaction.commit();
+    res.json({
+      success: true,
+      message: 'Item stock details updated successfully',
+      data: { item, itemStock },
+    });
+  } catch (error) {
+    if (!transaction.finished) {
+      await transaction.rollback();
+    }
+    console.error('Edit item stock details error:', error);
+    res.status(error.status || 500).json({ success: false, message: error.message });
+  }
+};
+
 export const createBulkStock = async (req, res) => {
-  const hostel_id = req.user.hostel_id;
   const { stocks } = req.body;
 
   if (!Array.isArray(stocks) || stocks.length === 0) {
@@ -1869,6 +2114,10 @@ export const createBulkStock = async (req, res) => {
 
   const transaction = await sequelize.transaction();
   try {
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = ctx.primary_hostel_id;
+    const scope = await stockScopeFromContext(ctx, transaction);
+    const links = await loadHistoricalStockItemLinks(scope.inventory_id, transaction);
     const itemIds = [...new Set(stocks.filter((row) => row.item_id).map((row) => row.item_id))];
     const itemNames = [...new Set(stocks.filter((row) => row.item_name).map((row) => String(row.item_name).trim().toLowerCase()))];
 
@@ -1912,7 +2161,13 @@ export const createBulkStock = async (req, res) => {
         continue;
       }
 
-      let itemStock = await ItemStock.findOne({ where: { item_id: item.id, ...(await inventoryScope(hostel_id, transaction))}, transaction });
+      const itemError = historicalStockItemError(links, item.id);
+      if (itemError) {
+        errors.push({ row: rowNumber, message: itemError });
+        continue;
+      }
+
+      let itemStock = await ItemStock.findOne({ where: { item_id: item.id, ...scope }, transaction });
       if (itemStock) {
         itemStock = await itemStock.update(
           {
@@ -1925,7 +2180,7 @@ export const createBulkStock = async (req, res) => {
         itemStock = await ItemStock.create(
           {
             item_id: item.id,
-            hostel_id, ...(await inventoryScope(hostel_id, transaction)),
+            hostel_id, ...scope,
             current_stock: quantity,
             minimum_stock: 0,
             last_purchase_date: purchase_date
@@ -1937,7 +2192,7 @@ export const createBulkStock = async (req, res) => {
       await InventoryBatch.create(
         {
           item_id: item.id,
-          hostel_id, ...(await inventoryScope(hostel_id, transaction)),
+          hostel_id, ...scope,
           quantity_purchased: parseFloat(quantity),
           quantity_remaining: parseFloat(quantity),
           unit_price: parseFloat(unit_price),
@@ -1969,7 +2224,8 @@ export const createBulkStock = async (req, res) => {
 
 export const getItemStock = async (req, res) => {
   try {
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
     const { low_stock } = req.query;
 
     const query = `
@@ -2032,7 +2288,7 @@ export const getItemStock = async (req, res) => {
     // --- END MODIFIED QUERY ---
 
     const itemStocks = await sequelize.query(query, {
-      replacements: { ...(await inventoryScope(hostel_id)) },
+      replacements: scope,
       type: sequelize.QueryTypes.SELECT,
       nest: false
     });
@@ -2083,9 +2339,9 @@ export const getItemStock = async (req, res) => {
 export const getDailyConsumption = async (req, res) => {
   try {
     const { date, meal_type, item_id } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
-    let whereClause = await consumptionReadScope(hostel_id, date);
+    let whereClause = await consumptionWhereForContext(ctx, date);
 
     if (date) whereClause.consumption_date = date;
     if (meal_type) whereClause.meal_type = meal_type;
@@ -2132,15 +2388,44 @@ export const getDailyConsumption = async (req, res) => {
   }
 };
 
-export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_id, transaction) => {
+export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_id, transaction, inventoryId = null) => {
   console.log("[WEIGHTED-AVG] === Starting weighted-average consumption processing ===");
   console.log("[WEIGHTED-AVG] Payload:", JSON.stringify(consumptions, null, 2));
 
+  const scopeTarget = inventoryId ? { inventory_id: inventoryId } : hostel_id;
+  const scope = await inventoryScope(scopeTarget, transaction);
   const policies = new Map();
   const claimed = new Set();
+  const checkedMonths = new Set();
+  const checkedDates = new Set();
   for (const entry of consumptions) {
     const date = datePeriod(entry.consumption_date || schoolToday()).date;
-    const policy = await consumptionPolicy(hostel_id, date, transaction);
+    const policy = await consumptionPolicy(
+      hostel_id || { inventory_id: scope.inventory_id },
+      date,
+      transaction
+    );
+    if (policy.inventory_id && Number(policy.inventory_id) !== Number(scope.inventory_id)) {
+      throw Object.assign(new Error('This hostel used a different inventory for the billing period.'), { status: 409 });
+    }
+    const month = date.slice(0, 7);
+    if (!checkedMonths.has(month)) {
+      await assertDailyConsumptionAllowed(policy, hostel_id, date, transaction);
+      checkedMonths.add(month);
+    }
+    const entryType = entry.meal_type === DAILY_TOTAL ? DAILY_TOTAL : 'meal';
+    const dateKey = `${date}:${entryType}`;
+    const otherType = entryType === DAILY_TOTAL ? 'meal' : DAILY_TOTAL;
+    if (checkedDates.has(`${date}:${otherType}`)) {
+      throw Object.assign(new Error('Submit one type of consumption entry per date.'), { status: 400 });
+    }
+    if (!checkedDates.has(dateKey)) {
+      if (entryType === DAILY_TOTAL && policy.mode === 'hostel') {
+        await assertBillingOpen({ ...policy, hostel_ids: [hostel_id] }, date, transaction);
+      }
+      await assertDailyEntryCompatible(policy, hostel_id, date, entryType, transaction);
+      checkedDates.add(dateKey);
+    }
     policies.set(date, policy);
     if (policy.mode === 'shared') {
       if (date > schoolToday()) throw Object.assign(new Error('Record actual shared consumption on or before today.'), { status: 400 });
@@ -2173,7 +2458,8 @@ export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_
       throw new Error("Invalid consumption data: item_id and a positive quantity_consumed are required.");
     }
 
-    const requiredQty = requestedQty;
+    const requiredQty = Number(requestedQty.toFixed(2));
+    if (!Number.isFinite(requiredQty) || requiredQty <= 0) throw new Error('Issue quantity must be at least 0.01 stock units.');
 
     // Determine unit id
     let unitId = unit;
@@ -2185,7 +2471,7 @@ export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_
 
     // Load all active batches
     const batches = await InventoryBatch.findAll({
-      where: { item_id, ...(await inventoryScope(hostel_id, transaction)), status: "active", quantity_remaining: { [Op.gt]: 0 } },
+      where: { item_id, ...scope, status: "active", quantity_remaining: { [Op.gt]: 0 } },
       order: [["purchase_date", "ASC"], ["id", "ASC"]],
       transaction,
       lock: transaction.LOCK.UPDATE,
@@ -2200,7 +2486,7 @@ export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_
 
     const availableQty = batches.reduce((sum, batch) => sum + parseFloat(batch.quantity_remaining), 0);
     console.log(`[WEIGHTED-AVG] Total available qty: ${availableQty}`);
-    if (availableQty < requiredQty) throw new Error(`Not enough stock for item ${item_id}. Needed ${requiredQty}, available ${availableQty}`);
+    if (Number(availableQty.toFixed(8)) < requiredQty) throw new Error(`Not enough stock for item ${item_id}. Needed ${requiredQty}, available ${availableQty}`);
 
     const totalValue = batches.reduce(
       (sum, batch) => sum + parseFloat(batch.quantity_remaining) * parseFloat(batch.unit_price),
@@ -2210,14 +2496,11 @@ export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_
     const totalCost = averageUnitCost * requiredQty;
     console.log(`[WEIGHTED-AVG] Weighted average unit cost: ${averageUnitCost.toFixed(4)} | Total cost: ${totalCost.toFixed(4)}`);
 
-    let remaining = requiredQty;
     const batchBreakdown = [];
-
-    for (const batch of batches) {
-      if (remaining <= 0) break;
-      const batchQty = parseFloat(batch.quantity_remaining);
-      const qtyToUse = Math.min(batchQty, remaining);
-      batch.quantity_remaining = batchQty - qtyToUse;
+    let cumulativeCost = 0;
+    let loggedCost = 0;
+    for (const { batch, used, remaining } of allocateWeightedStockIssue(batches, requiredQty)) {
+      batch.quantity_remaining = remaining;
 
       if (batch.quantity_remaining <= 0) {
         console.log(`[WEIGHTED-AVG] Batch ${batch.id} depleted.`);
@@ -2227,17 +2510,20 @@ export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_
       }
       await batch.save({ transaction });
 
+      cumulativeCost += used * averageUnitCost;
+      const totalLoggedCost = Math.round(cumulativeCost * 100);
       batchBreakdown.push({
         batch_id: batch.id,
-        quantity_used: qtyToUse,
-        cost: qtyToUse * averageUnitCost,
+        quantity_used: used,
+        cost: (totalLoggedCost - loggedCost) / 100,
       });
-      remaining -= qtyToUse;
+      loggedCost = totalLoggedCost;
     }
 
+    const policy = policies.get(datePeriod(consumption_date || schoolToday()).date);
     const dailyConsumption = await DailyConsumption.create({
-      hostel_id: policies.get(datePeriod(consumption_date || schoolToday()).date)?.mode === 'shared' ? null : hostel_id,
-      ...(await inventoryScope(hostel_id, transaction)),
+      hostel_id: policy.mode === 'shared' ? null : hostel_id,
+      ...scope,
       item_id,
       consumption_date: consumption_date || new Date(),
       quantity_consumed: requiredQty,
@@ -2248,32 +2534,25 @@ export const _recordBulkConsumptionLogic = async (consumptions, hostel_id, user_
     }, { transaction });
 
     createdDailyConsumptions.push(dailyConsumption);
-    const monthlyMoment = moment(consumption_date || new Date());
-const month = monthlyMoment.month() + 1;
-const year = monthlyMoment.year();
-
-const [restockPlan, created] = await RestockPlan.findOrCreate({
-  where: { ...(await inventoryScope(hostel_id, transaction)), item_id, month, year },
-  defaults: {
-    hostel_id, ...(await inventoryScope(hostel_id, transaction)),
-    item_id,
-    month,
-    year,
-    quantity_needed: requiredQty,
-    last_consumed_at: consumption_date || new Date()
-  },
-  transaction,
-  lock: transaction.LOCK.UPDATE
-});
-
-if (!created) {
-  await restockPlan.increment('quantity_needed', { by: requiredQty, transaction });
-  await restockPlan.update(
-    { last_consumed_at: consumption_date || new Date() },
-    { transaction }
-  );
-}
-
+    const { month, year } = datePeriod(consumption_date || schoolToday());
+    const [restockPlan, created] = await RestockPlan.findOrCreate({
+      where: { ...scope, item_id, month, year },
+      defaults: {
+        hostel_id: hostel_id || policy.hostel_ids[0],
+        ...scope,
+        item_id,
+        month,
+        year,
+        quantity_needed: requiredQty,
+        last_consumed_at: consumption_date || new Date(),
+      },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!created) {
+      await restockPlan.increment('quantity_needed', { by: requiredQty, transaction });
+      await restockPlan.update({ last_consumed_at: consumption_date || new Date() }, { transaction });
+    }
 
     console.log(`[WEIGHTED-AVG] DailyConsumption #${dailyConsumption.id}: total_cost=${totalCost.toFixed(4)}, quantity=${requiredQty}`);
     batchBreakdown.forEach((entry, idx) => {
@@ -2293,7 +2572,7 @@ if (!created) {
 
     // Update ItemStock
     const stock = await ItemStock.findOne({
-      where: { item_id, ...(await inventoryScope(hostel_id, transaction))},
+      where: { item_id, ...scope },
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
@@ -2328,10 +2607,11 @@ if (!created) {
 export const getItemFIFOPrice = async (req, res) => {
   try {
     const { id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
 
     const batches = await InventoryBatch.findAll({
-      where: { item_id: id, ...(await inventoryScope(hostel_id)), status: "active", quantity_remaining: { [Op.gt]: 0 } },
+      where: { item_id: id, ...scope, status: "active", quantity_remaining: { [Op.gt]: 0 } },
       attributes: ["quantity_remaining", "unit_price"],
     });
 
@@ -2364,12 +2644,13 @@ export const getItemFIFOPrice = async (req, res) => {
 export const getItemBatches = async (req, res) => {
   try {
     const { id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
 
     const batches = await InventoryBatch.findAll({
       where: {
         item_id: id,
-        ...(await inventoryScope(hostel_id))},
+        ...scope },
       attributes: [
         'id', 'purchase_date', 'unit_price',
         'quantity_purchased', 'quantity_remaining',
@@ -2528,11 +2809,12 @@ export const updateMenuItems = (updatedItems) => {
 // Update the `recordBulkConsumption` API handler to use the new logic
 export const recordBulkConsumption = async (req, res) => {
   const { consumptions } = req.body;
-  const hostel_id = req.user.hostel_id;
   const user_id = req.user.userId;
   const transaction = await sequelize.transaction({ isolationLevel: 'READ COMMITTED' });
 
   try {
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = req.user.hostel_id || (ctx.inventory_id ? null : ctx.primary_hostel_id);
     if (!consumptions || !Array.isArray(consumptions) || consumptions.length === 0) {
       await transaction.rollback();
       return res.status(400).json({ success: false, message: 'Consumptions array is required' });
@@ -2542,7 +2824,8 @@ export const recordBulkConsumption = async (req, res) => {
       consumptions,
       hostel_id,
       user_id,
-      transaction
+      transaction,
+      ctx.inventory_id
     );
 
     await transaction.commit();
@@ -2568,18 +2851,33 @@ export const recordBulkConsumption = async (req, res) => {
 /**
  * Single-Page Daily Consumption Entry
  * Groups breakfast, lunch, snacks, dinner items into one submission payload,
- * runs FIFO batch depletion, stock reduction, logging, and restock planning.
+ * runs weighted-average batch depletion, stock reduction, logging, and restock planning.
  */
 export const recordSinglePageDailyConsumption = async (req, res) => {
-  const { consumption_date, items, meals } = req.body;
-  const hostel_id = req.user.hostel_id;
+  const { consumption_date, items, meals, entry_type } = req.body;
   const user_id = req.user.userId;
   const transaction = await sequelize.transaction({ isolationLevel: 'READ COMMITTED' });
 
   try {
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = req.user.hostel_id || (ctx.inventory_id ? null : ctx.primary_hostel_id);
+    const stockScope = await stockScopeFromContext(ctx, transaction);
     let consumptionsList = [];
 
-    if (Array.isArray(items) && items.length > 0) {
+    if (entry_type === DAILY_TOTAL) {
+      const date = datePeriod(consumption_date).date;
+      if (date > schoolToday()) throw Object.assign(new Error('Choose today or an earlier date.'), { status: 400 });
+      if (!Array.isArray(items) || !items.length || items.some(item => !Number.isSafeInteger(Number(item?.item_id))
+        || Number(item.item_id) <= 0 || !/^\d+(?:\.\d{1,2})?$/.test(String(item.quantity_consumed))
+        || Number(item.quantity_consumed) <= 0 || Number(item.quantity_consumed) >= 100000000)
+        || new Set(items.map(item => Number(item.item_id))).size !== items.length) {
+        throw Object.assign(new Error('Enter one positive total per item with up to two decimal places.'), { status: 400 });
+      }
+      consumptionsList = items.map(item => ({
+        item_id: item.item_id, quantity_consumed: item.quantity_consumed, unit: item.unit,
+        consumption_date: date, meal_type: DAILY_TOTAL,
+      }));
+    } else if (Array.isArray(items) && items.length > 0) {
       consumptionsList = items.map(item => ({
         ...item,
         consumption_date: item.consumption_date || consumption_date || new Date()
@@ -2630,7 +2928,7 @@ for (const [itemId, totalQty] of itemTotals.entries()) {
 
   const stock = await ItemStock.findOne({
     where: {
-      ...(await inventoryScope(hostel_id, transaction)),
+      ...stockScope,
       item_id: itemId
     },
     include: [
@@ -2667,7 +2965,8 @@ for (const [itemId, totalQty] of itemTotals.entries()) {
       consumptionsList,
       hostel_id,
       user_id,
-      transaction
+      transaction,
+      ctx.inventory_id
     );
 
     await transaction.commit();
@@ -2689,16 +2988,15 @@ for (const [itemId, totalQty] of itemTotals.entries()) {
     console.error('Single-page daily consumption error:', error);
     res.status(error.status || 500).json({
       success: false,
-      message: error.message.includes('stock') ? error.message : ('Server error: ' + error.message)
+      message: error.status || error.message.includes('stock') ? error.message : ('Server error: ' + error.message)
     });
   }
 };
 
 export const recordInventoryPurchase = async (req, res) => {
   const { items } = req.body;
-  const { hostel_id, userId: user_id } = req.user;
+  const user_id = req.user.userId;
   console.log('[API] recordInventoryPurchase CALLED at', new Date().toISOString());
-  console.log('[API] User:', { hostel_id, user_id });
   console.log('[API] Received items:', JSON.stringify(items, null, 2));
 
   if (!items || !Array.isArray(items) || items.length === 0) {
@@ -2708,7 +3006,17 @@ export const recordInventoryPurchase = async (req, res) => {
 
   const transaction = await sequelize.transaction({ isolationLevel: 'READ COMMITTED' });
   try {
-    const scope = await inventoryScope(hostel_id, transaction);
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = ctx.primary_hostel_id;
+    const scope = await stockScopeFromContext(ctx, transaction);
+    const links = await loadHistoricalStockItemLinks(scope.inventory_id, transaction);
+    for (const item of items) {
+      const itemError = historicalStockItemError(links, item?.item_id);
+      if (itemError) {
+        await transaction.rollback();
+        return res.status(409).json({ success: false, message: itemError });
+      }
+    }
     const orderNotes = req.receivedOrderReference ? `${RECEIVED_ORDER_PREFIX}${req.receivedOrderReference}\nReceipt: ${randomUUID()}` : null;
     if (orderNotes) {
       const previous = await InventoryTransaction.findAll({ where: { ...scope, store_id: items[0].store_id,
@@ -2769,7 +3077,7 @@ export const recordInventoryPurchase = async (req, res) => {
       // 5. Create Inventory Batch
       console.log('[API LOOP] Step 5: Creating InventoryBatch...');
       const batch = await InventoryBatch.create({
-        item_id: item.item_id, hostel_id, ...(await inventoryScope(hostel_id, transaction)),
+        item_id: item.item_id, hostel_id, ...scope,
         quantity_purchased: parseFloat(item.quantity), quantity_remaining: parseFloat(item.quantity),
         unit_price: parseFloat(item.unit_price), purchase_date: new Date(), status: 'active',
       }, { transaction });
@@ -2779,7 +3087,7 @@ export const recordInventoryPurchase = async (req, res) => {
       console.log('[API LOOP] Step 6: Creating InventoryTransaction...');
       const unitAbbreviation = uomRecord?.abbreviation || item.unit || 'unit';
       await InventoryTransaction.create({
-        item_id: item.item_id, hostel_id, ...(await inventoryScope(hostel_id, transaction)), store_id: item.store_id, transaction_date: batch.purchase_date,
+        item_id: item.item_id, hostel_id, ...scope, store_id: item.store_id, transaction_date: batch.purchase_date,
         quantity: batch.quantity_purchased, unit: unitAbbreviation, unit_price: batch.unit_price,
         transaction_type: 'purchase', recorded_by: user_id, notes: orderNotes,
       }, { transaction });
@@ -2787,14 +3095,14 @@ export const recordInventoryPurchase = async (req, res) => {
 
       // 7. Update Item Stock
       console.log('[API LOOP] Step 7: Updating ItemStock...');
-      let itemStock = await ItemStock.findOne({ where: { item_id: item.item_id, ...(await inventoryScope(hostel_id, transaction))}, transaction });
+      let itemStock = await ItemStock.findOne({ where: { item_id: item.item_id, ...scope }, transaction });
       if (itemStock) {
         await itemStock.increment('current_stock', { by: parseFloat(item.quantity), transaction });
         await itemStock.update({ last_purchase_date: new Date() }, { transaction });
         console.log(`[API LOOP] Incremented stock for item ${item.item_id}.`);
       } else {
         await ItemStock.create({
-          item_id: item.item_id, hostel_id, ...(await inventoryScope(hostel_id, transaction)), current_stock: parseFloat(item.quantity),
+          item_id: item.item_id, hostel_id, ...scope, current_stock: parseFloat(item.quantity),
           minimum_stock: 0, last_purchase_date: new Date(),
         }, { transaction });
         console.log(`[API LOOP] Created new stock record for item ${item.item_id}.`);
@@ -2819,9 +3127,9 @@ export const recordInventoryPurchase = async (req, res) => {
 export const getInventoryTransactions = async (req, res) => {
   try {
     const { transaction_type, item_id, store_id, from_date, to_date } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
-    let whereClause = { ...(await inventoryScope(hostel_id)) };
+    let whereClause = { ...(await stockScopeFromContext(ctx)) };
 
     if (transaction_type) {
       whereClause.transaction_type = transaction_type;
@@ -3467,8 +3775,9 @@ export const getFoodOrders = async (req, res) => {
     if (user.role === 'student') {
       whereClause.student_id = user.userId;
     } else {
-      // For mess staff, show orders from their hostel
-      whereClause.hostel_id = user.hostel_id;
+      // For mess staff / inventory workspace, show orders from all hostels in the inventory
+      const ctx = await messInventoryContext(req);
+      whereClause.hostel_id = ctx.hostel_ids.length > 1 ? { [Op.in]: ctx.hostel_ids } : ctx.primary_hostel_id;
 
       // Filter by student if provided
       if (student_id) {
@@ -3492,7 +3801,8 @@ export const getFoodOrders = async (req, res) => {
       };
     }
 
-    const orders = await FoodOrder.findAll({
+    const paging = paginationOptions(req.query);
+    const options = {
       where: whereClause,
       include: [{
         model: FoodOrderItem,
@@ -3505,27 +3815,44 @@ export const getFoodOrders = async (req, res) => {
         as: 'Student',
         attributes: ['userId', 'userName', 'userMail']
       }],
-      order: [['order_date', 'DESC']]
-    });
+      order: [['order_date', 'DESC'], ['id', 'DESC']],
+      ...(paging ? { limit: paging.limit, offset: paging.offset } : {}),
+    };
+    // Count parents separately: an order with multiple items is still one order.
+    const [orders, count] = await Promise.all([
+      FoodOrder.findAll(options),
+      paging ? FoodOrder.count({ where: whereClause }) : Promise.resolve(null),
+    ]);
 
     res.json({
       success: true,
-      data: orders
+      data: orders,
+      ...(paging ? { pagination: paginationMeta(paging, count) } : {}),
     });
   } catch (error) {
     console.error('Food orders fetch error:', error);
-    res.status(500).json({ success: false, message: 'Server error' });
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'Server error' });
   }
 };
 
 export const recordItemReturn = async (req, res) => {
   const { items, return_date, reason } = req.body;
-  const hostel_id = req.user.hostel_id;
   const user_id = req.user.userId;
   const transaction = await sequelize.transaction({ isolationLevel: 'READ COMMITTED' });
 
   try {
-    const returnPolicy = await consumptionPolicy(hostel_id, return_date || schoolToday(), transaction);
+    const ctx = await messInventoryContext(req, transaction);
+    const hostel_id = req.user.hostel_id || ctx.primary_hostel_id;
+    const scope = await stockScopeFromContext(ctx, transaction);
+    const returnPolicy = await consumptionPolicy(
+      req.user.hostel_id || { inventory_id: scope.inventory_id },
+      return_date || schoolToday(),
+      transaction
+    );
+    if (returnPolicy.inventory_id && Number(returnPolicy.inventory_id) !== Number(scope.inventory_id)) {
+      throw Object.assign(new Error('This hostel used a different inventory for the billing period.'), { status: 409 });
+    }
+    await assertDailyConsumptionAllowed(returnPolicy, hostel_id, return_date || schoolToday(), transaction);
     if (!items || !Array.isArray(items) || items.length === 0) {
       await transaction.rollback();
       return res.status(400).json({ success: false, message: 'Items array is required.' });
@@ -3535,9 +3862,9 @@ export const recordItemReturn = async (req, res) => {
 
     for (const payload of items) {
       const { item_id, quantity_returned } = payload;
-      const qty = parseFloat(quantity_returned);
+      const qty = Number(Number(quantity_returned).toFixed(2));
 
-      if (!item_id || !qty || qty <= 0) throw new Error('Invalid return data: item_id and positive quantity required.');
+      if (!item_id || !Number.isFinite(qty) || qty <= 0) throw new Error('Invalid return data: item_id and positive quantity required.');
 
       let returnedUnitCost;
       if (returnPolicy.mode === 'shared') {
@@ -3554,7 +3881,7 @@ export const recordItemReturn = async (req, res) => {
 
       // 1. Find the most recently depleted or active batch for this item/hostel to credit back
       const latestBatch = await InventoryBatch.findOne({
-        where: { item_id, ...(await inventoryScope(hostel_id, transaction)), status: { [Op.in]: ['active', 'depleted'] } },
+        where: { item_id, ...scope, status: { [Op.in]: ['active', 'depleted'] } },
         order: [['purchase_date', 'DESC'], ['id', 'DESC']],
         transaction,
         lock: transaction.LOCK.UPDATE,
@@ -3562,14 +3889,17 @@ export const recordItemReturn = async (req, res) => {
 
       if (!latestBatch) throw new Error(`No inventory batch found for item_id ${item_id}.`);
 
-      // 2. Add returned qty back to the batch
-      latestBatch.quantity_remaining = parseFloat(latestBatch.quantity_remaining) + qty;
-      if (latestBatch.status === 'depleted') latestBatch.status = 'active';
-      await latestBatch.save({ transaction });
+      const returnUnitCost = returnedUnitCost ?? Number(latestBatch.unit_price);
+      // A return restores value at its credited rate without changing a supplier lot's cost.
+      await InventoryBatch.create({
+        item_id, hostel_id, ...scope,
+        quantity_purchased: 0, quantity_remaining: qty, unit_price: returnUnitCost,
+        purchase_date: return_date || schoolToday(), status: 'active',
+      }, { transaction });
 
       // 3. Update ItemStock
       const stock = await ItemStock.findOne({
-        where: { item_id, ...(await inventoryScope(hostel_id, transaction))},
+        where: { item_id, ...scope },
         transaction,
         lock: transaction.LOCK.UPDATE,
       });
@@ -3582,14 +3912,14 @@ export const recordItemReturn = async (req, res) => {
       // 4. Log a negative consumption record (return transaction)
       const returnRecord = await DailyConsumption.create({
         hostel_id: returnPolicy.mode === 'shared' ? null : hostel_id,
-        ...(await inventoryScope(hostel_id, transaction)),
+        ...scope,
         item_id,
         consumption_date: return_date || new Date(),
         quantity_consumed: -qty,           // negative = return
         unit: payload.unit_id || (await Item.findByPk(item_id, { transaction }))?.unit_id,
         meal_type: 'snacks',
         recorded_by: user_id,
-        total_cost: -(qty * (returnedUnitCost ?? parseFloat(latestBatch.unit_price))),
+        total_cost: -(qty * returnUnitCost),
       }, { transaction });
 
       results.push(returnRecord);
@@ -3611,9 +3941,11 @@ export const getFoodOrderById = async (req, res) => {
 
     let whereClause = { id };
 
-    // If student, ensure they can only view their own orders
     if (user.role === 'student') {
       whereClause.student_id = user.userId;
+    } else {
+      const context = await messInventoryContext(req);
+      whereClause.hostel_id = { [Op.in]: context.hostel_ids };
     }
 
     const order = await FoodOrder.findOne({
@@ -3647,15 +3979,25 @@ export const getFoodOrderById = async (req, res) => {
   }
 };
 
-async function changeAdditionalFoodOrder(req, res, changes, studentCancellation = false) {
+async function changeAdditionalFoodOrder(req, res, changes, cancellation = false) {
   try {
     const updated = await sequelize.transaction(async transaction => {
-      const where = { id: req.params.id, ...(req.user.role === 'student' ? { student_id: req.user.userId, ...(studentCancellation ? { status: 'pending' } : {}) } : { hostel_id: req.user.hostel_id }) };
+      let scopeFilter;
+      if (req.user.role === 'student') {
+        scopeFilter = { student_id: req.user.userId, ...(cancellation ? { status: 'pending' } : {}) };
+      } else {
+        const ctx = await messInventoryContext(req, transaction);
+        scopeFilter = { hostel_id: ctx.hostel_ids.length > 1 ? { [Op.in]: ctx.hostel_ids } : ctx.primary_hostel_id };
+      }
+      const where = { id: req.params.id, ...scopeFilter };
       const before = await FoodOrder.findOne({ where, transaction });
       if (!before) throw Object.assign(new Error('Food order not found or cannot be changed.'), { status: 404 });
       await assertAdditionalFoodMonthOpen(before.hostel_id, before.requested_time, transaction);
       const order = await FoodOrder.findOne({ where, transaction, lock: transaction.LOCK.UPDATE });
       if (!order) throw Object.assign(new Error('The order changed. Refresh and try again.'), { status: 409 });
+      if (cancellation && order.status === 'delivered') {
+        throw Object.assign(new Error('A delivered order cannot be cancelled.'), { status: 409 });
+      }
       const values = { ...changes };
       if (values.status === 'cancelled' && order.payment_status === 'paid') values.payment_status = 'refunded';
       await order.update(values, { transaction });
@@ -3687,7 +4029,7 @@ export const cancelFoodOrder = (req, res) => changeAdditionalFoodOrder(req, res,
 export const getMonthlyFoodOrderReport = async (req, res) => {
   try {
     const { month, year } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     if (!month || !year) {
       return res.status(400).json({
@@ -3704,7 +4046,7 @@ export const getMonthlyFoodOrderReport = async (req, res) => {
     // Find all completed orders for the month
     const orders = await FoodOrder.findAll({
       where: {
-        hostel_id,
+        hostel_id: ctx.hostel_ids.length > 1 ? { [Op.in]: ctx.hostel_ids } : ctx.primary_hostel_id,
         order_date: {
           [Op.between]: [startDate, endDate]
         },
@@ -3840,7 +4182,7 @@ export const getStoresByItemId = async (req, res) => {
 export const getSummarizedConsumptionReport = async (req, res) => {
   try {
     const { start_date, end_date } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     if (!start_date || !end_date) {
       return res.status(400).json({ success: false, message: 'Start and end date are required.' });
@@ -3849,7 +4191,7 @@ export const getSummarizedConsumptionReport = async (req, res) => {
     // The main change is in this database query
     const result = await DailyConsumption.findAll({
       where: {
-        ...(await consumptionReadScope(hostel_id, start_date)),
+        ...(await consumptionWhereForContext(ctx, start_date)),
         consumption_date: { [Op.between]: [start_date, end_date] },
       },
       // MODIFIED: Select the category name and sum the cost
@@ -3891,11 +4233,13 @@ export const getSummarizedConsumptionReport = async (req, res) => {
 export const markMenuAsServed = async (req, res) => {
   const { id } = req.params; // MenuSchedule ID
   // FIX 1: Use userId consistently based on your other functions
-  const { hostel_id, userId } = req.user; 
+  const { userId } = req.user;
   const transaction = await sequelize.transaction();
 
   try {
-    const schedule = await MenuSchedule.findByPk(id, {
+    const ctx = await messInventoryContext(req, transaction);
+    const schedule = await MenuSchedule.findOne({
+      where: { id, ...inventoryOwnedWhere(ctx) },
       include: [{
         model: Menu,
         include: [{
@@ -3912,7 +4256,7 @@ export const markMenuAsServed = async (req, res) => {
       lock: transaction.LOCK.UPDATE
     });
 
-    if (!schedule || schedule.hostel_id !== hostel_id) {
+    if (!schedule) {
       await transaction.rollback();
       return res.status(404).json({ success: false, message: 'Menu schedule not found' });
     }
@@ -3922,7 +4266,24 @@ export const markMenuAsServed = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Menu is already marked as served' });
     }
 
-    // --- Step 1: Record inventory consumption ---
+    const policy = ctx.inventory_id ? await inventoryPolicy(ctx.inventory_id, schedule.scheduled_date, transaction) : null;
+    const hostelId = req.user.hostel_id || (ctx.hostel_ids.length === 1 ? ctx.primary_hostel_id : null);
+    const billingHostels = policy?.mode === 'shared'
+      ? policy.hostel_ids
+      : policy?.hostel_ids.filter(id => ctx.hostel_ids.includes(id)) || ctx.hostel_ids;
+    if (policy?.mode !== 'shared' && (!hostelId || !billingHostels.includes(Number(hostelId)))) {
+      await transaction.rollback();
+      const hostels = ctx.hostels.filter(hostel => billingHostels.includes(Number(hostel.id)));
+      return res.status(409).json({
+        success: false,
+        message: 'Choose the hostel for this meal consumption.',
+        ...(hostels.length ? { code: 'HOSTEL_REQUIRED', hostels } : {}),
+      });
+    }
+    const billingHostel = policy?.mode === 'shared' ? null : hostelId;
+    const chargeHostels = billingHostel ? [Number(billingHostel)] : billingHostels;
+
+    // Record inventory consumption before applying charges.
     const consumptions = schedule.Menu.tbl_Menu_Items.map(menuItem => ({
       item_id: menuItem.item_id,
       quantity_consumed: parseFloat(menuItem.quantity),
@@ -3932,16 +4293,17 @@ export const markMenuAsServed = async (req, res) => {
     }));
 
     // This calls your FIFO / Weighted Avg logic
-    const { lowStockItems } = await _recordBulkConsumptionLogic(consumptions, hostel_id, userId, transaction);
+    const { lowStockItems } = await _recordBulkConsumptionLogic(consumptions, billingHostel, userId, transaction, ctx.inventory_id);
     
     // --- Step 2: Identify chargeable students ---
     const activeEnrollments = await Enrollment.findAll({
-      where: { hostel_id, status: 'active' },
-      attributes: ['student_id'],
+      where: { hostel_id: { [Op.in]: chargeHostels }, status: 'active' },
+      attributes: ['student_id', 'hostel_id'],
       raw: true,
       transaction
     });
     const allActiveStudentIds = activeEnrollments.map(e => e.student_id);
+    const enrollmentHostelMap = new Map(activeEnrollments.map(e => [e.student_id, Number(e.hostel_id)]));
 
     const attendanceRecords = await Attendance.findAll({
       where: { 
@@ -3964,7 +4326,13 @@ export const markMenuAsServed = async (req, res) => {
     };
 
     const mealDate = String(schedule.scheduled_date).slice(0,10);
-    const mealBilling = await getBillingDays(hostel_id, Number(mealDate.slice(5,7)), Number(mealDate.slice(0,4)), transaction);
+    const billingEntries = await Promise.all(
+      [...new Set(activeEnrollments.map(e => Number(e.hostel_id)))].map(async hid => [
+        hid,
+        await getBillingDays(hid, Number(mealDate.slice(5,7)), Number(mealDate.slice(0,4)), transaction),
+      ])
+    );
+    const billingByHostel = new Map(billingEntries);
     const costPerServing = parseFloat(schedule.cost_per_serving) || 0;
     
     // --- Step 3: Accumulate Charges ---
@@ -3972,9 +4340,11 @@ export const markMenuAsServed = async (req, res) => {
     const chargesMap = new Map();
 
     for (const studentId of allActiveStudentIds) {
+      const studentHostelId = enrollmentHostelMap.get(studentId);
+      const mealBilling = billingByHostel.get(studentHostelId);
       const rawStatus = attendanceMap.get(studentId);
       const chargeStatus = mapAttendanceToChargeStatus(rawStatus);
-      const is_charged = mealBilling.byStudent.get(String(studentId))?.billableDates.includes(schedule.scheduled_date) || false;
+      const is_charged = mealBilling?.byStudent.get(String(studentId))?.billableDates.includes(schedule.scheduled_date) || false;
       const amount = is_charged ? costPerServing : 0;
 
       // Check if student already has a charge record for this date (e.g. from a previous meal)
@@ -3984,7 +4354,7 @@ export const markMenuAsServed = async (req, res) => {
         existingInCurrentBatch.amount += amount;
       } else {
         chargesMap.set(studentId, {
-          hostel_id,
+          hostel_id: studentHostelId,
           student_id: studentId,
           date: schedule.scheduled_date,
           amount: amount,
@@ -4017,9 +4387,9 @@ export const markMenuAsServed = async (req, res) => {
   } catch (error) {
     if (transaction) await transaction.rollback();
     console.error('[markMenuAsServed] CRITICAL ERROR:', error);
-    res.status(500).json({
+    res.status(error.status || 500).json({
       success: false, 
-      message: error.message.includes('stock') ? error.message : 'Database error during serving' 
+      message: error.status || error.message.includes('stock') ? error.message : 'Database error during serving'
     });
   }
 };
@@ -4375,17 +4745,19 @@ export const calculateMultiBatchPrice = async (itemId, requestedQuantity) => {
 
 export const createSpecialConsumption = async (req, res) => {
   const { name, description, consumption_date, items } = req.body;
-  const hostel_id = req.user.hostel_id;
   const user_id = req.user.userId;
   const transaction = await sequelize.transaction();
 
   try {
+    const ctx = await messInventoryContext(req, transaction);
     if (!name || !consumption_date) {
       throw new Error('Consumption name and date are required.');
     }
     if (!items || !Array.isArray(items) || items.length === 0) {
       throw new Error('At least one item must be provided for consumption.');
     }
+    const policy = ctx.inventory_id ? await inventoryPolicy(ctx.inventory_id, consumption_date, transaction) : null;
+    const hostel_id = policy?.mode === 'shared' ? null : req.user.hostel_id || ctx.primary_hostel_id;
 
     const consumptionsForLogic = items.map(item => ({
       item_id: item.item_id,
@@ -4400,7 +4772,8 @@ export const createSpecialConsumption = async (req, res) => {
       consumptionsForLogic,
       hostel_id,
       user_id,
-      transaction
+      transaction,
+      ctx.inventory_id
     );
 
     if (!createdDailyConsumptions || createdDailyConsumptions.length === 0) {
@@ -4411,6 +4784,7 @@ export const createSpecialConsumption = async (req, res) => {
 
     const specialConsumption = await SpecialConsumption.create({
       hostel_id,
+      inventory_id: ctx.inventory_id,
       name,
       description,
       consumption_date,
@@ -4437,7 +4811,7 @@ export const createSpecialConsumption = async (req, res) => {
     // Fetch additional data for email after transaction commits
     try {
       // Get hostel name
-      const hostel = await Hostel.findByPk(hostel_id, { attributes: ['name'] });
+      const hostel = hostel_id ? await Hostel.findByPk(hostel_id, { attributes: ['name'] }) : null;
       
       // Get user (mess staff) name
       const messUser = await User.findByPk(user_id, { attributes: ['userName', 'userMail'] });
@@ -4471,7 +4845,7 @@ export const createSpecialConsumption = async (req, res) => {
         items: emailItems,
         totalCost: totalCost,
         recordedBy: messUser ? messUser.userName : 'Mess Staff',
-        hostelName: hostel ? hostel.name : 'Hostel',
+        hostelName: hostel?.name || ctx.inventory?.name,
         lowStockItems: lowStockItems || []
       });
 
@@ -4499,7 +4873,7 @@ export const createSpecialConsumption = async (req, res) => {
   } catch (error) {
     await transaction.rollback();
     console.error('Special consumption creation error:', error);
-    res.status(500).json({ success: false, message: `Server error: ${error.message}` });
+    res.status(error.status || 500).json({ success: false, message: error.status ? error.message : `Server error: ${error.message}` });
   }
 };
 
@@ -4507,9 +4881,9 @@ export const createSpecialConsumption = async (req, res) => {
 export const getSpecialConsumptions = async (req, res) => {
   try {
     const { from_date, to_date, search } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
-    let whereClause = { hostel_id };
+    const whereClause = inventoryOwnedWhere(ctx);
 
     if (from_date && to_date) {
       whereClause.consumption_date = { [Op.between]: [from_date, to_date] };
@@ -4537,10 +4911,10 @@ export const getSpecialConsumptions = async (req, res) => {
 export const getSpecialConsumptionById = async (req, res) => {
   try {
     const { id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     const consumption = await SpecialConsumption.findOne({
-      where: { id, hostel_id },
+      where: { id, ...inventoryOwnedWhere(ctx) },
       include: [
         { model: User, as: 'RecordedBy', attributes: ['userId', 'userName'] },
         {
@@ -4570,7 +4944,7 @@ export const getSpecialConsumptionById = async (req, res) => {
 export const getMenuRoundingAdjustments = async (req, res) => {
   try {
     const { from_date, to_date } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     const roundingIncomeType = await IncomeType.findOne({
       where: { name: MENU_ROUNDING_INCOME_TYPE_NAME }
@@ -4581,7 +4955,7 @@ export const getMenuRoundingAdjustments = async (req, res) => {
     }
 
     let whereClause = {
-      hostel_id,
+      ...inventoryOwnedWhere(ctx),
       income_type_id: roundingIncomeType.id
     };
 
@@ -4612,7 +4986,7 @@ export const getMenuRoundingAdjustments = async (req, res) => {
 export const getDailyChargeRoundingAdjustments = async (req, res) => {
   try {
     const { from_date, to_date } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     const roundingIncomeType = await IncomeType.findOne({
       where: { name: DAILY_CHARGE_ROUNDING_INCOME_TYPE_NAME }
@@ -4623,7 +4997,7 @@ export const getDailyChargeRoundingAdjustments = async (req, res) => {
     }
 
     let whereClause = {
-      hostel_id,
+      ...inventoryOwnedWhere(ctx),
       income_type_id: roundingIncomeType.id
     };
 
@@ -4654,7 +5028,7 @@ export const getDailyChargeRoundingAdjustments = async (req, res) => {
 export const getRoundingAdjustments = async (req, res) => {
   try {
     const { from_date, to_date } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     // Find all IncomeTypes whose names contain keywords related to rounding
     const roundingIncomeTypes = await IncomeType.findAll({
@@ -4677,7 +5051,7 @@ export const getRoundingAdjustments = async (req, res) => {
     }
 
     let whereClause = {
-      hostel_id,
+      ...inventoryOwnedWhere(ctx),
       income_type_id: { [Op.in]: roundingIncomeTypeIds } // Filter by all identified rounding IDs
     };
 
@@ -4708,10 +5082,10 @@ export const getRoundingAdjustments = async (req, res) => {
 // In messController.js
 export const getLatestPurchaseReport = async (req, res) => {
   try {
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
     const { store_id } = req.query;
 
-    const replacements = { ...(await inventoryScope(hostel_id)) };
+    const replacements = { ...(await stockScopeFromContext(ctx)) };
 
     const whereConditions = [
       `it.transaction_type = 'purchase'`,
@@ -4764,10 +5138,11 @@ export const getLatestPurchaseReport = async (req, res) => {
 
 export const correctLastPurchase = async (req, res) => {
   const { item_id, new_quantity, new_unit_price } = req.body;
-  const { hostel_id } = req.user;
   const transaction = await sequelize.transaction();
 
   try {
+    const ctx = await messInventoryContext(req, transaction);
+    const scope = await stockScopeFromContext(ctx, transaction);
     if (!item_id || new_quantity === undefined || new_unit_price === undefined) {
       throw new Error("Item ID, new quantity, and new unit price are required.");
     }
@@ -4777,7 +5152,7 @@ export const correctLastPurchase = async (req, res) => {
 
     // 1. Find the latest inventory BATCH for this item
     const latestBatch = await InventoryBatch.findOne({
-      where: { item_id, ...(await inventoryScope(hostel_id, transaction))},
+      where: { item_id, ...scope },
       order: [['purchase_date', 'DESC'], ['id', 'DESC']],
       transaction
     });
@@ -4795,7 +5170,7 @@ export const correctLastPurchase = async (req, res) => {
     const latestTransaction = await InventoryTransaction.findOne({
       where: {
         item_id,
-        ...(await inventoryScope(hostel_id, transaction)),
+        ...scope,
         transaction_type: 'purchase',
         // Match the transaction to the batch by date and price (this assumes one purchase per item per day, which is reasonable)
         // A better approach in the future would be to link transaction_id to batch_id
@@ -4828,7 +5203,7 @@ export const correctLastPurchase = async (req, res) => {
     }, { transaction });
 
     // 6. Adjust the main Item Stock total
-    const itemStock = await ItemStock.findOne({ where: { item_id, ...(await inventoryScope(hostel_id, transaction))}, transaction });
+    const itemStock = await ItemStock.findOne({ where: { item_id, ...scope }, transaction });
     if (itemStock) {
       // Adjust by the difference
       itemStock.current_stock = parseFloat(itemStock.current_stock) + quantity_difference;
@@ -4854,7 +5229,7 @@ const getHostellerStudentsFromDB = async ({ hostel_id = null, college = null, re
     };
 
     if (hostel_id && hostel_id !== 0 && hostel_id !== 'all') {
-      enrollmentWhere.hostel_id = hostel_id;
+      enrollmentWhere.hostel_id = Array.isArray(hostel_id) ? { [Op.in]: hostel_id } : hostel_id;
     }
     if (college && college !== 'all') {
       enrollmentWhere.college = college;
@@ -4895,6 +5270,7 @@ const getHostellerStudentsFromDB = async ({ hostel_id = null, college = null, re
         id: sId,
         userId: sId,
         student_id: sId,
+        hostel_id: plain.hostel_id ?? student.hostel_id ?? null,
         enrollment_id: plain.id,
         userName: sName,
         username: sName,
@@ -4919,7 +5295,7 @@ const getHostellerStudentsFromDB = async ({ hostel_id = null, college = null, re
 export const getMessFeeSummary = async (req, res) => {
   try {
     const { month, year } = req.query;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
 
     if (!month || !year) {
       return res.status(400).json({
@@ -4929,7 +5305,7 @@ export const getMessFeeSummary = async (req, res) => {
     }
 
     // 1. Fetch hosteller students stored in DB where roles.rolename = 'student'
-    const students = await getHostellerStudentsFromDB({ hostel_id });
+    const students = await getHostellerStudentsFromDB({ hostel_id: ctx.hostel_ids });
 
     if (students.length === 0) {
       return res.json({
@@ -4941,7 +5317,7 @@ export const getMessFeeSummary = async (req, res) => {
     // 2. Get all mess bills for the specified month and year
     const bills = await MessBill.findAll({
       where: {
-        ...(hostel_id ? { hostel_id } : {}),
+        hostel_id: { [Op.in]: ctx.hostel_ids },
         month,
         year
       }
@@ -5019,9 +5395,10 @@ export const getMessFeeSummary = async (req, res) => {
 export const getStudentFeeBreakdown = async (req, res) => {
   try {
     const { month, year } = req.query;
-    const historical = await getHistoricalBilling(req.user.hostel_id, month, year);
-    const report = historical ? monthlyHistoricalReport(historical) : await buildMonthlyMessReport(req.user.hostel_id, month, year);
-    res.json({ success: true, data: report.data.map(row => ({
+    const ctx = await messInventoryContext(req);
+    const reports = await Promise.all(ctx.hostel_ids.map(hid => loadMonthlyMessReport(hid, month, year)));
+    const rows = reports.flatMap(report => report.data || []);
+    res.json({ success: true, data: rows.map(row => ({
       userId: row.studentId, userName: row.name, roll_number: row.regNo,
       baseDays: row.baseDays, approvedReductionDays: row.approvedReductionDays, messDays: row.messDays,
       mess_bill: Number(row.messAmount).toFixed(2), water_bill: Number(row.waterCharges || 0).toFixed(2),
@@ -5044,7 +5421,9 @@ export const getSessions = async (req, res) => {
 export const createStudentFee = async (req, res) => {
   try {
     const { student_id, fee_type, amount, description, month, year } = req.body;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
+    const hostel_id = await resolveStudentHostelId(ctx, student_id);
+    if (!hostel_id) return res.status(404).json({ success: false, message: 'Student not found in this workspace.' });
     const issued_by = req.user.userId || req.user.id;
 
     const fee = await StudentFee.create({
@@ -5063,25 +5442,34 @@ export const createBulkStudentFee = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { session_id, fee_type, amount, month, year, student_ids, description } = req.body;
-    const hostel_id = req.user?.hostel_id || req.user?.hostelId || 1;
+    const ctx = await messInventoryContext(req, transaction);
     const issued_by = req.user?.userId || req.user?.id || 1;
 
     let targetStudentIds = [];
+    const studentHostelMap = new Map();
 
     // 1. Determine which students to target
     if (student_ids && Array.isArray(student_ids) && student_ids.length > 0) {
       targetStudentIds = student_ids;
+      const enrollments = await Enrollment.findAll({
+        where: { student_id: { [Op.in]: targetStudentIds }, hostel_id: { [Op.in]: ctx.hostel_ids }, status: 'active' },
+        attributes: ['student_id', 'hostel_id'],
+        raw: true,
+        transaction,
+      });
+      enrollments.forEach(e => studentHostelMap.set(Number(e.student_id), Number(e.hostel_id)));
+      if (targetStudentIds.some(id => !studentHostelMap.has(Number(id)))) {
+        throw Object.assign(new Error('One or more students lack an active enrollment in this workspace.'), { status: 403 });
+      }
     } else {
       // SESSION-BASED BULK LOGIC
       if (!session_id) throw new Error('Session ID is required');
 
       const enrollmentWhere = {
         session_id: parseInt(session_id, 10),
-        status: 'active'
+        status: 'active',
+        hostel_id: { [Op.in]: ctx.hostel_ids },
       };
-      if (hostel_id && hostel_id !== 0) {
-        enrollmentWhere.hostel_id = hostel_id;
-      }
 
       // ONLY filter by requires_bed if it's a bed charge
       if (fee_type === 'bed_charge') {
@@ -5090,11 +5478,12 @@ export const createBulkStudentFee = async (req, res) => {
 
       const enrollments = await Enrollment.findAll({
         where: enrollmentWhere,
-        attributes: ['student_id'],
+        attributes: ['student_id', 'hostel_id'],
         raw: true,
         transaction
       });
       targetStudentIds = enrollments.map(e => e.student_id);
+      enrollments.forEach(e => studentHostelMap.set(Number(e.student_id), Number(e.hostel_id)));
     }
 
     if (targetStudentIds.length === 0) {
@@ -5147,7 +5536,7 @@ export const createBulkStudentFee = async (req, res) => {
     // 4. Create the records
     const feesToCreate = eligibleStudentIds.map(student_id => ({
       student_id,
-      hostel_id: hostel_id || 1,
+      hostel_id: studentHostelMap.get(Number(student_id)),
       fee_type,
       amount,
       description: description || `${fee_type} fee for ${month}/${year}`,
@@ -5167,19 +5556,34 @@ export const createBulkStudentFee = async (req, res) => {
   } catch (error) {
     if (transaction) await transaction.rollback();
     console.error("BULK FEE ERROR:", error);
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error.status || 500).json({ success: false, message: error.message });
   }
 };
 
 export const getStudents = async (req, res) => {
   try {
-    const hostel_id = req.user.role === 'admin' ? Number(req.query.hostel_id || req.user.hostel_id) : (req.user?.hostel_id || req.user?.hostelId);
-    if (!hostel_id) return res.status(400).json({ success: false, message: 'Select a hostel.' });
-    const { requires_bed, session_id, college } = req.query; 
+    let targetHostel;
+    if (req.staffWorkspace?.role === 'mess' || req.inventory_id || (!req.staffWorkspace && req.user.role === 'mess')) {
+      const ctx = await messInventoryContext(req);
+      const requested = Number(req.query.hostel_id);
+      if (requested > 0) {
+        if (!ctx.hostel_ids.includes(requested)) {
+          return res.status(403).json({ success: false, message: 'This hostel belongs to another inventory.' });
+        }
+        targetHostel = requested;
+      } else {
+        targetHostel = ctx.hostel_ids;
+      }
+    } else {
+      const hostel_id = req.user.role === 'admin' ? Number(req.query.hostel_id || req.user.hostel_id) : (req.user?.hostel_id || req.user?.hostelId);
+      if (!hostel_id) return res.status(400).json({ success: false, message: 'Select a hostel.' });
+      targetHostel = hostel_id;
+    }
+    const { requires_bed, session_id, college } = req.query;
 
     // Fetch stored hosteller students from DB where roles.rolename = 'student'
     const students = await getHostellerStudentsFromDB({
-      hostel_id: (hostel_id && hostel_id !== 0) ? hostel_id : null,
+      hostel_id: targetHostel,
       college,
       requires_bed,
       session_id
@@ -5187,7 +5591,7 @@ export const getStudents = async (req, res) => {
 
     res.json({ success: true, data: students });
   } catch (error) {
-    console.error("FATAL ERROR IN GET STUDENTS:", error); 
+    console.error("FATAL ERROR IN GET STUDENTS:", error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -5195,17 +5599,18 @@ export const getStudents = async (req, res) => {
 export const getStudentFees = async (req, res) => {
     try {
         const { month, year, fee_type, session_id } = req.query;
-        const hostel_id = req.user?.hostel_id || req.user?.hostelId;
+        const ctx = await messInventoryContext(req);
+        const hostelFilter = ctx.hostel_ids.length > 1 ? { [Op.in]: ctx.hostel_ids } : ctx.primary_hostel_id;
 
         let whereClause = {};
-        if (hostel_id && hostel_id !== 0) whereClause.hostel_id = hostel_id;
+        if (hostelFilter) whereClause.hostel_id = hostelFilter;
         if (month) whereClause.month = parseInt(month, 10);
         if (year) whereClause.year = parseInt(year, 10);
         if (fee_type) whereClause.fee_type = fee_type;
 
         if (session_id && session_id !== 'undefined' && session_id !== 'all') {
           const sessionEnrollments = await Enrollment.findAll({
-            where: { session_id: parseInt(session_id, 10), ...(hostel_id ? { hostel_id } : {}) },
+            where: { session_id: parseInt(session_id, 10), ...(hostelFilter ? { hostel_id: hostelFilter } : {}) },
             attributes: ['student_id'],
             raw: true
           });
@@ -5240,37 +5645,20 @@ export const getStudentFees = async (req, res) => {
         });
         const enrollMap = new Map(enrollments.map(e => [String(e.student_id), e]));
 
-        // Fallback from ERP if needed
-        let erpMap = new Map();
-        try {
-          let hostelName = '';
-          if (hostel_id) {
-            const hostel = await Hostel.findByPk(hostel_id);
-            if (hostel) hostelName = hostel.name;
-          }
-          const erpStudents = await fetchStudentsFromERP({
-            authHeader: req.headers.authorization,
-            hostelName,
-            hostellersOnly: false
-          });
-          (erpStudents || []).forEach(s => {
-            if (s.id) erpMap.set(String(s.id), s);
-            if (s.userId) erpMap.set(String(s.userId), s);
-            if (s.roll_number) erpMap.set(String(s.roll_number).trim().toUpperCase(), s);
-          });
-        } catch (erpErr) {
-          console.warn('[getStudentFees] ERP fallback warning:', erpErr.message);
-        }
-
+        const imsRolls = fees.flatMap(fee => {
+          const enrollment = enrollMap.get(String(fee.student_id));
+          return fee.Student?.userName || enrollment?.college !== 'nec' ? [] : [enrollment.roll_number];
+        });
+        const imsStudents = await findImsStudentsByRolls(imsRolls).catch(() => new Map());
         const enrichedFees = fees.map(f => {
           const plain = f.get ? f.get({ plain: true }) : f;
           const u = userMap.get(String(plain.student_id));
           const e = enrollMap.get(String(plain.student_id));
-          const erp = erpMap.get(String(plain.student_id));
+          const imsStudent = e?.college === 'nec' ? imsStudents.get(normalizeRoll(e.roll_number)) : null;
 
-          const sName = plain.Student?.userName || u?.userName || erp?.userName || erp?.username || `Student #${plain.student_id}`;
-          const sRoll = plain.Student?.roll_number || u?.roll_number || e?.roll_number || erp?.roll_number || erp?.registerNumber || `#${plain.student_id}`;
-          const sEmail = plain.Student?.userMail || u?.userMail || erp?.userMail || erp?.email || '';
+          const sName = plain.Student?.userName || u?.userName || imsStudent?.name || `Student #${plain.student_id}`;
+          const sRoll = plain.Student?.roll_number || u?.roll_number || e?.roll_number || imsStudent?.roll_number || `#${plain.student_id}`;
+          const sEmail = plain.Student?.userMail || u?.userMail || imsStudent?.email || '';
 
           return {
             ...plain,
@@ -5296,13 +5684,22 @@ export const getStudentFees = async (req, res) => {
 export const createIncomeEntry = async (req, res) => {
   console.log('--- [START] Create Income Entry (Cash Token/Sister Concern) ---');
   const { type, amount, description, date } = req.body;
-  const { hostel_id } = req.user;
   const recorded_by = req.user.userId || req.user.id;
 
   try {
+    const ctx = await messInventoryContext(req);
     console.log('[LOG] Received payload:', req.body);
     if (!type || !amount || !date) {
       throw new Error('Type, amount, and date are required.');
+    }
+
+    const policy = ctx.inventory_id ? await inventoryPolicy(ctx.inventory_id, date) : null;
+    const hostelId = req.user.hostel_id || (ctx.hostel_ids.length === 1 ? ctx.primary_hostel_id : null);
+    if (policy?.mode !== 'shared' && !hostelId) {
+      return res.status(409).json({ message: 'Choose the hostel that received this income.' });
+    }
+    if (policy?.mode === 'hostel' && !policy.hostel_ids.includes(Number(hostelId))) {
+      return res.status(409).json({ message: 'This hostel was not in the inventory for the billing period.' });
     }
 
     // Find or create the IncomeType to ensure it exists
@@ -5312,7 +5709,8 @@ export const createIncomeEntry = async (req, res) => {
     });
 
     const newEntry = await AdditionalIncome.create({
-      hostel_id,
+      inventory_id: ctx.inventory_id || null,
+      hostel_id: policy?.mode === 'shared' ? null : hostelId,
       income_type_id: incomeType.id,
       amount: parseFloat(amount),
       description,
@@ -5338,7 +5736,7 @@ export const createIncomeEntry = async (req, res) => {
 export const getIncomeEntries = async (req, res) => {
   console.log('--- [START] Get Income Entries ---');
   try {
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
     
     // Find the IDs for the two specific types
     const incomeTypes = await IncomeType.findAll({
@@ -5349,7 +5747,7 @@ export const getIncomeEntries = async (req, res) => {
 
     const entries = await AdditionalIncome.findAll({
       where: {
-        hostel_id,
+        ...inventoryOwnedWhere(ctx),
         income_type_id: { [Op.in]: typeIds }
       },
       include: [
@@ -5376,11 +5774,61 @@ export const getIncomeEntries = async (req, res) => {
 export const generateMonthlyMessReport = async (req, res) => {
   try {
     const { month, year, college } = req.query;
-    const hostelId = req.user.hostel_id;
-    const historical = await getHistoricalBilling(hostelId, month, year);
-    if (historical) return res.json(monthlyHistoricalReport(historical, college));
-    const { calculation, ...report } = await buildMonthlyMessReport(hostelId, month, year, college);
-    res.json(report);
+    const ctx = await messInventoryContext(req);
+    const hostelIds = req.query.hostel_id && req.user.hostel_id ? [Number(req.user.hostel_id)] : ctx.hostel_ids;
+    if (hostelIds.length <= 1) {
+      const hostelId = ctx.primary_hostel_id;
+      const { calculation, ...report } = await loadMonthlyMessReport(hostelId, month, year, college);
+      if (!calculation) return res.json(report);
+      const ratesLocked = Boolean(calculation.finalized || calculation.legacyFinalized);
+      const issuedBills = ratesLocked
+        ? await MessBill.findAll({ where: { hostel_id: hostelId, month, year }, attributes: ['student_id'], raw: true })
+        : [];
+      const issuedIds = new Set(issuedBills.map(bill => String(bill.student_id)));
+      const data = report.data.map(row => ({ ...row, issued: issuedIds.has(String(row.studentId)) }));
+      const issuedCount = data.filter(row => row.issued).length;
+      return res.json({ ...report, data, ratesLocked, issuedCount, finalized: data.length > 0 && issuedCount === data.length });
+    }
+    const workbook = await loadWorkbookMonthlyMessReport(hostelIds[0], month, year, { college, group: true });
+    const reports = workbook ? [{ hostelId: hostelIds[0], report: workbook }] : await Promise.all(
+      hostelIds.map(async hid => ({ hostelId: hid, report: await loadMonthlyMessReport(hid, month, year, college) }))
+    );
+    const allRows = reports.flatMap(({ hostelId: hid, report }) =>
+      (report.data || []).map(row => ({ ...row, hostelId: row.hostelId ?? hid }))
+    );
+    const summaries = reports.map(entry => entry.report.summary || {});
+    const dailyRates = [...new Set(summaries.map(summary => summary.dailyRate).filter(rate => rate != null))];
+    const billingPolicy = ctx.inventory_id && await inventoryPolicy(ctx.inventory_id, `${year}-${String(month).padStart(2, '0')}-01`);
+    const totals = ['totalMessAmount', 'totalAdditionalAmount', 'totalBedCharges', 'totalHinduIndianExpress', 'totalWaterCharges',
+      ...(billingPolicy?.mode === 'shared' ? [] : ['foodExpenses', 'totalFoodIngredientCost', 'subTotal', 'totalExpenses', 'cashToken', 'creditToken', 'studentAdditionalCreditToken', 'studentGuestIncome'])];
+    const ratesLocked = reports.some(entry => entry.report.calculation?.finalized || entry.report.calculation?.legacyFinalized);
+    const issuedBills = ratesLocked
+      ? await MessBill.findAll({ where: { hostel_id: { [Op.in]: hostelIds }, month, year }, attributes: ['hostel_id', 'student_id'], raw: true })
+      : [];
+    const issuedSet = new Set(issuedBills.map(bill => `${bill.hostel_id}:${bill.student_id}`));
+    const data = allRows.map(row => ({ ...row, issued: issuedSet.has(`${row.hostelId}:${row.studentId}`) }));
+    const issuedCount = data.filter(row => row.issued).length;
+    const summary = {
+      ...summaries[0],
+      ...Object.fromEntries(totals.filter(key => summaries.some(summary => summary[key] != null))
+        .map(key => [key, summaries.reduce((total, summary) => total + Number(summary[key] || 0), 0)])),
+      totalStudents: data.length,
+      messDays: data.reduce((sum, row) => sum + Number(row.messDays || 0), 0),
+      totalManDays: data.reduce((sum, row) => sum + Number(row.messDays || 0), 0),
+      totalMessCharges: data.reduce((sum, row) => sum + Number(row.messAmount || 0), 0),
+      totalAdditionalCharges: data.reduce((sum, row) => sum + Number(row.additionalAmount || 0) + Number(row.bedCharges || 0) + Number(row.hinduIndianExpress || 0), 0),
+      grandTotal: data.reduce((sum, row) => sum + Number(row.finalAmount || 0), 0),
+      dailyRate: dailyRates.length === 1 ? dailyRates[0] : null,
+    };
+    res.json({
+      success: true,
+      ...reports[0]?.report,
+      data,
+      summary,
+      ratesLocked,
+      issuedCount,
+      finalized: data.length > 0 && issuedCount === data.length,
+    });
   } catch (error) { res.status(error.status || 500).json({ message: error.message }); }
 };
 export const createConcern = async (req, res) => {
@@ -5432,7 +5880,7 @@ export const deleteConcern = async (req, res) => {
 export const getDailyConsumptionDetails = async (req, res) => {
   try {
     const { month, year } = req.query;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
 
     if (!month || !year) {
       return res.status(400).json({ success: false, message: 'Month and year are required.' });
@@ -5444,7 +5892,7 @@ export const getDailyConsumptionDetails = async (req, res) => {
     // This query groups total cost by both date and category name
     const result = await DailyConsumption.findAll({
       where: {
-        ...(await consumptionReadScope(hostel_id, startDate)),
+        ...(await consumptionWhereForContext(ctx, startDate)),
         consumption_date: { [Op.between]: [startDate, endDate] },
       },
       attributes: [
@@ -5486,11 +5934,11 @@ export const deleteStudentFee = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { id } = req.params;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req, transaction);
 
     // 1. Find the fee first to check its type and student_id
     const fee = await StudentFee.findOne({ 
-      where: { id, hostel_id },
+      where: { id, hostel_id: { [Op.in]: ctx.hostel_ids } },
       transaction 
     });
 
@@ -5505,7 +5953,7 @@ export const deleteStudentFee = async (req, res) => {
         by: 1,
         where: { 
           student_id: fee.student_id, 
-          hostel_id, 
+          hostel_id: fee.hostel_id,
           status: 'active' 
         },
         transaction
@@ -5525,18 +5973,20 @@ export const deleteStudentFee = async (req, res) => {
   }
 };
 export const bulkDeleteStudentFees = async (req, res) => {
-  const transaction = await sequelize.transaction();
+  let transaction;
   try {
     const { ids } = req.body; 
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
 
     if (!ids || !Array.isArray(ids)) {
       return res.status(400).json({ success: false, message: 'Invalid IDs provided.' });
     }
 
+    transaction = await sequelize.transaction();
+
     // 1. Fetch all fees being deleted to identify bed charges
     const feesToDelete = await StudentFee.findAll({
-      where: { id: { [Op.in]: ids }, hostel_id },
+      where: { id: { [Op.in]: ids }, hostel_id: { [Op.in]: ctx.hostel_ids } },
       transaction
     });
 
@@ -5551,7 +6001,7 @@ export const bulkDeleteStudentFees = async (req, res) => {
         by: 1,
         where: { 
           student_id: { [Op.in]: studentIds }, 
-          hostel_id, 
+          hostel_id: { [Op.in]: ctx.hostel_ids },
           status: 'active' 
         },
         transaction
@@ -5562,7 +6012,7 @@ export const bulkDeleteStudentFees = async (req, res) => {
     const result = await StudentFee.destroy({
       where: {
         id: { [Op.in]: ids },
-        hostel_id
+        hostel_id: { [Op.in]: ctx.hostel_ids }
       },
       transaction
     });
@@ -5573,21 +6023,16 @@ export const bulkDeleteStudentFees = async (req, res) => {
       message: `Successfully reverted ${result} records and restored any applicable dues.` 
     });
   } catch (error) {
-    await transaction.rollback();
+    if (transaction && !transaction.finished) await transaction.rollback();
     console.error('Bulk delete error:', error);
     res.status(500).json({ success: false, message: 'Server error: ' + error.message });
   }
 };
 export const exportStockToExcel = async (req, res) => {
   try {
-    const hostel_id = req.user.hostel_id;
-    console.log(`[Export] User ${req.user.userId} from Hostel ${hostel_id} is requesting stock export.`);
-
-    const hostel = await Hostel.findByPk(hostel_id);
-    if (!hostel) {
-      console.error(`[Export Error] Hostel with ID ${hostel_id} not found for export request.`);
-      return res.status(404).json({ success: false, message: 'Hostel not found.' });
-    }
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
+    console.log(`[Export] User ${req.user.userId} from Inventory ${scope.inventory_id} is requesting stock export.`);
 
     // --- MODIFIED QUERY TO INCLUDE BACKTICKS AROUND ALIASES ---
     const query = `
@@ -5617,7 +6062,7 @@ export const exportStockToExcel = async (req, res) => {
     console.log("[Export] Executing SQL Query:", query);
 
     const stocks = await sequelize.query(query, {
-      replacements: { ...(await inventoryScope(hostel_id)) },
+      replacements: scope,
       type: sequelize.QueryTypes.SELECT
     });
     console.log(`[Export] Fetched ${stocks.length} stock items.`);
@@ -5633,7 +6078,7 @@ export const exportStockToExcel = async (req, res) => {
     const worksheet = workbook.addWorksheet('Stock Report');
 
     // Header: College Name
-    const reportInventory = await Inventory.findByPk((await inventoryScope(hostel_id)).inventory_id);
+    const reportInventory = await Inventory.findByPk(scope.inventory_id);
     worksheet.addRow([`NATIONAL ENGINEERING COLLEGE — ${reportInventory?.name || 'Inventory'}`]);
     worksheet.getCell('A1').font = { bold: true, size: 14 };
     worksheet.mergeCells('A1:F1');
@@ -5828,19 +6273,28 @@ function convertNumberToWords(num) {
 // In messController.js
 export const saveDailyRate = async (req, res) => {
   try {
-    const { month, year } = req.body, hostel_id = req.user.hostel_id;
-    const historical = await getHistoricalBilling(hostel_id, month, year);
-    if (historical) return res.status(409).json({ message: 'This historical rate is protected.' });
+    const { month, year } = req.body;
+    const period = billingMonth(month, year);
     const result = await sequelize.transaction(async transaction => {
-      await Hostel.findByPk(hostel_id, {transaction, lock: transaction.LOCK.UPDATE});
-      if (await MessBill.count({where: {hostel_id, month, year}, transaction})) throw Object.assign(new Error('Bills already exist. This rate cannot be changed.'), {status:409});
-      const c = await getMessCalculation(hostel_id, month, year, transaction);
-      if (!c.totalManDays) throw Object.assign(new Error('There are no billable mess days.'), {status:400});
-      const values = { gross_expenses: c.subTotal - c.waterTotal, total_deductions: c.totalDeductions,
-        total_man_days: c.totalManDays, daily_rate: c.dailyRate, saved_by: req.user.userId };
-      const [row, created] = await DailyRateLog.findOrCreate({where: {hostel_id, month, year}, defaults: values, transaction});
-      if (!created) await row.update(values, {transaction});
-      return row;
+      const ctx = await messInventoryContext(req, transaction);
+      const policy = ctx.inventory_id ? await inventoryPolicy(ctx.inventory_id, period.start, transaction) : null;
+      const hostelIds = policy ? ctx.hostel_ids.filter(id => policy.hostel_ids.includes(id)) : ctx.hostel_ids;
+      const saved = [];
+      for (const hid of hostelIds) {
+        if (await getHistoricalBilling(hid, month, year)) throw Object.assign(new Error('This historical rate is protected.'), { status: 409 });
+        await Hostel.findByPk(hid, {transaction, lock: transaction.LOCK.UPDATE});
+        if (await MessBill.count({where: {hostel_id: hid, month, year}, transaction})) throw Object.assign(new Error('Bills already exist. This rate cannot be changed.'), {status:409});
+        const c = await getMessCalculation(hid, month, year, transaction);
+        assertBillingDetails(c, 'This historical monthly rate is report-only. Reconcile student charges before saving a billing rate.');
+        if (!c.totalManDays) continue;
+        const values = { gross_expenses: c.subTotal - c.waterTotal, total_deductions: c.totalDeductions,
+          total_man_days: c.totalManDays, daily_rate: c.dailyRate, saved_by: req.user.userId };
+        const [row, created] = await DailyRateLog.findOrCreate({where: {hostel_id: hid, month, year}, defaults: values, transaction});
+        if (!created) await row.update(values, {transaction});
+        saved.push(row);
+      }
+      if (!saved.length) throw Object.assign(new Error('There are no billable mess days.'), {status:400});
+      return saved.length === 1 ? saved[0] : saved;
     });
     res.json({success:true, data: result, message:'Food daily rate saved using approved reduction days.'});
   } catch (error) { res.status(error.status || 500).json({ message:error.message }); }
@@ -5849,11 +6303,11 @@ export const saveDailyRate = async (req, res) => {
 
 export const getLatestDailyRate = async (req, res) => {
   try {
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
 
     // Find the most recent entry from the DailyRateLog table
     const latestRate = await DailyRateLog.findOne({
-      where: { hostel_id },
+      where: { hostel_id: { [Op.in]: ctx.hostel_ids } },
       order: [
         ['year', 'DESC'],
         ['month', 'DESC']
@@ -5875,7 +6329,8 @@ export const getLatestDailyRate = async (req, res) => {
 export const exportUnitRateCalculation = async (req, res) => {
   try {
     const { month, year } = req.query; // Expecting month (1-12) and year
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
 
     if (!month || !year) {
       return res.status(400).json({ success: false, message: 'Month and year are required query parameters.' });
@@ -5890,7 +6345,7 @@ export const exportUnitRateCalculation = async (req, res) => {
     const endOfMonth = endOfMonthMoment.format('YYYY-MM-DD HH:mm:ss');
     const previousMonthEnd = previousMonthEndMoment.format('YYYY-MM-DD HH:mm:ss');
 
-    console.log(`[UnitRateExport] Generating report for Hostel ${hostel_id}, Month: ${month}/${year}`);
+    console.log(`[UnitRateExport] Generating report for Inventory ${scope.inventory_id}, Month: ${month}/${year}`);
     console.log(`[UnitRateExport] Report Month: ${startOfMonthMoment.format('MMMM YYYY')}`);
     console.log(`[UnitRateExport] Date Range for Purchases/Consumption: ${startOfMonth} to ${endOfMonth}`);
     console.log(`[UnitRateExport] Cut-off for Opening Stock: up to ${previousMonthEnd}`);
@@ -5920,13 +6375,27 @@ export const exportUnitRateCalculation = async (req, res) => {
             AND ib.quantity_remaining > 0
           GROUP BY ib.item_id
       ),
+      PurchaseBatches AS (
+          SELECT ib.*
+          FROM \`tbl_InventoryBatch\` AS ib
+          WHERE ib.inventory_id = :inventory_id AND ib.quantity_purchased > 0
+            AND NOT EXISTS (
+              SELECT 1 FROM \`tbl_InventoryTransaction\` AS movement
+              WHERE movement.inventory_id = ib.inventory_id
+                AND movement.item_id = ib.item_id
+                AND movement.transaction_type = 'opening_balance'
+                AND movement.transaction_date = ib.purchase_date
+                AND movement.quantity = ib.quantity_purchased
+                AND movement.unit_price = ib.unit_price
+            )
+      ),
       -- Aggregate purchases for the current month
       MonthlyPurchases AS (
           SELECT
               ib.item_id,
               SUM(ib.quantity_purchased) AS purchase_qty,
               SUM(ib.quantity_purchased * ib.unit_price) AS purchase_amount
-          FROM \`tbl_InventoryBatch\` AS ib
+          FROM PurchaseBatches AS ib
           WHERE ib.inventory_id = :inventory_id
             AND ib.purchase_date BETWEEN :startOfMonth AND :endOfMonth
             AND ib.quantity_purchased > 0 -- Only consider actual purchases
@@ -5937,10 +6406,10 @@ export const exportUnitRateCalculation = async (req, res) => {
           SELECT 
               ib.item_id,
               ib.unit_price AS last_unit_price
-          FROM \`tbl_InventoryBatch\` ib
+          FROM PurchaseBatches ib
           INNER JOIN (
               SELECT item_id, MAX(purchase_date) max_date
-              FROM \`tbl_InventoryBatch\`
+              FROM PurchaseBatches
               WHERE inventory_id = :inventory_id
               GROUP BY item_id
           ) latest ON ib.item_id = latest.item_id AND ib.purchase_date = latest.max_date
@@ -5972,182 +6441,22 @@ export const exportUnitRateCalculation = async (req, res) => {
       ORDER BY ai.name ASC;
     `;
 
-    const reportData = await sequelize.query(mainReportQuery, {
-      replacements: { ...(await inventoryScope(hostel_id)), startOfMonth, endOfMonth, previousMonthEnd },
+    const historicalRows = await loadHistoricalUnitRateRows(scope.inventory_id, month, year);
+    const reportData = historicalRows ?? await sequelize.query(mainReportQuery, {
+      replacements: { ...scope, startOfMonth, endOfMonth, previousMonthEnd },
       type: sequelize.QueryTypes.SELECT,
     });
     console.log(`[UnitRateExport] Fetched ${reportData.length} aggregated item data rows.`);
 
-    // --- Excel Generation ---
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet('Unit Rate Calculation');
-
-    // --- Header Rows ---
-    const reportInventory = await Inventory.findByPk((await inventoryScope(hostel_id)).inventory_id);
-    worksheet.addRow([`NATIONAL ENGINEERING COLLEGE — ${reportInventory?.name || 'Inventory'}`]);
-    worksheet.getCell('A1').font = { bold: true, size: 16 };
-    worksheet.getCell('A1').alignment = { horizontal: 'center' };
-
+    const inventory = await Inventory.findByPk(scope.inventory_id);
     const monthName = startOfMonthMoment.format('MMMM YYYY').toUpperCase();
-    worksheet.addRow([`Unit Rate Calculation - ${monthName}`]);
-    worksheet.getCell('A2').font = { bold: true, size: 14 };
-    worksheet.getCell('A2').alignment = { horizontal: 'center' };
-    worksheet.addRow([]); // Blank row
-
-    // Fixed column structure
-    const totalColsInReport = 10;
-    const lastColumnLetter = 'J';
-
-    // Merge title and subtitle rows across all columns
-    worksheet.mergeCells(`A1:${lastColumnLetter}1`);
-    worksheet.mergeCells(`A2:${lastColumnLetter}2`);
-
-    // Header Row 1 - Main Categories
-    const headerRow1Data = [
-      'Sl. No',
-      'Name of the Items',
-      `Opening Balance ${startOfMonthMoment.format('MMM')}`, null, null, // Opening (3 cols)
-      'Purchase during', null, null, // Purchase (3 cols)
-      'Grand Total', null // Grand Total (2 cols)
-    ];
-
-    const headerRow1 = worksheet.addRow(headerRow1Data);
-
-    // Header Row 2 - Sub-categories
-    const headerRow2Data = [
-      null, null, // Sl.No, Name
-      'Qty', 'Old Unit Rate', 'Total Amount', // Opening
-      'Qty', 'Unit Rate', 'Amount', // Purchase
-      'Qty', 'Amount' // Grand Total
-    ];
-
-    const headerRow2 = worksheet.addRow(headerRow2Data);
-
-    // Merging header cells (rows 4-5, 1-based)
-    let currentHeaderCol = 1;
-    worksheet.mergeCells(4, currentHeaderCol, 5, currentHeaderCol); currentHeaderCol++; // Sl. No
-    worksheet.mergeCells(4, currentHeaderCol, 5, currentHeaderCol); currentHeaderCol++; // Name
-    worksheet.mergeCells(4, currentHeaderCol, 4, currentHeaderCol + 2); currentHeaderCol += 3; // Opening Balance
-    worksheet.mergeCells(4, currentHeaderCol, 4, currentHeaderCol + 2); currentHeaderCol += 3; // Purchase during
-    worksheet.mergeCells(4, currentHeaderCol, 4, currentHeaderCol + 1); currentHeaderCol += 2; // Grand Total
-
-    // Styling headers
-    [headerRow1, headerRow2].forEach(row => {
-      row.font = { bold: true };
-      row.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-      row.eachCell(cell => {
-        cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
-      });
+    const workbook = buildUnitRateWorkbook(reportData, {
+      inventoryName: inventory?.name || 'Inventory',
+      monthName,
+      monthAbbreviation: startOfMonthMoment.format('MMM'),
+      openingBasis: historicalRows ? 'Opening balances and purchases from the imported monthly UNITRATE sheet.'
+        : 'Opening estimate based on the remaining quantities in batches dated before the selected month.'
     });
-
-    // Set column widths
-    worksheet.columns = [
-      { key: 'sl_no', width: 5 },
-      { key: 'name', width: 30 },
-      { key: 'open_qty', width: 10 },
-      { key: 'old_unit_rate', width: 12 },
-      { key: 'open_total_amount', width: 15 },
-      { key: 'purchase_qty', width: 10 },
-      { key: 'purchase_unit_rate', width: 12 },
-      { key: 'purchase_amount', width: 15 },
-      { key: 'grand_total_qty', width: 10 },
-      { key: 'grand_total_amount', width: 15 }
-    ];
-
-    // Data Rows
-    let grandTotalOverallAmount = 0;
-    let grandTotalQty = 0;
-
-    for (const [index, item] of reportData.entries()) {
-      const rowData = [];
-
-      // Sl. No
-      rowData.push(index + 1);
-
-      // Name of the Items
-      rowData.push(item.item_name + (item.unit_abbreviation ? ` (${item.unit_abbreviation})` : ''));
-
-      // Opening Balance
-      const openingQty = parseFloat(item.opening_qty || 0);
-      const oldUnitRate = parseFloat(item.old_unit_rate || 0);
-      const openingTotalAmount = openingQty * oldUnitRate;
-      rowData.push(openingQty, oldUnitRate, openingTotalAmount);
-
-      // Purchases during the month
-      const purchaseQty = parseFloat(item.purchase_qty || 0);
-      const lastUnitPrice = parseFloat(item.last_unit_price || 0);
-      const purchaseAmount = parseFloat(item.purchase_amount || 0);
-      rowData.push(purchaseQty, lastUnitPrice, purchaseAmount);
-
-      // Grand Total
-      const grandTotalQtyItem = openingQty + purchaseQty;
-      const grandTotalAmount = openingTotalAmount + purchaseAmount;
-      rowData.push(grandTotalQtyItem, grandTotalAmount);
-      grandTotalOverallAmount += grandTotalAmount;
-      grandTotalQty += grandTotalQtyItem;
-
-      const newRow = worksheet.addRow(rowData);
-
-      // Apply formatting for the new row
-      newRow.eachCell((cell, colIndex) => { // colIndex is 1-based
-        cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
-
-        // Number formats
-        if ([3, 6, 9].includes(colIndex)) {
-          cell.numFmt = '0.000'; // Qty columns
-        } else if ([4, 5, 7, 8, 10].includes(colIndex)) {
-          cell.numFmt = '0.00'; // Rate and Amount columns
-        }
-      });
-    }
-
-    // Grand Total Row (for the entire report summary)
-    const lastDataRowNumber = worksheet.lastRow.number;
-    const totalRow = worksheet.getRow(lastDataRowNumber + 1);
-
-    // Label "Grand Total" merged from B to H (before I=9)
-    const grandTotalLabelStartCol = 2; // B
-    const grandTotalLabelEndCol = 8; // H
-    worksheet.mergeCells(lastDataRowNumber + 1, grandTotalLabelStartCol, lastDataRowNumber + 1, grandTotalLabelEndCol);
-
-    totalRow.getCell(grandTotalLabelStartCol).value = 'Grand Total';
-    totalRow.getCell(grandTotalLabelStartCol).font = { bold: true };
-    totalRow.getCell(grandTotalLabelStartCol).alignment = { horizontal: 'right' };
-
-    // Grand Total Qty in I (9)
-    totalRow.getCell(9).value = grandTotalQty;
-    totalRow.getCell(9).numFmt = '0.000';
-    totalRow.getCell(9).font = { bold: true };
-
-    // Grand Total Amount in J (10)
-    totalRow.getCell(10).value = grandTotalOverallAmount;
-    totalRow.getCell(10).numFmt = '0.00';
-    totalRow.getCell(10).font = { bold: true };
-
-    // Apply borders to the total row
-    totalRow.eachCell((cell) => {
-      cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
-    });
-
-    // Signatures
-    const signatureRowNumber = worksheet.lastRow.number + 3; // 3 blank rows after the total row
-    const signatureRow = worksheet.getRow(signatureRowNumber);
-
-    signatureRow.getCell(2).value = 'ASSOCIATE WARDEN';
-    signatureRow.getCell(2).font = { bold: true };
-    signatureRow.getCell(2).alignment = { horizontal: 'center' };
-
-    // Positions for WARDEN (col D=4) and DIRECTOR (col J=10)
-    const wardenCol = 5;
-    const directorCol = 10;
-
-    signatureRow.getCell(wardenCol).value = 'WARDEN';
-    signatureRow.getCell(wardenCol).font = { bold: true };
-    signatureRow.getCell(wardenCol).alignment = { horizontal: 'center' };
-
-    signatureRow.getCell(directorCol).value = 'DIRECTOR';
-    signatureRow.getCell(directorCol).font = { bold: true };
-    signatureRow.getCell(directorCol).alignment = { horizontal: 'center' };
 
     // Finalize and send
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -6158,16 +6467,16 @@ export const exportUnitRateCalculation = async (req, res) => {
 
   } catch (error) {
     console.error('[UnitRateExport] Error exporting unit rate calculation:', error);
-    res.status(500).json({ success: false, message: 'Server error: ' + error.message });
+    res.status(error.status || 500).json({ success: false, message: error.message });
   }
 };
 export const createCreditToken = async (req, res) => {
   console.log('--- [START] Create Credit Token ---');
   const { concern_id, amount, date } = req.body;
-  const { hostel_id } = req.user;
   const recorded_by = req.user.userId || req.user.id;
 
   try {
+    const ctx = await messInventoryContext(req);
     console.log('[LOG] Received payload for CREATE:', req.body);
     if (!concern_id || !amount || !date) {
       throw new Error('Concern, amount, and date are required.');
@@ -6177,7 +6486,8 @@ export const createCreditToken = async (req, res) => {
     }
 
     const newEntry = await CreditToken.create({
-      hostel_id,
+      inventory_id: ctx.inventory_id || null,
+      hostel_id: ctx.hostel_ids.length > 1 ? null : ctx.primary_hostel_id,
       concern_id,
       amount: parseFloat(amount),
       date,
@@ -6202,9 +6512,9 @@ export const createCreditToken = async (req, res) => {
 export const getCreditTokens = async (req, res) => {
   console.log('--- [START] Get Credit Tokens ---');
   try {
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
     const entries = await CreditToken.findAll({
-      where: { hostel_id },
+      where: inventoryOwnedWhere(ctx),
       include: [
         { model: Concern, as: 'Concern' },
         { model: User, as: 'RecordedBy', attributes: ['userId', 'userName'] }
@@ -6226,11 +6536,11 @@ export const updateCreditToken = async (req, res) => {
     console.log('--- [START] Update Credit Token ---');
     const { id } = req.params;
     const { concern_id, amount, date } = req.body;
-    const { hostel_id } = req.user;
 
     try {
+        const ctx = await messInventoryContext(req);
         console.log(`[LOG] Received payload for UPDATE (ID: ${id}):`, req.body);
-        const entry = await CreditToken.findOne({ where: { id, hostel_id } });
+        const entry = await CreditToken.findOne({ where: { id, ...inventoryOwnedWhere(ctx) } });
 
         if (!entry) {
             return res.status(404).json({ success: false, message: 'Entry not found.' });
@@ -6256,11 +6566,11 @@ export const updateCreditToken = async (req, res) => {
 export const deleteCreditToken = async (req, res) => {
     console.log('--- [START] Delete Credit Token ---');
     const { id } = req.params;
-    const { hostel_id } = req.user;
 
     try {
+        const ctx = await messInventoryContext(req);
         console.log(`[LOG] Request to DELETE entry with ID: ${id}`);
-        const result = await CreditToken.destroy({ where: { id, hostel_id } });
+        const result = await CreditToken.destroy({ where: { id, ...inventoryOwnedWhere(ctx) } });
 
         if (result === 0) {
             return res.status(404).json({ success: false, message: 'Entry not found.' });
@@ -6275,107 +6585,7 @@ export const deleteCreditToken = async (req, res) => {
         res.status(500).json({ success: false, message: `Server error: ${error.message}` });
     }
 };
-export const generateDailyRateReport = async (req, res) => {
-  try {
-    const { month, year, export: exportToExcel } = req.query;
-    const { hostel_id } = req.user;
-    const historical = await getHistoricalBilling(hostel_id, month, year);
-    if (historical) return await sendHistoricalDailyReport(res, historical, exportToExcel);
-
-    if (!month || !year) {
-      return res.status(400).json({ success: false, message: 'Month and year are required.' });
-    }
-
-    const calculation = await getMessCalculation(hostel_id, month, year);
-    const { billing, frozenRows, ...reportData } = calculation;
-    const startDate = new Date(billing.start + 'T00:00:00Z');
-    const { expenses, subTotal, deductions, totalDeductions, totalExpenses, totalManDays, dailyRate } = calculation;
-    const cashTokenAmount = deductions.cashToken.amount, creditTokenAmount = deductions.creditToken.amount;
-    const creditTokenDescription = deductions.creditToken.description;
-    const specialOrdersAmount = deductions.specialOrders.amount, guestIncomeAmount = deductions.guestIncome.amount;
-
-    // 6. Handle Response (JSON or Excel)
-    if (exportToExcel === 'true') {
-      // --- Excel Generation Logic ---
-      const workbook = new ExcelJS.Workbook();
-      const worksheet = workbook.addWorksheet('Daily Rate Calculation');
-      
-      const hostel = await Hostel.findByPk(hostel_id);
-      
-      // Headers
-      worksheet.addRow([`${hostel.name}, K.R.Nagar`]);
-      worksheet.mergeCells('A1:B1');
-      worksheet.getCell('A1').font = { bold: true, size: 14, name: 'Arial' };
-      worksheet.getCell('A1').alignment = { horizontal: 'center' };
-
-      worksheet.addRow([`DAILY RATE CALCULATION ${moment(startDate).format('MMMM YYYY').toUpperCase()}`]);
-      worksheet.mergeCells('A2:B2');
-      worksheet.getCell('A2').font = { bold: true, size: 12, name: 'Arial' };
-      worksheet.getCell('A2').alignment = { horizontal: 'center' };
-      worksheet.addRow([]);
-
-      // Expense Table
-      const expenseHeader = worksheet.addRow(['Particulars', 'Amount (Rs)']);
-      expenseHeader.font = { bold: true };
-      expenseHeader.eachCell(cell => cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' } });
-      
-      reportData.expenses.forEach((exp, index) => {
-        worksheet.addRow([`${index + 1}. ${exp.name}`, parseFloat(exp.amount)]);
-      });
-
-      // Sub Total
-      const subTotalRow = worksheet.addRow(['Sub total', reportData.subTotal]);
-      subTotalRow.font = { bold: true };
-      subTotalRow.getCell(2).border = { top: { style: 'thin' }, bottom: { style: 'double' }};
-
-      // Deductions
-      worksheet.addRow([]);
-      worksheet.addRow(['Cash Token : (Less)', reportData.deductions.cashToken.amount > 0 ? -reportData.deductions.cashToken.amount : 0]);
-      
-      const creditTokenRow = worksheet.addRow([`Credit Token : (Sister Concern Bill.) ${reportData.deductions.creditToken.description}`]);
-      creditTokenRow.getCell(2).value = reportData.deductions.creditToken.amount > 0 ? -reportData.deductions.creditToken.amount : 0;
-
-      worksheet.addRow(['Student Additional Credit Token(V & NV meals)', reportData.deductions.specialOrders.amount > 0 ? -reportData.deductions.specialOrders.amount : 0]);
-      worksheet.addRow(['Student Guest Income', reportData.deductions.guestIncome.amount > 0 ? -reportData.deductions.guestIncome.amount : 0]);
-
-      // Total Expenses
-      worksheet.addRow([]);
-      const totalRow = worksheet.addRow(['Total Expenses =', reportData.totalExpenses]);
-      totalRow.font = { bold: true };
-      totalRow.getCell(2).border = { top: { style: 'thin' }, bottom: { style: 'double' }};
-
-      // Mess Days
-      const messDaysRow = worksheet.addRow([`Billable food days = ${reportData.totalManDays}`, '']);
-      worksheet.addRow(['Water charged separately (not reduced)', reportData.waterTotal || 0]);
-      worksheet.addRow(['Net food expenses', reportData.foodExpenses ?? reportData.totalExpenses]);
-      messDaysRow.font = { bold: true };
-
-      // Daily Rate
-      const dailyRateRow = worksheet.addRow(['Daily Rate = Total Expenses / Mess Days', reportData.dailyRate]);
-      dailyRateRow.font = { bold: true };
-      dailyRateRow.getCell(2).numFmt = '#,##0.00';
-
-      // Formatting
-      worksheet.getColumn('A').width = 60;
-      worksheet.getColumn('B').width = 20;
-      worksheet.getColumn('B').numFmt = '#,##0.00';
-      worksheet.getColumn('B').alignment = { horizontal: 'right' };
-
-      // Send file
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', `attachment; filename="DailyRateCalculation_${year}_${month}.xlsx"`);
-      await workbook.xlsx.write(res);
-      res.end();
-    } else {
-      // Send JSON data
-      res.json({ success: true, data: reportData });
-    }
-
-  } catch (error) {
-    console.error('Error generating daily rate report:', error);
-    res.status(500).json({ success: false, message: 'Server error: ' + error.message });
-  }
-};
+export { generateDailyRateReport } from './dailyRateReportController.js';
 export { recordStaffRecordedSpecialFoodConsumption } from './specialMealController.js';
 
 // NEW: Generate and store consolidated MessBill records for a month
@@ -6390,53 +6600,63 @@ export const generateMessBills = async (req, res) => {
   const transaction = await sequelize.transaction({ isolationLevel: 'REPEATABLE READ' });
   try {
     const { month, year, college } = req.body; // Using body for POST request
-    const { hostel_id } = req.user;
+    const { start: billingDate } = billingMonth(month, year);
+    const ctx = await messInventoryContext(req, transaction);
     // Acquire the pool before the first transactional snapshot read. Every
     // group member's rate and student days then come from the same snapshot.
-    const billingDate = `${year}-${String(month).padStart(2, '0')}-01`;
-    const preliminaryPolicy = await hostelPolicy(hostel_id, billingDate);
+    const preliminaryPolicy = ctx.inventory_id
+      ? await inventoryPolicy(ctx.inventory_id, billingDate)
+      : await hostelPolicy(ctx.primary_hostel_id, billingDate);
+    let policy = preliminaryPolicy;
     if (preliminaryPolicy.inventory_id) {
       await Inventory.findByPk(preliminaryPolicy.inventory_id, { transaction, lock: transaction.LOCK.UPDATE });
-      const lockedPolicy = await hostelPolicy(hostel_id, billingDate, transaction);
-      if (lockedPolicy.inventory_id !== preliminaryPolicy.inventory_id || lockedPolicy.mode !== preliminaryPolicy.mode) throw Object.assign(new Error('The billing policy changed. Refresh before finalizing bills.'), { status: 409 });
+      policy = ctx.inventory_id
+        ? await inventoryPolicy(ctx.inventory_id, billingDate, transaction)
+        : await hostelPolicy(ctx.primary_hostel_id, billingDate, transaction);
+      if (policy.inventory_id !== preliminaryPolicy.inventory_id || policy.mode !== preliminaryPolicy.mode) throw Object.assign(new Error('The billing policy changed. Refresh before finalizing bills.'), { status: 409 });
     }
-    const historical = await getHistoricalBilling(hostel_id, month, year);
-    if (historical) {
-      await transaction.rollback();
-      return res.json({ success: true, historicalImport: true,
-        message: 'August 2026 historical bills are already imported. No bills changed and no emails sent.',
-        summary: { total: historical.rows.length, dailyRate: historical.daily.dailyRate.toFixed(2) } });
-    }
-
-    if (!month || !year) {
-      await transaction.rollback();
-      return res.status(400).json({ success: false, message: 'Month and year are required.' });
+    const hostelIds = ctx.hostel_ids.filter(id => policy.hostel_ids.includes(id));
+    if (!hostelIds.length) throw Object.assign(new Error('No member hostel is available for the billing period.'), { status: 409 });
+    for (const hid of hostelIds) {
+      const historical = await getHistoricalBilling(hid, month, year);
+      if (historical) {
+        await transaction.rollback();
+        return res.json({ success: true, historicalImport: true,
+          message: 'August 2026 historical bills are already imported. No bills changed and no emails sent.',
+          summary: { total: historical.rows.length, dailyRate: historical.daily.dailyRate.toFixed(2) } });
+      }
     }
 
     const startDate = moment({ year: parseInt(year), month: parseInt(month) - 1 }).startOf('month').toDate();
     const endDate = moment({ year: parseInt(year), month: parseInt(month) - 1 }).endOf('month').toDate();
     const dueDate = moment(endDate).add(7, 'days').toDate();
 
-    await freezeSharedBilling(hostel_id, month, year, transaction);
-    await Hostel.findByPk(hostel_id, {transaction, lock:transaction.LOCK.UPDATE});
-    const existingSnapshot = await MessBillingSnapshot.findOne({where:{hostel_id,month,year},transaction});
-    if (!existingSnapshot && await MessBill.count({where:{hostel_id,month,year},transaction})) throw Object.assign(new Error('Legacy bills already exist. Use a controlled adjustment instead of regenerating.'),{status:409});
-    const allReport = await buildMonthlyMessReport(hostel_id, month, year, null, transaction);
-    if (!allReport.data.length) throw Object.assign(new Error('No enrolled students found for this billing period.'),{status:400});
-    if (!existingSnapshot) await MessBillingSnapshot.create({hostel_id,month,year,payload:{data:allReport.data,summary:allReport.summary,
-      calculation:{...allReport.calculation,billing:{...allReport.calculation.billing,byStudent:[...allReport.calculation.billing.byStudent]}}}}, {transaction});
-    const report = {...allReport,data:allReport.data.filter(row=>!college||college==='all'||row.college===college)};
-    const dailyRate = report.calculation.dailyRate;
+    await freezeSharedBilling(hostelIds[0], month, year, transaction);
     const billsForEmail = [];
-    for (const row of report.data) {
-      if (await MessBill.count({where:{hostel_id,month,year,student_id:row.studentId},transaction})) continue;
-      await MessBill.create({student_id:row.studentId,hostel_id,month,year,amount:row.finalAmount,
-        status:'pending',due_date:dueDate,billing_breakdown:{...row,workflow_version:2}}, {transaction});
-      billsForEmail.push({userMail:row.email,name:row.name,roll:row.regNo,finalAmount:row.finalAmount,
-        monthName:moment(startDate).format('MMMM'),year,
-        breakdown:{messDays:row.messDays,messAmount:row.messAmount.toFixed(2),additionalAmount:row.additionalAmount.toFixed(2),
-          bedCharges:row.bedCharges.toFixed(2),newspaperAmount:row.hinduIndianExpress.toFixed(2)}});
+    let dailyRate = 0;
+    let totalReportRows = 0;
+    for (const hid of hostelIds) {
+      await Hostel.findByPk(hid, {transaction, lock:transaction.LOCK.UPDATE});
+      const existingSnapshot = await MessBillingSnapshot.findOne({where:{hostel_id: hid,month,year},transaction});
+      if (!existingSnapshot && await MessBill.count({where:{hostel_id: hid,month,year},transaction})) throw Object.assign(new Error('Legacy bills already exist. Use a controlled adjustment instead of regenerating.'),{status:409});
+      const allReport = await buildMonthlyMessReport(hid, month, year, null, transaction);
+      if (!allReport.data.length) continue;
+      totalReportRows += allReport.data.length;
+      if (!existingSnapshot) await MessBillingSnapshot.create({hostel_id: hid,month,year,payload:{data:allReport.data,summary:allReport.summary,
+        calculation:{...allReport.calculation,billing:{...allReport.calculation.billing,byStudent:[...allReport.calculation.billing.byStudent]}}}}, {transaction});
+      const report = {...allReport,data:allReport.data.filter(row=>!college||college==='all'||row.college===college)};
+      dailyRate = report.calculation.dailyRate;
+      for (const row of report.data) {
+        if (await MessBill.count({where:{hostel_id: hid,month,year,student_id:row.studentId},transaction})) continue;
+        await MessBill.create({student_id:row.studentId,hostel_id: hid,month,year,amount:row.finalAmount,
+          status:'pending',due_date:dueDate,billing_breakdown:{...row,workflow_version:2}}, {transaction});
+        billsForEmail.push({userMail:row.email,name:row.name,roll:row.regNo,finalAmount:row.finalAmount,
+          monthName:moment(startDate).format('MMMM'),year,
+          breakdown:{messDays:row.messDays,messAmount:row.messAmount.toFixed(2),additionalAmount:row.additionalAmount.toFixed(2),
+            bedCharges:row.bedCharges.toFixed(2),newspaperAmount:row.hinduIndianExpress.toFixed(2)}});
+      }
     }
+    if (!totalReportRows) throw Object.assign(new Error('No enrolled students found for this billing period.'),{status:400});
     if (!billsForEmail.length) throw Object.assign(new Error('Bills already exist for the selected students. Existing amounts were preserved.'),{status:409});
     await transaction.commit();
 
@@ -6483,7 +6703,7 @@ export const createBedFee = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { student_id, amount, month, year, description } = req.body;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req, transaction);
     const issued_by = req.user.userId || req.user.id;
 
     // Validate input
@@ -6499,7 +6719,7 @@ export const createBedFee = async (req, res) => {
     const enrollment = await Enrollment.findOne({
       where: { 
         student_id, 
-        hostel_id,
+        hostel_id: { [Op.in]: ctx.hostel_ids },
         status: 'active',
         requires_bed: true 
       },
@@ -6513,6 +6733,7 @@ export const createBedFee = async (req, res) => {
         message: 'Student is not enrolled or does not require a bed'
       });
     }
+    const hostel_id = Number(enrollment.hostel_id);
 
     // Check if fee already exists for this month/year
     const existingFee = await StudentFee.findOne({
@@ -6567,12 +6788,12 @@ export const createBedFee = async (req, res) => {
 export const getStudentBedFees = async (req, res) => {
   try {
     const { student_id } = req.params;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
 
     const bedFees = await StudentFee.findAll({
       where: {
         student_id,
-        hostel_id,
+        hostel_id: { [Op.in]: ctx.hostel_ids },
         fee_type: 'bed_charge'
       },
       include: [
@@ -6608,7 +6829,7 @@ export const createBulkBedFees = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { amount, month, year, session_id } = req.body;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req, transaction);
     const issued_by = req.user.userId || req.user.id;
 
     if (!amount || !month || !year || !session_id) {
@@ -6622,12 +6843,12 @@ export const createBulkBedFees = async (req, res) => {
     // Find all active students with bed requirement
     const eligibleEnrollments = await Enrollment.findAll({
       where: {
-        hostel_id,
+        hostel_id: { [Op.in]: ctx.hostel_ids },
         session_id,
         status: 'active',
         requires_bed: true
       },
-      attributes: ['student_id'],
+      attributes: ['student_id', 'hostel_id'],
       transaction
     });
 
@@ -6640,12 +6861,13 @@ export const createBulkBedFees = async (req, res) => {
     }
 
     const studentIds = eligibleEnrollments.map(e => e.student_id);
+    const enrollmentHostelMap = new Map(eligibleEnrollments.map(e => [Number(e.student_id), Number(e.hostel_id)]));
 
     // Check for existing bed fees for these students in the given month/year
     const existingFees = await StudentFee.findAll({
       where: {
         student_id: { [Op.in]: studentIds },
-        hostel_id,
+        hostel_id: { [Op.in]: ctx.hostel_ids },
         fee_type: 'bed_charge',
         month,
         year
@@ -6668,7 +6890,7 @@ export const createBulkBedFees = async (req, res) => {
     // Create bed fees for eligible students
     const feesToCreate = eligibleStudentIds.map(student_id => ({
       student_id,
-      hostel_id,
+      hostel_id: enrollmentHostelMap.get(Number(student_id)) || ctx.primary_hostel_id,
       fee_type: 'bed_charge',
       amount,
       description: `Bed fee for ${month}/${year}`,
@@ -6703,15 +6925,8 @@ export const createBulkBedFees = async (req, res) => {
 export const getAllBedFees = async (req, res) => {
   try {
     const { month, year, session_id } = req.query;
-    const { hostel_id } = req.user;
-
-    let whereClause = {
-      hostel_id,
-      fee_type: 'bed_charge'
-    };
-
-    if (month) whereClause.month = month;
-    if (year) whereClause.year = year;
+    const ctx = await messInventoryContext(req);
+    const hostelIds = ctx.hostel_ids.length ? ctx.hostel_ids : [0];
 
     // Build complex query
     let query = `
@@ -6726,10 +6941,10 @@ export const getAllBedFees = async (req, res) => {
       LEFT JOIN tbl_Enrollment e ON sf.student_id = e.student_id AND e.status = 'active'
       LEFT JOIN tbl_Session s ON e.session_id = s.id
       LEFT JOIN tbl_User ib ON sf.issued_by = ib.id
-      WHERE sf.hostel_id = :hostel_id AND sf.fee_type = 'bed_charge'
+      WHERE sf.hostel_id IN (:hostel_ids) AND sf.fee_type = 'bed_charge'
     `;
 
-    const replacements = { hostel_id };
+    const replacements = { hostel_ids: hostelIds };
 
     if (month) {
       query += ` AND sf.month = :month`;
@@ -6770,12 +6985,12 @@ export const getAllBedFees = async (req, res) => {
 export const deleteBedFee = async (req, res) => {
   try {
     const { id } = req.params;
-    const { hostel_id } = req.user;
+    const ctx = await messInventoryContext(req);
 
     const fee = await StudentFee.findOne({
       where: {
         id,
-        hostel_id,
+        hostel_id: { [Op.in]: ctx.hostel_ids },
         fee_type: 'bed_charge'
       }
     });
@@ -6805,7 +7020,8 @@ export const deleteBedFee = async (req, res) => {
 export const getPurchaseOrders = async (req, res) => {
   try {
     const { month, year, includeCleared = 'false' } = req.query;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
 
     const targetMoment = month && year
       ? moment({ year: Number(year), month: Number(month) - 1 })
@@ -6816,7 +7032,7 @@ export const getPurchaseOrders = async (req, res) => {
 
     const plans = await RestockPlan.findAll({
       where: {
-        ...(await inventoryScope(hostel_id)),
+        ...scope,
         month: monthVal,
         year: yearVal,
         ...(includeCleared === 'true' ? {} : { is_cleared: false })
@@ -6832,7 +7048,7 @@ export const getPurchaseOrders = async (req, res) => {
 
     const itemIds = plans.map(p => p.item_id);
     const stockRows = await ItemStock.findAll({
-      where: { ...(await inventoryScope(hostel_id)), item_id: { [Op.in]: itemIds } }
+      where: { ...scope, item_id: { [Op.in]: itemIds } }
     });
     const stockMap = new Map(stockRows.map(row => [row.item_id, parseFloat(row.current_stock)]));
 
@@ -6875,6 +7091,8 @@ export const clearPurchaseOrders = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { ids } = req.body;
+    const ctx = await messInventoryContext(req, transaction);
+    const scope = await stockScopeFromContext(ctx, transaction);
     if (!ids || !Array.isArray(ids) || ids.length === 0) {
       await transaction.rollback();
       return res.status(400).json({ success: false, message: 'Array of IDs is required.' });
@@ -6882,7 +7100,7 @@ export const clearPurchaseOrders = async (req, res) => {
 
     await RestockPlan.update(
       { is_cleared: true, cleared_at: new Date() },
-      { where: { id: { [Op.in]: ids }, ...(await inventoryScope(req.user.hostel_id, transaction))}, transaction }
+      { where: { id: { [Op.in]: ids }, ...scope }, transaction }
     );
 
     await transaction.commit();
@@ -6899,10 +7117,11 @@ export const createRecipe = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { name, description, items } = req.body;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
 
     const recipe = await Recipe.create({
-      hostel_id,
+      hostel_id: ctx.primary_hostel_id,
+      inventory_id: ctx.inventory_id || null,
       name,
       description
     }, { transaction });
@@ -6926,10 +7145,11 @@ export const createRecipe = async (req, res) => {
 };
 export const getRecipes = async (req, res) => {
   try {
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req);
+    const scope = await stockScopeFromContext(ctx);
 
     const recipes = await Recipe.findAll({
-      where: { hostel_id },
+      where: inventoryOwnedWhere(ctx),
       include: [{
         model: RecipeItem,
         as: 'Ingredients',
@@ -6940,8 +7160,7 @@ export const getRecipes = async (req, res) => {
             attributes: ['id', 'name'],
             include: [{
               model: ItemStock,
-              // We only want the stock for the user's specific hostel
-              where: { hostel_id }, 
+              where: scope,
               required: false, // required: false prevents excluding items that have 0 stock records
               attributes: ['current_stock']
             }]
@@ -6966,9 +7185,9 @@ export const updateRecipe = async (req, res) => {
   try {
     const { id } = req.params;
     const { name, description, items } = req.body;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
 
-    const recipe = await Recipe.findOne({ where: { id, hostel_id } });
+    const recipe = await Recipe.findOne({ where: { id, ...inventoryOwnedWhere(ctx) }, transaction });
     if (!recipe) {
       await transaction.rollback();
       return res.status(404).json({ success: false, message: 'Recipe not found' });
@@ -7002,9 +7221,9 @@ export const deleteRecipe = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const { id } = req.params;
-    const hostel_id = req.user.hostel_id;
+    const ctx = await messInventoryContext(req, transaction);
 
-    const recipe = await Recipe.findOne({ where: { id, hostel_id } });
+    const recipe = await Recipe.findOne({ where: { id, ...inventoryOwnedWhere(ctx) }, transaction });
     if (!recipe) {
       await transaction.rollback();
       return res.status(404).json({ success: false, message: 'Recipe not found' });
@@ -7021,6 +7240,5 @@ export const deleteRecipe = async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
-
 
 

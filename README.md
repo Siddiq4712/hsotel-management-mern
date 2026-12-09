@@ -147,6 +147,28 @@ Frontend API base URL:
 - `VITE_BACKEND_URL` (optional)
 - Default: `http://localhost:5001/api`
 
+### Android app download
+
+The Android sign-in button and the signed-in portal's **Download Mobile App** page use `downloads/hostel-android.apk`. On Windows, run these commands from the repository root to include the current signed APK in the frontend build.
+
+```powershell
+New-Item -ItemType Directory -Force frontend/public/downloads | Out-Null
+Copy-Item mobile-app/dist/hostel-android-1.0.0.apk frontend/public/downloads/hostel-android.apk
+npm --prefix frontend run build
+```
+
+Deploy the frontend build with its `downloads` directory. Serve the APK as `application/vnd.android.package-archive` or `application/octet-stream`.
+
+### Android update notices
+
+Deploy `backend/routes/androidUpdates.js` and the route mount in `backend/server.js`, then restart the backend once. The production proxy should forward `/hostel_management/android-updates/*` to the backend's `/api/android-updates/*`, using the same path mapping as the other mobile API routes.
+
+1. Put the signed `hostel-android-1.0.2.apk` in the deployed backend's `android-updates` directory beside `latest.json`. Keep this directory with the deployed release files during backend replacements.
+2. Check that `https://erp.nec.edu.in/hostel_management/android-updates/latest.json` returns JSON and that the named APK downloads from the same directory. Then distribute 1.0.2 through the current APK download link. Users of 1.0.1 or earlier install 1.0.2 manually.
+3. For later releases, keep the package name and signing key, increase `versionCode`, and upload the new versioned APK first. Then replace `latest.json` with the new `versionCode`, `versionName`, and APK filename in `apkUrl`. For example, use `4`, `1.0.3`, and `hostel-android-1.0.3.apk`. Users see the notice on app launch or when returning to the app and can download the update or choose **Later**.
+
+Run `node --test scripts/android-update.test.mjs` from the mobile app directory to verify the version and download checks.
+
 ---
 
 ## Docker (if you use provided Dockerfiles)

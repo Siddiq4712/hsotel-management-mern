@@ -1,301 +1,443 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { 
-  Card, Typography, Row, Col, Statistic, Button, Space, 
-  Select, Divider, ConfigProvider, theme, Skeleton, Badge, 
-  Tooltip, Tag, Input, Form, Empty, message, Radio
-} from 'antd';
-import { 
-  MessageCircle, Send, RefreshCw, Filter, 
-  Clock, CheckCircle2, AlertCircle, XCircle,
-  Search, ShieldAlert, LifeBuoy, History, 
-  Info, AlertTriangle, Layers, Zap, User, Calendar
-} from 'lucide-react';
+import { PermissionButton as Button } from '../common/PermissionControls';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App, Input, Select, Space, Table, Tag, Typography } from 'antd';
+import { RefreshCw } from 'lucide-react';
+import Alert from '../common/WorkspaceAlert';
+import StudentRequestPage from './StudentRequestPage';
+import { RequestPanel, RequestSearch, requestPagination } from '../common/RequestQueue';
+import ComplaintPhotos from '../common/ComplaintPhotos';
 import { studentAPI } from '../../services/api';
 import moment from 'moment';
 
-const { Title, Text, Paragraph } = Typography;
-const { TextArea } = Input;
+const { Text, Paragraph } = Typography;
 
-// --- Specialized Skeleton for Complaints ---
-const ComplaintSkeleton = () => (
-  <Card className="border-none shadow-sm rounded-[32px] p-6 bg-white overflow-hidden">
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <Skeleton.Input active style={{ width: 200 }} />
-        <Skeleton.Button active />
-      </div>
-      {[...Array(3)].map((_, i) => (
-        <div key={i} className="space-y-3 border-b border-slate-50 pb-6">
-          <Skeleton active title={{ width: '30%' }} paragraph={{ rows: 2 }} />
-          <div className="flex gap-2">
-            <Skeleton.Button active size="small" style={{ width: 80 }} />
-            <Skeleton.Button active size="small" style={{ width: 80 }} />
-          </div>
-        </div>
-      ))}
-    </div>
-  </Card>
-);
+const complaintCategories = [
+  { value: 'room', label: 'Room Issues', description: 'Problems related to your room, bed, or fixtures.' },
+  { value: 'mess', label: 'Mess Issues', description: 'Food quality, dining hall, or mess service issues.' },
+  { value: 'facility', label: 'Facility Issues', description: 'Problems with hostel common facilities or utilities.' },
+  { value: 'maintenance', label: 'Maintenance', description: 'Electrical, plumbing, carpentry, or repair requests.' },
+  { value: 'discipline', label: 'Discipline Issues', description: 'Behavioral or hostel rule-related concerns.' },
+  { value: 'other', label: 'Other', description: 'Any other hostel-related issue.' },
+];
 
-const ComplaintManagement = () => {
-  const [form] = Form.useForm();
-  
-  // --- States ---
+const complaintPriorities = [
+  { value: 'low', label: 'Low', color: 'green' },
+  { value: 'medium', label: 'Medium', color: 'blue' },
+  { value: 'high', label: 'High', color: 'orange' },
+  { value: 'urgent', label: 'Urgent', color: 'red' },
+];
+
+const statusConfig = {
+  submitted: { color: 'gold', label: 'Submitted' },
+  in_progress: { color: 'blue', label: 'In progress' },
+  resolved: { color: 'green', label: 'Resolved' },
+  closed: { color: 'default', label: 'Closed' },
+};
+
+const MAX_PHOTOS = 5;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const empty = { subject: '', category: '', priority: 'medium', description: '' };
+
+export default function MyComplaints() {
+  const { message } = App.useApp();
+  const [values, setValues] = useState(empty);
+  const [photos, setPhotos] = useState([]);
   const [complaints, setComplaints] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const fileInput = useRef(null);
+  const submitting = useRef(false);
 
-  // --- Fetch Logic ---
-  const fetchComplaints = useCallback(async () => {
+  const selectedCategory = complaintCategories.find(c => c.value === values.category);
+
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const response = await studentAPI.getMyComplaints();
       setComplaints(response.data.data || []);
     } catch (error) {
-      message.error('Failed to sync complaint logs');
+      message.error(error.message || 'Could not load complaints.');
     } finally {
-      setTimeout(() => setLoading(false), 800);
+      setLoading(false);
     }
-  }, []);
+  }, [message]);
 
-  useEffect(() => { fetchComplaints(); }, [fetchComplaints]);
+  useEffect(() => { load(); }, [load]);
 
-  // --- Filtered Data ---
+  useEffect(() => () => {
+    photos.forEach(item => { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); });
+  }, [photos]);
+
+  const reset = () => {
+    photos.forEach(item => { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); });
+    setValues(empty);
+    setPhotos([]);
+    if (fileInput.current) fileInput.current.value = '';
+  };
+
+  const change = e => setValues(v => ({ ...v, [e.target.name]: e.target.value }));
+
+  const handlePhotoSelect = e => {
+    const picked = Array.from(e.target.files || []);
+    if (!picked.length) return;
+    const remaining = MAX_PHOTOS - photos.length;
+    if (remaining <= 0) {
+      message.error(`You can attach up to ${MAX_PHOTOS} photos per complaint.`);
+      if (fileInput.current) fileInput.current.value = '';
+      return;
+    }
+
+    const next = [];
+    let skippedReason = '';
+    for (const file of picked) {
+      if (!ALLOWED_TYPES.includes(file.type)) {
+        skippedReason = skippedReason || 'Choose PNG, JPEG, or WebP images only.';
+        continue;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        skippedReason = skippedReason || 'Each photo must be 5 MB or smaller.';
+        continue;
+      }
+      const duplicate = photos.some(p => p.file.name === file.name && p.file.size === file.size)
+        || next.some(p => p.file.name === file.name && p.file.size === file.size);
+      if (!duplicate) {
+        next.push({ file, previewUrl: URL.createObjectURL(file) });
+      }
+    }
+
+    const accepted = next.slice(0, remaining);
+    if (next.length > remaining) {
+      skippedReason = skippedReason || `Up to ${MAX_PHOTOS} photos can be attached.`;
+    }
+    if (accepted.length) setPhotos(prev => [...prev, ...accepted]);
+    if (skippedReason) message.warning(skippedReason);
+    if (fileInput.current) fileInput.current.value = '';
+  };
+
+  const removePhoto = index => {
+    setPhotos(prev => {
+      const target = prev[index];
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, idx) => idx !== index);
+    });
+  };
+
+  const submit = async e => {
+    e.preventDefault();
+    if (submitting.current) return;
+    if (!values.subject.trim() || !values.category || values.description.trim().length < 5) {
+      return message.error('Enter a subject, select a category, and provide a description of at least 5 characters.');
+    }
+
+    let payload = {
+      subject: values.subject.trim(),
+      category: values.category,
+      priority: values.priority,
+      description: values.description.trim(),
+    };
+
+    if (photos.length > 0) {
+      const data = new FormData();
+      Object.entries(payload).forEach(([key, value]) => data.append(key, value));
+      photos.forEach(({ file }) => data.append('photos', file));
+      payload = data;
+    }
+
+    submitting.current = true;
+    setSaving(true);
+    try {
+      const response = await studentAPI.createComplaint(payload);
+      message.success(response.data?.message || 'Complaint submitted successfully');
+      reset();
+      await load();
+    } catch (error) {
+      message.error(error.response?.data?.message || error.message || 'Failed to submit complaint');
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  };
+
   const filteredComplaints = useMemo(() => {
+    const query = searchText.trim().toLowerCase();
     return complaints.filter(c => {
       const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
-      const matchesSearch = !searchText || 
-        c.subject?.toLowerCase().includes(searchText.toLowerCase()) ||
-        c.description?.toLowerCase().includes(searchText.toLowerCase());
-      return matchesStatus && matchesSearch;
+      const matchesSearch = !query
+        || c.subject?.toLowerCase().includes(query)
+        || c.description?.toLowerCase().includes(query);
+      return matchesStatus && matchesSearch
+        && (categoryFilter === 'all' || c.category === categoryFilter)
+        && (priorityFilter === 'all' || c.priority === priorityFilter);
     });
-  }, [complaints, statusFilter, searchText]);
+  }, [complaints, statusFilter, searchText, categoryFilter, priorityFilter]);
 
-  const onFinish = async (values) => {
-    setSubmitting(true);
-    try {
-      await studentAPI.createComplaint(values);
-      message.success('Complaint logged into our support system');
-      form.resetFields();
-      fetchComplaints();
-    } catch (error) {
-      message.error(error.response?.data?.message || 'Submission failed');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const requestForm = (
+    <div className="student-request-tab-content">
+      <Alert
+        type="info"
+        showIcon
+        message="Report hostel, room, mess, or maintenance issues"
+        description="Provide factual details and specific room or location information so the hostel team can investigate and resolve your complaint quickly. Attaching photos is optional."
+      />
 
-  // --- Status & Priority Configs ---
-  const statusConfig = {
-    resolved: { color: 'success', icon: <CheckCircle2 size={12} className="mr-1" />, label: 'Resolved' },
-    in_progress: { color: 'processing', icon: <RefreshCw size={12} className="mr-1" />, label: 'In Progress' },
-    submitted: { color: 'warning', icon: <Clock size={12} className="mr-1" />, label: 'Submitted' },
-    closed: { color: 'default', icon: <XCircle size={12} className="mr-1" />, label: 'Closed' }
-  };
-
-  const priorityConfig = {
-    urgent: { color: 'red', label: 'Urgent' },
-    high: { color: 'orange', label: 'High' },
-    medium: { color: 'blue', label: 'Medium' },
-    low: { color: 'green', label: 'Low' }
-  };
-
-  const categoryConfig = {
-    room: { color: 'cyan', label: 'Room' },
-    mess: { color: 'green', label: 'Mess' },
-    facility: { color: 'purple', label: 'Facility' },
-    maintenance: { color: 'orange', label: 'Maintenance' },
-    discipline: { color: 'red', label: 'Discipline' }
-  };
-
-  return (
-    <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm, token: { colorPrimary: '#2563eb', borderRadius: 16 } }}>
-      <div className="module-page p-8 bg-slate-50 min-h-screen space-y-6">
-        
-        {/* Header */}
-        <div className="module-page-header flex justify-between items-center">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-blue-600 rounded-2xl shadow-lg shadow-blue-100">
-              <LifeBuoy className="text-white" size={24} />
-            </div>
-            <div>
-              <Title level={2} style={{ margin: 0 }}>Support Desk</Title>
-              <Text type="secondary">Report issues and track resolution timelines</Text>
-            </div>
+      <RequestPanel title="Submit a complaint" padded>
+        <form onSubmit={submit} className="student-request-form space-y-4">
+          <div className="grid md:grid-cols-2 gap-4">
+            <label className="flex flex-col gap-2">
+              Subject
+              <Input
+                name="subject"
+                aria-label="Complaint subject"
+                required
+                maxLength={200}
+                value={values.subject}
+                onChange={change}
+                disabled={saving}
+                placeholder="Brief summary of your complaint"
+              />
+            </label>
+            <label className="flex flex-col gap-2">
+              Category
+              <select
+                aria-label="Complaint category"
+                required
+                name="category"
+                value={values.category}
+                onChange={change}
+                disabled={saving}
+                className="border rounded-control p-2 bg-white"
+              >
+                <option value="">Select a category</option>
+                {complaintCategories.map(c => (
+                  <option key={c.value} value={c.value}>{c.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2">
+              Priority
+              <select
+                aria-label="Complaint priority"
+                required
+                name="priority"
+                value={values.priority}
+                onChange={change}
+                disabled={saving}
+                className="border rounded-control p-2 bg-white"
+              >
+                {complaintPriorities.map(p => (
+                  <option key={p.value} value={p.value}>{p.label}</option>
+                ))}
+              </select>
+            </label>
           </div>
-          <Button icon={<RefreshCw size={16}/>} onClick={fetchComplaints} className="rounded-xl h-11">Sync Logs</Button>
-        </div>
 
-        {/* Global Statistics */}
-        <Row gutter={[24, 24]}>
-          {[
-            { label: 'Total Logs', val: complaints.length, icon: Layers, color: 'text-slate-400' },
-            { label: 'Awaiting Action', val: complaints.filter(c => c.status === 'submitted').length, icon: AlertCircle, color: 'text-orange-500' },
-            { label: 'Under Review', val: complaints.filter(c => c.status === 'in_progress').length, icon: Clock, color: 'text-blue-500' },
-            { label: 'Resolved Cases', val: complaints.filter(c => c.status === 'resolved').length, icon: CheckCircle2, color: 'text-emerald-500' },
-          ].map((stat, i) => (
-            <Col xs={24} sm={12} lg={6} key={i}>
-              <Card className="border-none shadow-sm rounded-2xl">
-                <Statistic 
-                  title={<span className="text-[10px] uppercase font-bold text-slate-400 tracking-widest">{stat.label}</span>}
-                  value={stat.val}
-                  prefix={<stat.icon size={18} className={`${stat.color} mr-2`} />}
-                  valueStyle={{ fontWeight: 800 }}
-                />
-              </Card>
-            </Col>
-          ))}
-        </Row>
+          {selectedCategory && (
+            <Alert type="info" message={`${selectedCategory.label}: ${selectedCategory.description}`} />
+          )}
 
-        <Row gutter={24}>
-          {/* New Complaint Form */}
-          <Col lg={9} xs={24}>
-            <Card className="border-none shadow-sm rounded-[32px] p-2 sticky top-8">
-              <Title level={4} className="mb-6 flex items-center gap-2">
-                <Zap size={20} className="text-blue-600" /> New Incident Report
-              </Title>
-              
-              <Form form={form} layout="vertical" onFinish={onFinish} initialValues={{ priority: 'medium' }}>
-                <Form.Item name="subject" label="Subject Header" rules={[{ required: true }]}>
-                  <Input placeholder="Brief title of the issue..." className="h-11 rounded-xl" />
-                </Form.Item>
+          <label className="flex flex-col gap-2">
+            Description
+            <Input.TextArea
+              aria-label="Complaint description"
+              name="description"
+              required
+              minLength={5}
+              maxLength={2000}
+              rows={3}
+              value={values.description}
+              onChange={change}
+              disabled={saving}
+              placeholder="Provide detailed information about your complaint (room number, location, time, etc.)"
+            />
+          </label>
 
-                <Row gutter={12}>
-                  <Col span={12}>
-                    <Form.Item name="category" label="Category" rules={[{ required: true }]}>
-                      <Select placeholder="Select Type" className="h-11 rounded-xl">
-                        <Select.Option value="room">Room Issues</Select.Option>
-                        <Select.Option value="mess">Mess/Food</Select.Option>
-                        <Select.Option value="facility">Facilities</Select.Option>
-                        <Select.Option value="maintenance">Maintenance</Select.Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item name="priority" label="Priority" rules={[{ required: true }]}>
-                      <Select className="h-11 rounded-xl">
-                        <Select.Option value="low">Low</Select.Option>
-                        <Select.Option value="medium">Medium</Select.Option>
-                        <Select.Option value="high">High</Select.Option>
-                        <Select.Option value="urgent">Urgent</Select.Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                </Row>
-
-                <Form.Item name="description" label="Problem Description" rules={[{ required: true, min: 15 }]}>
-                  <TextArea rows={5} placeholder="Provide specific details to help our team..." className="rounded-xl" />
-                </Form.Item>
-
-                <div className="bg-amber-50 p-4 rounded-2xl border border-amber-100 flex gap-3 mb-6">
-                  <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-1" />
-                  <Text className="text-[11px] text-amber-800 leading-relaxed">
-                    Ensure details are factual. Providing specific room/table numbers helps us resolve issues faster.
-                  </Text>
-                </div>
-
-                <Button 
-                  type="primary" 
-                  htmlType="submit" 
-                  block 
-                  size="large" 
-                  loading={submitting} 
-                  icon={<Send size={18} />}
-                  className="h-14 rounded-2xl shadow-lg shadow-blue-100 font-bold"
-                >
-                  Submit Report
-                </Button>
-              </Form>
-            </Card>
-          </Col>
-
-          {/* History Feed */}
-          <Col lg={15} xs={24} className="space-y-6">
-            <Card className="border-none shadow-sm rounded-2xl">
-              <div className="flex flex-wrap gap-4 items-center">
-                <div className="flex items-center gap-3 bg-slate-50 p-2 px-4 rounded-xl border border-slate-100 flex-1 focus-within:border-blue-300 transition-all">
-                  <Search size={18} className="text-slate-300" />
-                  <Input 
-                    placeholder="Search your logs..." 
-                    bordered={false} 
-                    value={searchText} 
-                    onChange={e => setSearchText(e.target.value)} 
-                  />
-                </div>
-                <Select value={statusFilter} onChange={setStatusFilter} className="w-40 h-10">
-                  <Select.Option value="all">All Status</Select.Option>
-                  <Select.Option value="submitted">Submitted</Select.Option>
-                  <Select.Option value="in_progress">In Progress</Select.Option>
-                  <Select.Option value="resolved">Resolved</Select.Option>
-                </Select>
-              </div>
-            </Card>
-
-            {loading ? <ComplaintSkeleton /> : filteredComplaints.length === 0 ? (
-              <div className="py-20 flex flex-col items-center justify-center bg-white rounded-[32px] shadow-sm">
-                <Empty 
-                  image={Empty.PRESENTED_IMAGE_SIMPLE} 
-                  description={<Text className="text-slate-400">No support logs matching your criteria</Text>} 
-                />
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredComplaints.map((c) => (
-                  <Card key={c.id} className="border-none shadow-sm rounded-[32px] hover:shadow-md transition-all group overflow-hidden">
-                    <div className="flex flex-col md:flex-row justify-between gap-4">
-                      <div className="flex-1">
-                        <div className="flex items-center gap-3 mb-2 flex-wrap">
-                          <Text strong className="text-lg text-slate-800">{c.subject}</Text>
-                          <Tag 
-                            icon={statusConfig[c.status]?.icon} 
-                            color={statusConfig[c.status]?.color} 
-                            className="rounded-full border-none px-3 font-bold uppercase text-[9px]"
-                          >
-                            {statusConfig[c.status]?.label}
-                          </Tag>
-                        </div>
-                        
-                        <div className="flex gap-2 mb-4">
-                          <Tag color={categoryConfig[c.category]?.color || 'default'} className="m-0 border-none rounded-lg text-[10px] font-bold px-2">
-                            {categoryConfig[c.category]?.label || c.category}
-                          </Tag>
-                          <Tag color={priorityConfig[c.priority]?.color} className="m-0 border-none rounded-lg text-[10px] font-bold px-2">
-                            {priorityConfig[c.priority]?.label} PRIORITY
-                          </Tag>
-                        </div>
-
-                        <Paragraph ellipsis={{ rows: 2, expandable: true, symbol: 'more' }} className="text-slate-600 mb-4 bg-slate-50 p-4 rounded-2xl italic">
-                          "{c.description}"
-                        </Paragraph>
-
-                        <div className="flex flex-wrap items-center gap-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                          <Space><Calendar size={12}/> Reported: {moment(c.createdAt).format('DD MMM YYYY')}</Space>
-                          {c.resolved_date && <Space className="text-emerald-500"><CheckCircle2 size={12}/> Resolved: {moment(c.resolved_date).format('DD MMM')}</Space>}
-                          {c.AssignedTo && <Space><User size={12}/> Assigned: {c.AssignedTo.userName}</Space>}
-                        </div>
-
-                        {c.resolution && (
-                          <div className="mt-4 p-4 bg-emerald-50 rounded-2xl border border-emerald-100">
-                             <div className="flex items-center gap-2 mb-1">
-                               <ShieldAlert size={14} className="text-emerald-600" />
-                               <Text strong className="text-[10px] uppercase text-emerald-600">Official Resolution</Text>
-                             </div>
-                             <Text className="text-emerald-800 text-sm">{c.resolution}</Text>
-                          </div>
-                        )}
-                      </div>
+          <div className="flex flex-col gap-2">
+            <label className="flex flex-col gap-2">
+              Photos (optional) — PNG, JPEG, WebP; up to {MAX_PHOTOS} photos, maximum 5 MB each
+              <input
+                ref={fileInput}
+                aria-label="Complaint photos"
+                className="student-request-file"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                disabled={saving}
+                onChange={handlePhotoSelect}
+              />
+            </label>
+            {photos.length > 0 && (
+              <div className="flex flex-wrap gap-3 pt-1">
+                {photos.map((item, index) => (
+                  <div
+                    key={`${item.file.name}-${item.file.size}-${index}`}
+                    className="flex items-center gap-2 rounded-control border bg-slate-50 p-2"
+                  >
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      className="h-12 w-12 rounded object-cover"
+                    />
+                    <div className="text-xs">
+                      <div className="font-medium max-w-[160px] truncate">{item.file.name}</div>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => removePhoto(index)}
+                        className="text-red-600 hover:underline mt-0.5"
+                      >
+                        Remove
+                      </button>
                     </div>
-                  </Card>
+                  </div>
                 ))}
               </div>
             )}
-          </Col>
-        </Row>
-      </div>
-    </ConfigProvider>
-  );
-};
+          </div>
 
-export default ComplaintManagement;
+          <Space>
+            <Button permissionAction="create" type="primary" htmlType="submit" loading={saving}>
+              Submit complaint
+            </Button>
+            <Button disabled={saving} onClick={reset}>
+              Reset
+            </Button>
+          </Space>
+        </form>
+      </RequestPanel>
+    </div>
+  );
+
+  const requestHistory = (
+    <div className="student-request-tab-content">
+      <dl className="student-metrics" aria-label="Complaint totals">
+        {[
+          ['Total', complaints.length],
+          ...['submitted', 'in_progress', 'resolved'].map(status => [
+            statusConfig[status].label, complaints.filter(row => row.status === status).length,
+          ]),
+        ].map(([label, total]) => <div key={label} className="student-panel student-metric"><dt>{label}</dt><dd>{total}</dd></div>)}
+      </dl>
+      <RequestPanel
+        title="My complaints"
+        count={filteredComplaints.length}
+        filters={
+          <>
+            <RequestSearch
+              label="Search complaints"
+              placeholder="Search subject or description"
+              value={searchText}
+              onChange={setSearchText}
+            />
+            <Select
+              aria-label="Complaint status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'all', label: 'All statuses' },
+                ...Object.entries(statusConfig).map(([value, cfg]) => ({ value, label: cfg.label })),
+              ]}
+            />
+            <Select aria-label="Filter complaint category" value={categoryFilter} onChange={setCategoryFilter}
+              options={[{ value: 'all', label: 'All categories' }, ...complaintCategories]} />
+            <Select aria-label="Filter complaint priority" value={priorityFilter} onChange={setPriorityFilter}
+              options={[{ value: 'all', label: 'All priorities' }, ...complaintPriorities]} />
+            <Button icon={<RefreshCw size={15} />} onClick={load} loading={loading}>
+              Refresh
+            </Button>
+          </>
+        }
+      >
+        <Table
+          rowKey="id"
+          loading={loading}
+          dataSource={filteredComplaints}
+          scroll={{ x: 900 }}
+          pagination={{ ...requestPagination, pageSize: 8 }}
+          locale={{ emptyText: 'No complaints match these filters.' }}
+          columns={[
+            {
+              title: 'Subject',
+              key: 'subject',
+              render: (_, row) => (
+                <>
+                  <Text strong>{row.subject}</Text>
+                  <div className="text-xs text-slate-500">#CMP-{row.id}</div>
+                </>
+              ),
+            },
+            {
+              title: 'Category',
+              key: 'category',
+              render: (_, row) => complaintCategories.find(c => c.value === row.category)?.label || row.category || '—',
+            },
+            {
+              title: 'Priority',
+              key: 'priority',
+              render: (_, row) => {
+                const cfg = complaintPriorities.find(p => p.value === row.priority);
+                return <Tag color={cfg?.color || 'default'}>{cfg?.label || row.priority || 'Medium'}</Tag>;
+              },
+            },
+            {
+              title: 'Reported on',
+              key: 'createdAt',
+              render: (_, row) => moment(row.createdAt).format('DD MMM YYYY'),
+            },
+            {
+              title: 'Status',
+              key: 'status',
+              render: (_, row) => {
+                const cfg = statusConfig[row.status];
+                return (
+                  <>
+                    <Tag color={cfg?.color || 'default'}>{cfg?.label || row.status}</Tag>
+                    {row.resolution && <div className="text-xs text-slate-600 mt-1">{row.resolution}</div>}
+                  </>
+                );
+              },
+            },
+            {
+              title: 'Photos',
+              key: 'photos',
+              render: (_, row) => <ComplaintPhotos role="student" complaint={row} />,
+            },
+          ]}
+          expandable={{
+            expandedRowRender: row => (
+              <div className="space-y-2">
+                <Paragraph style={{ marginBottom: 4 }}>{row.description}</Paragraph>
+                {row.AssignedTo && <Text type="secondary">Assigned to: {row.AssignedTo.userName}</Text>}
+                {row.resolved_date && (
+                  <div>
+                    <Text type="secondary">Resolved on {moment(row.resolved_date).format('DD MMM YYYY')}</Text>
+                  </div>
+                )}
+                {row.resolution && (
+                  <div>
+                    <Text strong>Official resolution: </Text>
+                    <Text>{row.resolution}</Text>
+                  </div>
+                )}
+              </div>
+            ),
+          }}
+        />
+      </RequestPanel>
+    </div>
+  );
+
+  return (
+    <StudentRequestPage title="Complaints"
+      description="Report a hostel issue and track the response."
+      tabs={[
+        { key: 'request', label: 'New request', children: requestForm },
+        { key: 'history', label: 'Request history', children: requestHistory },
+      ]}
+    />
+  );
+}

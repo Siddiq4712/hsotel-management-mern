@@ -1,12 +1,11 @@
+import { cornerRadius } from '../../theme/cornerRadius';
+import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  Table, Button, Space, Tag, Modal, Form,
-  Input, Select, Row, Col,
-  ConfigProvider, message, Segmented
-} from 'antd';
-import { Package, Tags, Plus, Search, Edit2, RefreshCw, UploadCloud, Download } from 'lucide-react';
+import { Table, Space, Tag, Modal, Form, Input, Select, Row, Col, ConfigProvider, message, Segmented } from 'antd';
+import { Plus } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import InventoryPageHeader, { inventoryTheme } from './InventoryPageHeader';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import * as XLSX from 'xlsx';
 import { downloadItemBulkImportTemplate, validateItemExcelImportHeaders, mapExcelRowToItem } from '../../utils/bulkImportUtils';
 
@@ -25,28 +24,7 @@ const T = {
   dangerBg:  '#FEF2F2',
   success:   '#16A34A',
   successBg: '#F0FDF4',
-  radius:    '24px',
   shadow:    '0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04)',
-};
-
-/* ─── Sub-components ─────────────────────────────────────────────── */
-const StatCard = ({ label, value, icon: Icon, accent, variant }) => {
-  const isDanger = variant === "danger";
-  return (
-    <div className="inventory-stat">
-      <div style={{
-        width: 44, height: 44, borderRadius: 10,
-        background: isDanger ? T.dangerBg : (accent ? T.accentBg : T.bg),
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>
-        <Icon size={20} color={isDanger ? T.danger : (accent ? T.accent : T.inkSoft)} />
-      </div>
-      <div>
-        <div style={{ fontSize: 22, fontWeight: 700, color: T.ink, lineHeight: 1.2 }}>{value}</div>
-        <div className="inventory-stat-label">{label}</div>
-      </div>
-    </div>
-  );
 };
 
 const FieldLabel = ({ children }) => (
@@ -202,18 +180,20 @@ const ItemManagement = () => {
 
   const itemColumns = [
     { 
-      title: <span style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft }}>Item</span>,
+      title: 'Item',
       dataIndex: 'name',
+      width: '22%',
       render: (t) => <span style={{ fontWeight: 600, color: T.ink }}>{t}</span>
     },
     { 
-      title: <span style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft }}>Category</span>,
+      title: 'Category',
       dataIndex: ['tbl_ItemCategory', 'name'], 
-      render: t => <Tag bordered={false} style={{ background: T.accentBg, color: T.accent, fontWeight: 600, borderRadius: 6 }}>{t || 'General'}</Tag> 
+      render: t => <Tag variant="filled" style={{ background: T.accentBg, color: T.accent, fontWeight: 600, borderRadius: cornerRadius.tag }}>{t || 'General'}</Tag>
     },
     {
       title: 'Unit',
       dataIndex: ['UOM', 'abbreviation'],
+      width: '9%',
       render: (unit, item) => unit || item.UOM?.name || '-',
     },
     {
@@ -226,21 +206,21 @@ const ItemManagement = () => {
       align: 'right',
       render: (_, record) => (
         <Space>
-          <Button icon={<Edit2 size={13}/>} onClick={() => { setEditingItem(record); form.setFieldsValue(record); setModalVisible(true); }}>Edit</Button>
+          <Button permissionAction="edit" onClick={() => { setEditingItem(record); form.setFieldsValue(record); setModalVisible(true); }}>Edit</Button>
         </Space>
       ),
     },
   ];
 
   const categoryColumns = [
-    { title: <span style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft }}>Category</span>, dataIndex: 'name', render: t => <span style={{ fontWeight: 600 }}>{t}</span> },
-    { title: <span style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft }}>Description</span>, dataIndex: 'description', render: d => <span style={{ color: T.inkSoft }}>{d || '-'}</span> },
+    { title: 'Category', dataIndex: 'name', render: t => <span style={{ fontWeight: 600 }}>{t}</span> },
+    { title: 'Description', dataIndex: 'description', render: d => <span style={{ color: T.inkMid }}>{d || '-'}</span> },
     {
         title: '',
         align: 'right',
         render: (_, record) => (
           <Space>
-            <Button icon={<Edit2 size={13}/>} onClick={() => { setEditingCategory(record); categoryForm.setFieldsValue(record); setCategoryModalVisible(true); }}>Edit</Button>
+            <Button permissionAction="edit" onClick={() => { setEditingCategory(record); categoryForm.setFieldsValue(record); setCategoryModalVisible(true); }}>Edit</Button>
           </Space>
         ),
       },
@@ -253,39 +233,32 @@ const ItemManagement = () => {
         {/* Page Header */}
         <InventoryPageHeader title="Items" description="Manage shared item names, categories, and units.">
             <input ref={fileInputRef} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={handleItemImportChange} />
-            <Button icon={<UploadCloud size={16}/>} onClick={triggerItemImport} loading={importingItems}>
+            <Button permissionAction="create" onClick={triggerItemImport} loading={importingItems}>
               {importingItems ? 'Importing...' : 'Import Excel'}
             </Button>
-            <Button icon={<Download size={16}/>} onClick={() => downloadItemBulkImportTemplate()}>
+            <Button onClick={() => downloadItemBulkImportTemplate()}>
               Download Template
             </Button>
-            <Button icon={<RefreshCw size={16}/>} onClick={fetchData}>Refresh</Button>
-            <Button type="primary" icon={<Plus size={16} />}
+            <Button onClick={fetchData}>Refresh</Button>
+            <Button permissionAction="create" type="primary" icon={<Plus size={16} />}
               onClick={() => activeTab === 'items' ? (() => { setEditingItem(null); form.resetFields(); setModalVisible(true); })() : (() => { setEditingCategory(null); categoryForm.resetFields(); setCategoryModalVisible(true); })()}
             >
               {activeTab === 'items' ? 'Add Item' : 'New Category'}
             </Button>
         </InventoryPageHeader>
 
-        <div className="space-y-6">
-          
-          {/* Stats Row */}
-          <div className="module-stat-grid inventory-master-stats">
-            <StatCard label="Total Items" value={items.length} icon={Package} accent />
-            <StatCard label="Categories" value={categories.length} icon={Tags} />
-          </div>
+        <div className="workspace-data-panel inventory-table">
+          <WorkspaceTableSummary entries={[["Total items", items.length], ["Categories", categories.length]]} />
 
           {/* Tab Switcher & Filter */}
-          <div className="inventory-panel inventory-toolbar">
-            <Segmented value={activeTab} onChange={setActiveTab} options={[
+          <div className="inventory-toolbar">
+            <Segmented aria-label="Items and categories" value={activeTab} onChange={setActiveTab} options={[
               { label: 'Items', value: 'items' }, { label: 'Categories', value: 'categories' },
             ]} />
-            <Input className="inventory-search" prefix={<Search size={16} />} placeholder="Search items or categories..."
+            <Input className="inventory-search" aria-label="Search items or categories" placeholder="Search items or categories..."
               value={searchText} onChange={e => setSearchText(e.target.value)} allowClear />
           </div>
 
-          {/* Table Container */}
-          <div className="inventory-panel inventory-table">
             <Table
               columns={activeTab === 'items' ? itemColumns : categoryColumns}
               dataSource={(activeTab === 'items' ? items : categories).filter(i => i.name.toLowerCase().includes(searchText.toLowerCase()))}
@@ -294,7 +267,6 @@ const ItemManagement = () => {
               pagination={{ defaultPageSize: 10, showSizeChanger: true }}
               scroll={{ x: 760 }}
             />
-          </div>
         </div>
 
         {/* Item Modal */}
@@ -302,7 +274,7 @@ const ItemManagement = () => {
           className="pm-modal"
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ width: 32, height: 32, borderRadius: 8, background: T.accentBg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ width: 32, height: 32, borderRadius: cornerRadius.control, background: T.accentBg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <Plus size={15} color={T.accent} />
               </div>
               <span style={{ fontSize: 15, fontWeight: 700 }}>{editingItem ? 'Edit Item' : 'Add Item'}</span>

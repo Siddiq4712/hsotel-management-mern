@@ -1,27 +1,38 @@
+import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
+import StudentRequestPage from './StudentRequestPage';
+import StudentApplicationDetails, { requestTimestamp } from './StudentApplicationDetails';
+import { RequestPanel, requestPagination } from '../common/RequestQueue';
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  Card, Table, Tag, Input, Button, Form,
-  message, Tabs, Space, Typography, ConfigProvider, theme,
-  Empty, Descriptions, QRCode
-} from 'antd';
+import { Table, Tag, Input, Form, message, Space, Typography, ConfigProvider, Empty, Modal, QRCode } from 'antd';
 import { 
   Send, Clock, CheckCircle, XCircle, AlertTriangle, 
-  QrCode, ClipboardList, MapPin, Calendar, RefreshCw
+  RefreshCw
 } from 'lucide-react';
 import { outpassAPI } from '../../services/api';
+import { fetchMyHostelWorkflowSettings } from '../../services/workflowSettingsClient';
+import { WorkflowStepsTags, pendingPreApprovalSummary } from '../common/WorkflowStageBadge';
 import moment from 'moment';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
+const combineDateAndTime = (date, time) => {
+  const [hours, minutes] = time.split(':').map(Number);
+  return date.clone().startOf('day').hours(hours).minutes(minutes);
+};
 
 const StudentOutpass = () => {
-  const [activeTab, setActiveTab] = useState('status');
+  const [activeTab, setActiveTab] = useState(null);
   const [currentOutpass, setCurrentOutpass] = useState(null);
   const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [selectedPass, setSelectedPass] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [submitLoading, setSubmitLoading] = useState(false);
   const [cancelLoading, setCancelLoading] = useState(false);
+  const [outpassRules, setOutpassRules] = useState(null);
   const [form] = Form.useForm();
+  const dates = Form.useWatch('dates', form);
+  const exitTime = Form.useWatch('exitTime', form);
+  const returnTime = Form.useWatch('returnTime', form);
 
   const fetchOutpasses = useCallback(async () => {
     setLoading(true);
@@ -41,17 +52,15 @@ const StudentOutpass = () => {
 
   useEffect(() => {
     fetchOutpasses();
+    fetchMyHostelWorkflowSettings().then(data => {
+      setOutpassRules(data?.configuration?.outpass || null);
+    });
   }, [fetchOutpasses]);
 
   const handleSubmit = async (values) => {
-    const { purpose, destination, duration } = values;
-    if (!duration || duration.length < 2) {
-      message.error('Please select both exit and expected return times');
-      return;
-    }
-
-    const from_date = duration[0].toDate();
-    const to_date = duration[1].toDate();
+    const { purpose, destination, dates, exitTime, returnTime } = values;
+    const from_date = combineDateAndTime(dates[0], exitTime);
+    const to_date = combineDateAndTime(dates[1], returnTime);
 
     if (from_date >= to_date) {
       message.error('Return time must be after exit time');
@@ -61,8 +70,8 @@ const StudentOutpass = () => {
     setSubmitLoading(true);
     try {
       await outpassAPI.createOutpass({
-        purpose,
-        destination,
+        purpose: purpose.trim(),
+        destination: destination.trim(),
         from_date: from_date.toISOString(),
         to_date: to_date.toISOString()
       });
@@ -114,79 +123,121 @@ const StudentOutpass = () => {
   const columns = [
     { title: 'Purpose', dataIndex: 'purpose', key: 'purpose', render: (val) => <Text strong>{val}</Text> },
     { title: 'Destination', dataIndex: 'destination', key: 'destination' },
-    { title: 'Exit Schedule', dataIndex: 'from_date', key: 'from_date', render: (d) => moment(d).format('lll') },
-    { title: 'Return Expectation', dataIndex: 'to_date', key: 'to_date', render: (d) => moment(d).format('lll') },
-    { title: 'Gate Exit Log', dataIndex: 'exit_time', key: 'exit_time', render: (d) => d ? moment(d).format('lll') : <Text type="secondary" className="italic text-xs">Not left</Text> },
-    { title: 'Gate Return Log', dataIndex: 'return_time', key: 'return_time', render: (d) => d ? moment(d).format('lll') : <Text type="secondary" className="italic text-xs">Not returned</Text> },
-    { title: 'Status', dataIndex: 'status', key: 'status', render: (s) => getStatusTag(s) }
+    { title: 'Planned exit', dataIndex: 'from_date', render: value => requestTimestamp(value) || '—' },
+    { title: 'Return by', dataIndex: 'to_date', render: value => requestTimestamp(value) || '—' },
+    { title: 'Actual exit', dataIndex: 'exit_time', render: value => requestTimestamp(value) || '—' },
+    { title: 'Actual return', dataIndex: 'return_time', render: value => requestTimestamp(value) || '—' },
+    { title: 'Status', dataIndex: 'status', render: getStatusTag },
+    { title: 'Details', key: 'details', render: (_, pass) => <Button onClick={() => setSelectedPass(pass)}>View details</Button> },
   ];
 
   return (
-    <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm, token: { colorPrimary: '#3b82f6', borderRadius: 16 } }}>
-      <div className="module-page bg-slate-50 min-h-screen p-8">
-        
-        {/* Header */}
-        <div className="module-page-header flex items-center justify-between mb-8">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-blue-600 rounded-2xl shadow-lg shadow-blue-100 text-white">
-              <QrCode size={24} />
-            </div>
-            <div>
-              <Title level={2} style={{ margin: 0, fontWeight: 700 }}>Gate Outpass Console</Title>
-              <Text type="secondary">Submit outpass permit requests and retrieve secure gate pass QR codes</Text>
-            </div>
-          </div>
-          <Button icon={<RefreshCw size={16} />} onClick={fetchOutpasses} loading={loading} className="h-11 rounded-xl flex items-center gap-2 border-slate-200">
-            Sync Logs
-          </Button>
-        </div>
-
-        <Card className="border-none shadow-sm rounded-3xl p-6 bg-white">
-          <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
+    <ConfigProvider>
+        <StudentRequestPage title="Gate Pass"
+          description="Request a gate pass or open your approved pass QR code."
+          actions={<Button icon={<RefreshCw size={16} />} onClick={fetchOutpasses} loading={loading}>Refresh</Button>}
+          activeTab={activeTab ?? (currentOutpass ? 'status' : 'request')}
+          onTabChange={setActiveTab}
+          tabs={[
+            { key: 'request', label: 'New request', children: (
+                <RequestPanel title="New gate pass request" padded>
+                  {currentOutpass ? (
+                    <div className="p-4 bg-amber-50 rounded-control border border-amber-100 flex gap-3 text-amber-800">
+                      <AlertTriangle size={20} className="shrink-0 mt-0.5" />
+                      <div>
+                        <Text strong className="block">You already have an active request</Text>
+                        <Text>Wait until the current pass is completed or cancel a pending request.</Text>
+                        <div className="mt-3">
+                          <Button onClick={() => setActiveTab('status')}>View current pass</Button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <Form className="student-request-form" form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
+                      <div className="grid gap-x-4 sm:grid-cols-2">
+                        <Form.Item name="purpose" label="Purpose of visit" rules={[{ required: true, whitespace: true, message: 'Please specify the purpose of the visit' }]}>
+                          <Input placeholder="e.g. Weekend home visit" />
+                        </Form.Item>
+                        <Form.Item name="destination" label="Destination" rules={[{ required: true, whitespace: true, message: 'Please specify destination' }]}>
+                          <Input placeholder="e.g. Madurai" />
+                        </Form.Item>
+                      </div>
+                      <Form.Item name="dates" label="Visit dates" rules={[{ required: true, message: 'Select visit dates' }]}>
+                        <DatePicker.RangePicker className="w-full" disabledDate={date => date.isBefore(moment(), 'day')} />
+                      </Form.Item>
+                      <div className="grid gap-x-4 sm:grid-cols-2">
+                        <Form.Item name="exitTime" label="Exit time" rules={[{ required: true }]}><Input type="time" /></Form.Item>
+                        <Form.Item name="returnTime" label="Return time" rules={[{ required: true }]}><Input type="time" /></Form.Item>
+                      </div>
+                      {dates?.[0] && dates?.[1] && exitTime && returnTime && (
+                        <dl className="student-metrics mb-4">
+                          <div className="student-panel student-metric">
+                            <dt>Planned exit</dt><dd>{requestTimestamp(combineDateAndTime(dates[0], exitTime))}</dd>
+                          </div>
+                          <div className="student-panel student-metric">
+                            <dt>Expected return</dt><dd>{requestTimestamp(combineDateAndTime(dates[1], returnTime))}</dd>
+                          </div>
+                        </dl>
+                      )}
+                      <Space wrap>
+                        <Button permissionAction="create" type="primary" htmlType="submit" loading={submitLoading} disabled={loading}>Submit request</Button>
+                        <Button disabled={submitLoading} onClick={() => form.resetFields()}>Reset</Button>
+                      </Space>
+                      {outpassRules && (
+                        <div className="mt-4 text-xs text-slate-600 space-y-1">
+                          {(outpassRules.require_parent_approval || outpassRules.require_tutor_approval) && (
+                            <div>Approvals needed: {[outpassRules.require_parent_approval && 'Parent', outpassRules.require_tutor_approval && 'Tutor', 'Warden'].filter(Boolean).join(' · ')}</div>
+                          )}
+                          {outpassRules.curfew_enabled && (
+                            <div>Curfew hours: Exit {outpassRules.allowed_exit_from}–{outpassRules.allowed_exit_to}, same-day return by {outpassRules.curfew_return_by}</div>
+                          )}
+                        </div>
+                      )}
+                    </Form>
+                  )}
+                </RequestPanel>
+            ) },
+            {
+              key: 'history',
+              label: 'Request history',
+              children: (
+                <RequestPanel title="Gate pass history" count={history.length}>
+                  <Table columns={columns} dataSource={history} rowKey="id" loading={loading}
+                    scroll={{ x: 970 }} pagination={requestPagination} />
+                </RequestPanel>
+              ),
+            },
             {
               key: 'status',
-              label: 'Active Outpass & QR Code',
+              label: 'Current pass',
               children: (
-                <div className="py-4">
+                <RequestPanel title="Current gate pass" padded>
                   {currentOutpass ? (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
                       
                       {/* Left: Outpass Info */}
                       <div className="space-y-6">
-                        <div className="p-6 bg-slate-50 rounded-2xl border border-slate-100 space-y-4">
+                        <div className="p-6 bg-slate-50 rounded-surface border border-slate-100 space-y-4">
                           <div className="flex justify-between items-center pb-3 border-b border-slate-200/60">
                             <Text className="text-slate-500 font-semibold uppercase text-xs tracking-wider">Outpass Details</Text>
                             {getStatusTag(currentOutpass.status)}
                           </div>
                           
-                          <Descriptions column={1} size="small" bordered={false}>
-                            <Descriptions.Item label={<Text type="secondary" className="flex items-center gap-1.5"><ClipboardList size={14}/> Purpose</Text>}>
-                              <Text strong className="text-slate-800">{currentOutpass.purpose}</Text>
-                            </Descriptions.Item>
-                            <Descriptions.Item label={<Text type="secondary" className="flex items-center gap-1.5"><MapPin size={14}/> Destination</Text>}>
-                              <Text strong className="text-slate-800">{currentOutpass.destination}</Text>
-                            </Descriptions.Item>
-                            <Descriptions.Item label={<Text type="secondary" className="flex items-center gap-1.5"><Calendar size={14}/> Schedule Exit</Text>}>
-                              <Text className="text-slate-700">{moment(currentOutpass.from_date).format('lll')}</Text>
-                            </Descriptions.Item>
-                            <Descriptions.Item label={<Text type="secondary" className="flex items-center gap-1.5"><Calendar size={14}/> Expected Return</Text>}>
-                              <Text className="text-slate-700">{moment(currentOutpass.to_date).format('lll')}</Text>
-                            </Descriptions.Item>
-                          </Descriptions>
+                          <StudentApplicationDetails kind="gatepass" row={{ ...currentOutpass, Approver: history.find(pass => pass.id === currentOutpass.id)?.Approver }} />
                         </div>
 
                         {currentOutpass.status === 'pending' && (
-                          <Button danger type="primary" onClick={handleCancel} loading={cancelLoading} className="h-12 w-full rounded-xl font-bold flex items-center justify-center gap-2">
+                          <Button permissionAction="delete" danger type="primary" onClick={handleCancel} loading={cancelLoading} className="h-12 w-full rounded-control font-bold flex items-center justify-center gap-2">
                             <XCircle size={16} /> Cancel Outpass Request
                           </Button>
                         )}
                       </div>
 
                       {/* Right: QR Code Visualizer */}
-                      <div className="flex flex-col items-center justify-center p-8 bg-slate-50 border border-slate-100 rounded-3xl">
+                      <div className="flex flex-col items-center justify-center p-3 sm:p-8 bg-slate-50 border border-slate-100 rounded-surface">
                         {(currentOutpass.status === 'approved' || currentOutpass.status === 'outside') && currentOutpass.qr_token ? (
                           <div className="text-center space-y-4">
-                            <div className="p-4 bg-white rounded-2xl shadow-sm border border-slate-200 w-fit mx-auto">
+                            <div className="p-4 bg-white rounded-surface shadow-sm border border-slate-200 w-fit mx-auto">
                               <QRCode value={currentOutpass.qr_token} size={180} />
                             </div>
                             <Text strong className="text-blue-600 block">Outpass Token Ready</Text>
@@ -198,10 +249,19 @@ const StudentOutpass = () => {
                         ) : (
                           <div className="text-center p-6 space-y-3">
                             <Clock size={48} className="text-amber-500 mx-auto" />
-                            <Text strong className="text-slate-700 block">Awaiting Warden Authorization</Text>
-                            <Text className="text-slate-400 text-xs max-w-sm block">
-                              Your permit QR code will be generated dynamically once the warden approves this request.
+                            <Text strong className="text-slate-700 block">
+                              {currentOutpass.qr_available_at ? 'QR Pass Scheduled' : 'Awaiting Authorization'}
                             </Text>
+                            <Text className="text-slate-400 text-xs max-w-sm block">
+                              {currentOutpass.qr_available_at
+                                ? `Approved! Your QR code will appear after ${requestTimestamp(currentOutpass.qr_available_at)}.`
+                                : pendingPreApprovalSummary(currentOutpass).length > 0
+                                  ? `Awaiting ${pendingPreApprovalSummary(currentOutpass).join(' and ').toLowerCase()} approval before warden finalization.`
+                                  : currentOutpass.Hostel?.parent_approval_required && !currentOutpass.ParentDecision
+                                    ? 'Your linked parent must give consent before the warden can approve this request.'
+                                    : 'Your QR pass will be available after warden approval.'}
+                            </Text>
+                            <WorkflowStepsTags steps={currentOutpass.ApprovalSteps} />
                           </div>
                         )}
                       </div>
@@ -211,71 +271,26 @@ const StudentOutpass = () => {
                     <Empty description={
                       <div className="text-center space-y-2">
                         <Text type="secondary">No active outpass permits found.</Text>
-                        <Button type="primary" onClick={() => setActiveTab('request')} className="bg-blue-600 hover:bg-blue-700 h-10 rounded-xl block mx-auto mt-4">
+                        <Button permissionAction="create" type="primary" onClick={() => setActiveTab('request')} className="bg-blue-600 hover:bg-blue-700 h-10 rounded-control block mx-auto mt-4">
                           Create Outpass Request
                         </Button>
                       </div>
                     } />
                   )}
-                </div>
-              )
-            },
-            {
-              key: 'request',
-              label: 'New Permit Request',
-              children: (
-                <div className="max-w-2xl mx-auto py-6">
-                  {currentOutpass ? (
-                    <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100 flex gap-3 text-amber-800">
-                      <AlertTriangle size={20} className="shrink-0 mt-0.5" />
-                      <div>
-                        <Text strong className="text-amber-900 block">Active Request Limit Exceeded</Text>
-                        <Text className="text-xs">
-                          You cannot create a new outpass request while you have a pending or active outpass. 
-                          Please wait until your current outpass is completed or cancel the pending one.
-                        </Text>
-                      </div>
-                    </div>
-                  ) : (
-                    <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
-                      <Form.Item name="purpose" label={<Text strong>Purpose of Leaving</Text>} rules={[{ required: true, message: 'Please specify leaving purpose' }]}>
-                        <Input placeholder="e.g. Weekend home visit, medical checkout" className="h-11 rounded-xl" />
-                      </Form.Item>
-                      
-                      <Form.Item name="destination" label={<Text strong>Destination Place</Text>} rules={[{ required: true, message: 'Please specify destination' }]}>
-                        <Input placeholder="e.g. Madurai, Salem" className="h-11 rounded-xl" />
-                      </Form.Item>
-
-                      <Form.Item name="duration" label={<Text strong>Outpass Date & Time Range</Text>} rules={[{ required: true, message: 'Select permit range' }]}>
-                        <DatePicker.RangePicker showTime format="YYYY-MM-DD HH:mm" className="h-11 w-full rounded-xl" />
-                      </Form.Item>
-
-                      <Button type="primary" htmlType="submit" loading={submitLoading} className="bg-blue-600 hover:bg-blue-700 h-12 w-full rounded-xl font-bold mt-4">
-                        Submit Permit Request
-                      </Button>
-                    </Form>
-                  )}
-                </div>
-              )
-            },
-            {
-              key: 'history',
-              label: 'Outpass History',
-              children: (
-                <Table 
-                  columns={columns} 
-                  dataSource={history} 
-                  rowKey="id" 
-                  loading={loading}
-                  pagination={{ pageSize: 10 }}
-                  className="mt-4"
-                />
+                </RequestPanel>
               )
             }
-          ]} />
-        </Card>
+          ]}>
+          <Modal title={selectedPass ? `Gate pass · GP-${selectedPass.id}` : 'Gate pass'}
+            open={!!selectedPass} onCancel={() => setSelectedPass(null)} footer={null} width={680}>
+            {selectedPass && <>
+              <StudentApplicationDetails kind="gatepass" row={selectedPass} />
+              {['approved', 'outside'].includes(selectedPass.status) && selectedPass.qr_token &&
+                <QRCode value={selectedPass.qr_token} size={180} />}
+            </>}
+          </Modal>
+        </StudentRequestPage>
 
-      </div>
     </ConfigProvider>
   );
 };

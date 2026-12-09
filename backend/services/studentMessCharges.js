@@ -1,23 +1,32 @@
 import { Op } from 'sequelize';
 import { Attendance, GPSAttendance, StudentFee, MessBill, FoodOrder } from '../models/index.js';
 import moment from 'moment';
-import { getMessCalculation } from './messCalculation.js';
+import { assertBillingDetails, getMessCalculation } from './messCalculation.js';
 import { getHistoricalBilling } from '../utils/historicalBilling.js';
 
 export async function studentMessCharges(user, month, year) {
   const historical = await getHistoricalBilling(user.hostel_id, month, year);
   if (historical) {
-    const row = historical.rows.find(r => String(r.studentId) === String(user.userId) || String(r.regNo) === String(user.roll_number));
+    const row = historical.rows.find(r => String(r.studentId) === String(user.userId))
+      || (user.roll_number && historical.rows.find(r => String(r.regNo) === String(user.roll_number)));
+    const flatFees = row ? [
+      { fee_type: 'additional', amount: Number(row.additionalAmount || 0) },
+      { fee_type: 'bed_charge', amount: Number(row.bedCharges || 0) },
+      { fee_type: 'newspaper', amount: Number(row.hinduIndianExpress || 0) },
+      { fee_type: 'bill_rounding_adjustment', amount: Number(row.roundingUp || 0) }
+    ].filter(fee => fee.amount !== 0) : [];
     return { historical: true, dailyCharges: [], monthlySummary: {
       monthlyCalculatedDailyRate: historical.daily.dailyRate, studentTotalManDaysForMonth: row?.messDays || 0,
       baseDays: null, approvedReductionDays: null, historicalMessAmount: row?.messAmount || 0,
-      historicalFinalAmount: row?.finalAmount || 0, flatFees: [], message: 'Historical monthly statement; daily attendance is not available.' } };
+      historicalFinalAmount: row?.finalAmount || 0, totalMonthlySpecialFoodCost: 0, flatFees,
+      message: 'Historical monthly statement; daily attendance is not available.' } };
   }
   const bill = await MessBill.findOne({ where: { student_id: user.userId, hostel_id: user.hostel_id, month, year } });
   if (bill && !bill.billing_breakdown) return { legacyFinalized:true, dailyCharges:[], monthlySummary:{
     monthlyCalculatedDailyRate:0,studentTotalManDaysForMonth:0,baseDays:null,approvedReductionDays:null,
     historicalFinalAmount:Number(bill.amount),flatFees:[],message:'Existing finalized bill preserved; daily breakdown is not reconstructed.' } };
   const calculation = await getMessCalculation(user.hostel_id, month, year);
+  assertBillingDetails(calculation, 'Historical monthly attendance is available, but student charges require reconciliation. A daily charge breakdown cannot be derived from monthly totals.');
   const { billing } = calculation;
   const [attendance, gps, fees] = await Promise.all([
     Attendance.findAll({ where: { student_id: user.userId, hostel_id: user.hostel_id, is_monthly: false, date: { [Op.between]: [billing.start, billing.end] } }, raw: true }),

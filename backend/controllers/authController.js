@@ -1,28 +1,18 @@
+import { normalizeRole as resolveUserRole } from '../../shared/roles.js';
 import bcrypt from 'bcryptjs';
+import { passwordError, secretHash } from '../services/passwordSecurity.js';
+import { admitWithBirthPassword, linkVerifiedParent } from '../services/imsAdmission.js';
+import { normalizeRoll } from '../services/imsStudentRecords.js';
 import jwt from 'jsonwebtoken';
 import passport from 'passport';
 import { User, Hostel, Role } from '../models/index.js'; // Ensure the .js extension
+import { issueSessionToken, matchesCredentialBinding } from '../services/sessionTokens.js';
+import { consumeGoogleLoginCode, isGoogleLoginValue, issueGoogleLoginCode, prepareGoogleLogin } from '../services/googleLogin.js';
+import { getActiveGuestStay, isMobileOnlyRole } from '../services/mobileAccess.js';
+import { authenticateParentByPhone } from '../services/parentPhoneLogin.js';
 
 import { Op, fn, col, where } from 'sequelize'; // Ensure these are imported
-import sequelize from '../config/database.js'; // Ensure your sequelize instance is imported
 
-// Helper to normalize roles for the frontend
-const resolveUserRole = (roleValue) => {
-  if (!roleValue) return null;
-  const raw = String(roleValue).trim().toLowerCase();
-  const roleMap = {
-    admin: 'admin',
-    administrator: 'admin',
-    warden: 'warden',
-    student: 'student',
-    lapc: 'student', // Mapping lapc to student role for dashboard logic
-    mess: 'mess',
-    messstaff: 'mess',
-    parent: 'parent',
-    security: 'security'
-  };
-  return roleMap[raw] || raw;
-};
 
 const getResolvedRoleForUser = async (user) => {
   const fromRelation = resolveUserRole(user?.role?.roleName);
@@ -41,8 +31,31 @@ const getResolvedRoleForUser = async (user) => {
   return null;
 };
 
+const activationTokenFor = user => jwt.sign({
+  purpose: 'student-password-setup', subjectId: user.userId, credential: secretHash(user.password)
+}, process.env.JWT_SECRET, { expiresIn: '10m' });
+
+async function sendLogin(res, user, expiresIn, mobile = false) {
+  const role = await getResolvedRoleForUser(user);
+  if (!role) return res.status(403).json({ message: 'Invalid role assigned to this account.' });
+  if (isMobileOnlyRole(role) && !mobile) {
+    return res.status(403).json({ message: 'Sign in with your password in the NEC Hostel mobile app.' });
+  }
+  if (role === 'guest' && !await getActiveGuestStay(user.userId, user.hostel_id)) {
+    return res.status(403).json({ message: 'Your guest stay is not active. Contact your warden.' });
+  }
+  const hostel = user.Hostel ?? (user.hostel_id ? await Hostel.findByPk(user.hostel_id, { attributes: ['id', 'name'] }) : null);
+  const token = issueSessionToken(user, role, expiresIn, mobile);
+  return res.json({ success: true, token, user: {
+    id: user.userId, username: user.userName, role, roleId: user.roleId,
+    resident_type: user.resident_type, hostel_id: user.hostel_id, hostel,
+    email: user.userMail, profile_picture: user.profile_picture
+  } });
+}
+
 export const login = async (req, res) => {
   try {
+    const mobile = req.path === '/mobile/login';
     // Accept both field names (React sends userName, some calls may send username)
     const rawIdentifier =
       req.body.username ||
@@ -54,65 +67,96 @@ export const login = async (req, res) => {
     const identifier = rawIdentifier ? String(rawIdentifier).trim() : '';
     const identifierLower = identifier.toLowerCase();
     const { password } = req.body;
-    if (!identifier || !password) {
+    if (!identifier || identifier.length > 255 || typeof password !== 'string' || !password) {
       return res.status(400).json({ message: 'Username/Roll number and password are required' });
     }
 
     // FIND USER: Logic to match 'ramk' with 'RAMK J' or '2312063'
-    const user = await User.findOne({
-      where: {
-        [Op.or]: [
-          where(fn('LOWER', col('User.username')), identifierLower),
-          where(fn('LOWER', col('User.roll_number')), identifierLower),
-          where(fn('LOWER', col('User.email')), identifierLower)
-        ]
-      },
-      include: [
-        { model: Hostel, attributes: ['id', 'name'], required: false },
-        { model: Role, as: 'role', attributes: ['roleName'], required: false }
+    const include = [
+      { model: Hostel, attributes: ['id', 'name'], required: false },
+      { model: Role, as: 'role', attributes: ['roleName'], required: false }
+    ];
+    let user = await User.findOne({ where: { roll_number: identifier }, include });
+    if (!user) user = await User.findOne({ where: {
+      [Op.and]: [
+        where(fn('COALESCE', fn('LOWER', col('role.roleName')), ''), { [Op.ne]: 'guest' }),
+        where(col('PhoneLoginAccount.parent_id'), { [Op.is]: null })
+      ],
+      [Op.or]: [
+        where(fn('LOWER', col('User.username')), identifierLower),
+        where(fn('LOWER', col('User.email')), identifierLower)
       ]
-    });
+    }, include: [...include, { association: 'PhoneLoginAccount', attributes: [], required: false }] });
 
-    if (!user) {
-      console.error(`Login Failed: No record found for "${identifier}" in tbl_users`);
-      return res.status(400).json({ message: 'User not found. Try your Roll Number.' });
-    }
+    if (!user) user = await admitWithBirthPassword(identifier, password);
 
     // 3. Verify Password
-    const isMatch = await bcrypt.compare(password, user.password);
+    const isMatch = user && await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      return res.status(400).json({ message: 'Invalid password' });
+      const message = mobile
+        ? 'Incorrect username, roll number, or password.'
+        : 'Sign-in details could not be verified. New students must be approved by their tutor.';
+      return res.status(400).json({ message });
+    }
+    if (user.status === false) {
+      return res.status(403).json({ message: 'This account is inactive' });
     }
 
-    // 4. Resolve Role Name
-    // Your SQL column is 'role' (int), but model maps it to 'roleId'
-    const resolvedRole = await getResolvedRoleForUser(user);
-    if (!resolvedRole) {
-      return res.status(403).json({ message: 'Invalid role assigned to this account.' });
+    if (isMobileOnlyRole(await getResolvedRoleForUser(user)) && !mobile) {
+      return res.status(403).json({ message: 'Sign in with your password in the NEC Hostel mobile app.' });
     }
 
-    // 5. Generate Token
-    const token = jwt.sign(
-      { userId: user.userId, role: resolvedRole, hostelId: user.hostel_id },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h' }
-    );
-
-    res.json({
-      success: true,
-      token,
-      user: {
-        id: user.userId,
-        username: user.userName,
-        role: resolvedRole,
-        roleId: user.roleId,
-        hostel_id: user.hostel_id,
-        hostel: user.Hostel
+    if (user.must_change_password) {
+      if (normalizeRoll(user.roll_number) !== normalizeRoll(identifier)) {
+        return res.status(400).json({ message: 'Use your roll number to complete password setup.' });
       }
-    });
+      return res.json({ success: true, activationToken: activationTokenFor(user) });
+    }
+
+    return await sendLogin(res, user, undefined, mobile);
   } catch (error) {
     console.error('CRITICAL LOGIN ERROR:', error);
     res.status(500).json({ message: 'Server error' });
+  }
+};
+
+export const parentPhoneLogin = async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const parent = await authenticateParentByPhone(req.body.parentPhone, req.body.studentDob);
+    if (!parent) {
+      return res.status(400).json({ message: 'Sign-in details could not be verified. Check the registered mobile number and student date of birth.' });
+    }
+    return await sendLogin(res, parent, undefined, req.path === '/mobile/login');
+  } catch (error) {
+    console.error('Parent mobile sign-in failed:', error.name);
+    return res.status(500).json({ message: 'Parent sign-in is temporarily unavailable.' });
+  }
+};
+
+export const completeStudentActivation = async (req, res) => {
+  const { activationToken, newPassword, confirmPassword } = req.body;
+  const invalid = () => res.status(401).json({ message: 'Password setup expired. Sign in again.' });
+  const validation = passwordError(newPassword, confirmPassword);
+  if (validation) return res.status(400).json({ message: validation });
+  let claims;
+  try { claims = jwt.verify(activationToken, process.env.JWT_SECRET); } catch { return invalid(); }
+  if (claims.purpose !== 'student-password-setup' || !Number.isSafeInteger(claims.subjectId)) return invalid();
+
+  try {
+    const user = await User.findByPk(claims.subjectId);
+    if (!user?.status || !user.must_change_password || claims.credential !== secretHash(user.password)) return invalid();
+    if (await bcrypt.compare(newPassword, user.password)) return res.status(400).json({ message: 'Choose a password different from your temporary password.' });
+    const password = await bcrypt.hash(newPassword, 10);
+    const [updated] = await User.update({
+      password, must_change_password: false
+    }, { where: { userId: user.userId, status: true, must_change_password: true, password: user.password } });
+    if (!updated) return invalid();
+    user.password = password;
+    return await sendLogin(res, user);
+  } catch (error) {
+    console.error('Student password setup failed:', error.name);
+    return res.status(500).json({ message: 'Unable to set your password. Try again.' });
   }
 };
 
@@ -142,58 +186,69 @@ export const getProfile = async (req, res) => {
   }
 };
 
+export const googlePrepare = (_req, res) => res.set('Cache-Control', 'no-store').json(prepareGoogleLogin());
+
 export const googleAuth = (req, res, next) => {
-  // This will redirect to Google
+  const { challenge, client } = req.query;
+  if (!isGoogleLoginValue(challenge)) return res.status(400).json({ message: 'Restart Google sign-in from the app.' });
+  req.session.googleLogin = { challenge, mobile: client === 'mobile' };
   passport.authenticate('google', {
     scope: ['profile', 'email']
   })(req, res, next);
 };
 
 export const googleCallback = (req, res, next) => {
+  const flow = req.session.googleLogin;
+  const frontend = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
+  const callback = flow?.mobile ? 'hostelapp://auth/callback' : `${frontend}/auth/callback`;
+  const failure = flow?.mobile ? callback : `${frontend}/login`;
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  if (!flow) return res.redirect(`${failure}?error=access_denied`);
   passport.authenticate('google', {
-    failureRedirect: `${process.env.FRONTEND_URL || 'http://localhost:3000'}/login?error=access_denied`,
     session: false
-  }, async (err, user, info) => {
-    if (err || !user) {
-      return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:3000'}/login?error=not_registered`);
+  }, async (err, user) => {
+    delete req.session.googleLogin;
+    if (err || !user?.status) return res.redirect(`${failure}?error=not_registered`);
+    try {
+      const code = await issueGoogleLoginCode(user, flow.challenge);
+      return res.redirect(`${callback}${flow.mobile ? '?' : '#'}code=${code}`);
+    } catch (error) {
+      console.error('Google sign-in handoff failed:', error.name);
+      return res.redirect(`${failure}?error=access_denied`);
     }
-
-    // Generate JWT
-    const token = jwt.sign(
-      {
-        userId: user.userId,
-        email: user.userMail
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '30d' }
-    );
-
-    // Prepare user data to send to frontend
-    const resolvedRole = await getResolvedRoleForUser(user);
-    if (!resolvedRole) {
-      return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:3000'}/login?error=invalid_role`);
-    }
-
-    const userData = {
-      id: user.userId,
-      email: user.userMail,
-      username: user.userName,
-      first_name: user.first_name,
-      last_name: user.last_name,
-      role: resolvedRole,
-      hostel_id: user.hostel_id,
-      profile_picture: user.profile_picture || user.dataValues.profile_picture
-    };
-
-    // Redirect with token and user data
-    const redirectUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/auth/callback?token=${token}&user=${encodeURIComponent(JSON.stringify(userData))}`;
-    res.redirect(redirectUrl);
   })(req, res, next);
+};
+
+export const googleExchange = async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const invalid = () => res.status(401).json({ message: 'Google sign-in expired. Start sign-in again.' });
+  try {
+    const grant = await consumeGoogleLoginCode(req.body?.code, req.body?.verifier);
+    if (!grant) return invalid();
+    const user = await User.findByPk(grant.user_id);
+    if (!user?.status || !matchesCredentialBinding(user, grant.credential)) return invalid();
+    const role = await getResolvedRoleForUser(user);
+    if (isMobileOnlyRole(role)) return res.status(403).json({ message: 'Sign in with your password in the NEC Hostel mobile app.' });
+    if (user.must_change_password) return res.json({ success: true, activationToken: activationTokenFor(user) });
+    if (role === 'parent' && user.verified_email) {
+      await linkVerifiedParent(user.userId, user.verified_email)
+        .catch(error => console.warn('IMS parent link unavailable:', error.name));
+    }
+    return await sendLogin(res, user, process.env.JWT_EXPIRES_IN || '30d');
+  } catch (error) {
+    console.error('Google sign-in exchange failed:', error.name);
+    return res.status(500).json({ message: 'Unable to finish Google sign-in.' });
+  }
 };
 
 export const changePassword = async (req, res) => {
   try {
-    const { oldPassword, newPassword } = req.body;
+    const { oldPassword, newPassword, confirmPassword } = req.body;
+    const validationError = passwordError(newPassword, confirmPassword);
+    if (validationError || typeof oldPassword !== 'string' || !oldPassword) {
+      return res.status(400).json({ message: validationError || 'Current password is required.' });
+    }
+    if (oldPassword === newPassword) return res.status(400).json({ message: 'Choose a password different from your current password.' });
     const userId = req.user.userId;
 
     // Get the user with their current password
@@ -205,7 +260,7 @@ export const changePassword = async (req, res) => {
     // Verify the old password
     const isMatch = await bcrypt.compare(oldPassword, user.password);
     if (!isMatch) {
-      return res.status(401).json({ message: 'Current password is incorrect' });
+      return res.status(400).json({ message: 'Current password is incorrect' });
     }
 
     // Hash the new password
@@ -213,9 +268,13 @@ export const changePassword = async (req, res) => {
     const hashedPassword = await bcrypt.hash(newPassword, salt);
 
     // Update the user's password
-    await user.update({ password: hashedPassword });
+    const [updated] = await User.update({ password: hashedPassword, must_change_password: false }, {
+      where: { userId, status: true, password: user.password }
+    });
+    if (!updated) return res.status(409).json({ message: 'Password changed during this request. Please try again.' });
 
-    res.json({ message: 'Password updated successfully' });
+    user.password = hashedPassword;
+    res.json({ message: 'Password updated successfully', token: issueSessionToken(user, req.user.role, undefined, req.mobileSession) });
   } catch (error) {
     console.error('Change password error:', error);
     res.status(500).json({ message: 'Server error' });

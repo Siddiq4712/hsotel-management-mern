@@ -1,6 +1,8 @@
+import { normalizeRole } from '../../shared/roles.js';
 import { inventoryScope } from '../services/inventoryScope.js';
 import express from 'express';
 import { Op } from 'sequelize';
+import { inventoryOwnedWhere, messInventoryContext } from '../services/inventoryScope.js';
 import { auth } from '../middleware/auth.js';
 import { resolvedMeals } from '../services/weeklyMenuPlanning.js';
 import { today as menuToday } from '../utils/weeklyMenu.js';
@@ -15,7 +17,7 @@ router.use(auth);
 
 const dateOnly = (date = new Date()) => date.toISOString().slice(0, 10);
 const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
-const roleOf = (user) => user.role === 'lapc' ? 'student' : user.role;
+const roleOf = (user) => normalizeRole(user.role);
 const CHAT_OPTIONS = {
   student: ['Apply outpass', 'Apply leave', 'My room', 'My fees', 'Raise complaint', 'Food order'],
   parent: ['Student details', 'Room details', 'Leave status', 'Fee status', 'Notices'],
@@ -269,13 +271,14 @@ async function menuText(hostelId, message) {
   if (tomorrow) requestedDate.setDate(requestedDate.getDate() + 1);
   const menuDate = new Date(`${menuToday()}T12:00:00Z`);
   if (tomorrow) menuDate.setUTCDate(menuDate.getUTCDate() + 1);
-  const weeklyMeals = await resolvedMeals(hostelId, dateOnly(menuDate));
+  const scope = await messInventoryContext({ user: { hostel_id: hostelId } });
+  const weeklyMeals = await resolvedMeals({ ...scope, hostel_id: scope.primary_hostel_id }, dateOnly(menuDate));
   if (weeklyMeals.some(item => item.plan_id || item.configured)) {
     const visible = weeklyMeals.filter(item => item.configured && (!meal || item.slot.category === meal));
     if (!visible.length) return `No ${meal || 'meal'} is planned for ${dateOnly(menuDate)}.`;
     return `🍛 **${tomorrow ? "Tomorrow's" : "Today's"} Menu**\n${visible.map(item => `• ${item.slot.label} (${item.slot.time}): ${item.status === 'skipped' ? 'Meal skipped' : item.dishes}`).join('\n')}`;
   }
-  const where = { hostel_id: hostelId, scheduled_date: dateOnly(requestedDate), status: { [Op.ne]: 'cancelled' } };
+  const where = { ...inventoryOwnedWhere(scope), scheduled_date: dateOnly(requestedDate), status: { [Op.ne]: 'cancelled' } };
   if (meal) where.meal_time = meal;
   const schedules = await MenuSchedule.findAll({ where, include: [Menu], order: [['meal_time', 'ASC']] });
   if (!schedules.length) return `🍛 No ${tomorrow ? "tomorrow's" : "today's"}${meal ? ` ${meal}` : ''} menu has been scheduled yet.`;

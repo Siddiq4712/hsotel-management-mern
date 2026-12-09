@@ -1,10 +1,15 @@
 import { Op } from 'sequelize';
 import { Inventory, InventoryHostel } from '../models/inventory.js';
-import { InventoryBillingPolicy, InventoryMealEntry } from '../models/inventoryBilling.js';
+import { InventoryBillingPolicy, InventoryMealEntry, MonthlyConsumption } from '../models/inventoryBilling.js';
 import { DailyConsumption, MessDailyExpense, MessBillingSnapshot, MessBill } from '../models/index.js';
 
 export const schoolToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 export const policyError = (message, status = 409) => Object.assign(new Error(message), { status });
+
+export function inventoryFinancialWhere(inventoryId, hostelIds, shared = false) {
+  const hostelEntries = { hostel_id: { [Op.in]: hostelIds }, inventory_id: { [Op.or]: [inventoryId, null] } };
+  return shared ? { [Op.or]: [hostelEntries, { hostel_id: null, inventory_id: inventoryId }] } : hostelEntries;
+}
 export function datePeriod(date = schoolToday()) {
   const text = typeof date === 'string' ? date.slice(0, 10) : new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(text)) || new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) !== text) throw policyError('Choose a valid date.', 400);
@@ -39,11 +44,22 @@ export async function assertBillingOpen(policy, date, transaction) {
   if (await MessBillingSnapshot.findOne(options) || await MessBill.findOne(options)) throw policyError('This billing period is finalized. Use a controlled adjustment instead of changing its consumption or expenses.');
 }
 export async function consumptionPolicy(hostelId, date, transaction) {
-  const policy = await hostelPolicy(hostelId, date, transaction);
+  if (hostelId && typeof hostelId === 'object' && hostelId.inventory_id && !hostelId.hostel_id) {
+    const policy = await inventoryPolicy(hostelId.inventory_id, date, transaction);
+    if (policy.mode !== 'shared') throw policyError('Choose the hostel for this consumption or expense.');
+    if (datePeriod(date).date > schoolToday()) throw policyError('Shared inventory consumption and expenses can only be recorded on or before today.', 400);
+    await Inventory.findByPk(policy.inventory_id, { transaction, lock: transaction.LOCK.UPDATE });
+    const locked = await inventoryPolicy(policy.inventory_id, date, transaction);
+    if (locked.mode !== 'shared') throw policyError('The billing policy changed. Refresh and try again.');
+    await assertBillingOpen(locked, date, transaction);
+    return locked;
+  }
+  const resolvedHostelId = typeof hostelId === 'object' ? hostelId.hostel_id : hostelId;
+  const policy = await hostelPolicy(resolvedHostelId, date, transaction);
   if (policy.mode === 'shared') {
     if (datePeriod(date).date > schoolToday()) throw policyError('Shared inventory consumption and expenses can only be recorded on or before today.', 400);
     await Inventory.findByPk(policy.inventory_id, { transaction, lock: transaction.LOCK.UPDATE });
-    const assignment = await InventoryHostel.findByPk(hostelId, { transaction, lock: transaction.LOCK.UPDATE });
+    const assignment = await InventoryHostel.findByPk(resolvedHostelId, { transaction, lock: transaction.LOCK.UPDATE });
     if (assignment?.inventory_id !== policy.inventory_id) throw policyError('The hostel changed inventories. Record this historical adjustment through its original inventory.');
     await assertBillingOpen(policy, date, transaction);
   }
@@ -55,6 +71,7 @@ export async function hasPeriodActivity(inventoryId, ids, start, transaction) {
   const hosts = { hostel_id: { [Op.in]: ids } };
   return Boolean(await DailyConsumption.count({ where: { [Op.or]: [{ inventory_id: inventoryId }, hosts], consumption_date: { [Op.between]: [start, end] } }, transaction })
     || await InventoryMealEntry.count({ where: { inventory_id: inventoryId, date: { [Op.between]: [start, end] } }, transaction })
+    || await MonthlyConsumption.count({ where: { inventory_id: inventoryId, period_start: start }, transaction })
     || await MessDailyExpense.count({ where: { [Op.or]: [{ inventory_id: inventoryId }, hosts], expense_date: { [Op.between]: [start, end] } }, transaction })
     || await MessBillingSnapshot.count({ where: { ...hosts, month: period.month, year: period.year }, transaction })
     || await MessBill.count({ where: { ...hosts, month: period.month, year: period.year }, transaction }));

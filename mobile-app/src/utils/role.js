@@ -7,6 +7,8 @@ const ROLE_ALIASES = {
   mess: 'mess',
   messstaff: 'mess',
   'mess staff': 'mess',
+  parent: 'parent',
+  tutor: 'tutor',
   security: 'security'
 };
 

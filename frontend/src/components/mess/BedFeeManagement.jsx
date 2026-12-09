@@ -1,38 +1,20 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import { MessPageHeader } from './MessPageDesign';
+import WorkspaceToolbar from '../common/WorkspaceToolbar';
+import SelectionOptions from '../common/SelectionOptions';
+import Alert from '../common/WorkspaceAlert';
+import { PermissionPopconfirm as Popconfirm, PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  Card, Table, Button, Modal, Form, Input, Select, message, Popconfirm, 
-  Space, Typography, Checkbox, Row, Col, ConfigProvider, 
-  theme, Skeleton, Divider, Tag, InputNumber
-} from 'antd';
+import { Table, Form, Input, Select, message, Space, Typography, Checkbox, Row, Col, Skeleton, Divider, Tag, InputNumber } from 'antd';
 import { 
-  Bed, Plus, Trash2, ChevronLeft, ChevronRight, LayoutGrid, 
-  RefreshCw, FilePlus, ClipboardCheck, Info, Search, Download 
+  Plus, Trash2, LayoutGrid, RefreshCw, FilePlus, ClipboardCheck, Search, Download
 } from 'lucide-react';
 import moment from 'moment';
 import { messAPI } from '../../services/api';
 import { downloadStudentBulkImportTemplate, getRequiredImportColumns } from '../../utils/bulkImportUtils';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
-
-// --- Specialized Skeleton for Loading State ---
-const BedFeeSkeleton = () => (
-  <Card className="border-none shadow-sm rounded-[32px] p-6 bg-white overflow-hidden">
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <Skeleton.Input active style={{ width: 250 }} />
-        <div className="flex gap-2"><Skeleton.Button active /><Skeleton.Button active /></div>
-      </div>
-      {[...Array(4)].map((_, i) => (
-        <div key={i} className="flex gap-4 items-center border-b border-slate-50 pb-6">
-          <Skeleton.Avatar active shape="square" size="large" />
-          <div className="flex-1"><Skeleton active paragraph={{ rows: 1 }} /></div>
-          <Skeleton.Button active style={{ width: 80 }} />
-        </div>
-      ))}
-    </div>
-  </Card>
-);
 
 const BedFeeManagement = () => {
   const [loading, setLoading] = useState(true);
@@ -226,7 +208,7 @@ const BedFeeManagement = () => {
       render: (_, r) => (
         <Space direction="vertical" size={0}>
           <Text strong>{r.Student?.userName || r.userName || r.name || `Student #${r.student_id}`}</Text>
-          <Text className="text-[10px] text-slate-400 font-bold uppercase">{r.Student?.roll_number || r.roll_number || r.registerNumber || `#${r.student_id}`}</Text>
+          <Text type="secondary">{r.Student?.roll_number || r.roll_number || r.registerNumber || `#${r.student_id}`}</Text>
         </Space>
       )
     },
@@ -234,100 +216,79 @@ const BedFeeManagement = () => {
       title: 'Amount',
       dataIndex: 'amount',
       align: 'right',
-      render: (val) => <Text className="text-blue-600 font-bold">₹{parseFloat(val).toFixed(2)}</Text>
+      render: (val) => <span className="mess-billing-amount">₹{parseFloat(val).toFixed(2)}</span>
     },
     {
       title: 'Period',
       key: 'period',
-      render: (_, r) => <Tag color="blue">{moment().month(r.month - 1).format('MMMM')} {r.year}</Tag>
+      render: (_, r) => <Tag variant="filled">{moment().month(r.month - 1).format('MMMM')} {r.year}</Tag>
     },
     {
       title: 'Action',
       align: 'right',
       render: (_, r) => (
-        <Popconfirm title="Remove this record?" onConfirm={() => messAPI.deleteStudentFee(r.id).then(fetchInitialData)}>
-          <Button type="text" danger icon={<Trash2 size={16} />} />
+        <Popconfirm permissionAction="delete" title="Remove this record?" onConfirm={() => messAPI.deleteStudentFee(r.id).then(fetchInitialData)}>
+          <Button type="text" danger aria-label={`Remove bed fee for ${r.Student?.userName || r.userName || r.name || `student ${r.student_id}`}`} icon={<Trash2 size={16} />} />
         </Popconfirm>
       )
     }
   ];
 
   return (
-    <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm, token: { colorPrimary: '#2563eb', borderRadius: 12 } }}>
-      <div className="module-page p-8 bg-slate-50 min-h-screen">
-        
-        {/* Header */}
-        <div className="module-page-header flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6 mb-8">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-blue-600 rounded-2xl shadow-lg shadow-blue-100"><Bed className="text-white" size={24} /></div>
-            <div>
-              <Title level={2} style={{ margin: 0 }}>Bed Fee Management</Title>
-              <Text type="secondary">Managing housing charges for eligible residents</Text>
-            </div>
-          </div>
+    <section className="mess-design mess-page-stack">
+        <MessPageHeader title="Bed Fee Management" description="Manage bed charges by billing month." hideScope />
 
-          <div className="flex items-center gap-3">
-            <div className="bg-white p-1 rounded-xl shadow-sm border flex items-center">
-              <Button type="text" icon={<ChevronLeft size={16} />} onClick={() => setSelectedDate(prev => prev.clone().subtract(1, 'month'))} />
-              <div className="px-4 text-center min-w-[140px]"><Text strong className="text-blue-600 uppercase">{selectedDate.format('MMMM YYYY')}</Text></div>
-              <Button type="text" icon={<ChevronRight size={16} />} onClick={() => setSelectedDate(prev => prev.clone().add(1, 'month'))} />
+        <div className="workspace-data-panel inventory-table mess-billing-log">
+          <WorkspaceToolbar className="workspace-data-toolbar border-b border-slate-200">
+            <MomentMonthSelector aria-label="Billing month" value={selectedDate} onChange={setSelectedDate} />
+            <div className="workspace-toolbar-actions">
+              <Button permissionAction="create" icon={<Plus size={16} />} onClick={openAddStudent}>Add Student</Button>
+              <Button permissionAction="create" icon={<LayoutGrid size={16} />} onClick={() => setIsBulkModalVisible(true)}>Batch Bulk</Button>
+              <Button icon={<Download size={16} />} onClick={() => downloadStudentBulkImportTemplate()}>Excel Template</Button>
+              <Button permissionAction="create" type="primary" icon={<FilePlus size={16} />} onClick={() => setIsGenerateFeeModalVisible(true)}>Generate New Fees</Button>
             </div>
-            <Space>
-              <Button icon={<Plus size={18}/>} onClick={openAddStudent}>Add Student</Button>
-              <Button icon={<LayoutGrid size={18}/>} onClick={() => setIsBulkModalVisible(true)}>Batch Bulk</Button>
-              <Button icon={<Download size={18} />} onClick={() => downloadStudentBulkImportTemplate()}>Excel Template</Button>
-              <Button type="primary" icon={<FilePlus size={18}/>} onClick={() => setIsGenerateFeeModalVisible(true)}>Generate New Fees</Button>
-            </Space>
-          </div>
-        </div>
+          </WorkspaceToolbar>
 
-        {/* Filters */}
-        <Card className="border-none shadow-sm rounded-xl mb-6">
-          <div className="flex flex-wrap items-center gap-4">
+          <WorkspaceToolbar className="workspace-data-toolbar">
             <Select
+              aria-label="Filter bed fees by batch"
               placeholder="Filter List by Batch"
-              className="w-64"
+              className="mess-bed-fee-batch"
               allowClear
               value={selectedSessionId}
               onChange={setSelectedSessionId}
             >
               {sessions.map(s => <Option key={s.id} value={s.id}>{s.name}</Option>)}
             </Select>
-            <Button icon={<RefreshCw size={16} className={loading ? 'animate-spin' : ''} />} onClick={fetchInitialData}>Refresh</Button>
-          </div>
-          <div className="mt-4 rounded-lg border border-blue-100 bg-blue-50 p-3">
-            <Text className="text-xs text-blue-700">Excel reference for student bulk sheets: {requiredImportColumns.map((column) => column.label).join(', ')}</Text>
-            <div className="flex flex-wrap gap-2 mt-2">
-              {requiredImportColumns.map((column) => (
-                <Tag key={column.key} color="blue">{column.label}</Tag>
-              ))}
-            </div>
-          </div>
-        </Card>
-
-        {/* Table */}
-        {loading ? <BedFeeSkeleton /> : (
-          <Card className="border-none shadow-sm rounded-2xl overflow-hidden" bodyStyle={{ padding: 0 }}>
+            <Button icon={<RefreshCw size={16} />} onClick={fetchInitialData} loading={loading}>Refresh</Button>
+          </WorkspaceToolbar>
+          {requiredImportColumns.length > 0 && <div className="mess-bed-fee-template-note">
+            <span>Required Excel columns</span>
+            {requiredImportColumns.map(column => <Tag key={column.key} variant="filled">{column.label}</Tag>)}
+          </div>}
+          {loading ? <div className="mess-form-panel"><Skeleton active paragraph={{ rows: 4 }} /></div> : (
             <Table 
               columns={columns} 
               dataSource={bedFees} 
               rowKey="id" 
               pagination={{ pageSize: 15 }}
+              scroll={{ x: 520 }}
               summary={(pageData) => {
                 const total = pageData.reduce((acc, curr) => acc + parseFloat(curr.amount || 0), 0);
                 return (
-                  <Table.Summary.Row className="bg-slate-50 font-bold">
-                    <Table.Summary.Cell index={0} align="right">Total Monthly Bed Collections:</Table.Summary.Cell>
-                    <Table.Summary.Cell index={1} align="right"><Text className="text-blue-600">₹{total.toFixed(2)}</Text></Table.Summary.Cell>
+                  <Table.Summary.Row className="mess-billing-total">
+                    <Table.Summary.Cell index={0} align="right">Bed fees on this page</Table.Summary.Cell>
+                    <Table.Summary.Cell index={1} align="right"><span className="mess-billing-amount">₹{total.toFixed(2)}</span></Table.Summary.Cell>
                     <Table.Summary.Cell index={2} colSpan={2} />
                   </Table.Summary.Row>
                 );
               }}
             />
-          </Card>
-        )}
+          )}
+        </div>
 
-        <Modal
+        <Modal permissionAction="create"
+          className="mess-design"
           title={`Add Student to Bed Fees — ${selectedDate.format('MMMM YYYY')}`}
           open={isAddStudentVisible}
           width={850}
@@ -362,15 +323,12 @@ const BedFeeManagement = () => {
               disabled={addingStudent}
               options={sessions.map(session => ({ value: session.id, label: session.name }))}
             />
-            <Select
+            <SelectionOptions
               aria-label="Filter students by college"
-              placeholder="All colleges"
-              allowClear
-              value={studentCollege}
-              onChange={value => { setStudentCollege(value); setStudentToAdd(null); }}
-              style={{ width: 160 }}
+              value={studentCollege ?? 'all'}
+              onChange={value => { setStudentCollege(value === 'all' ? undefined : value); setStudentToAdd(null); }}
               disabled={addingStudent}
-              options={[{ value: 'nec', label: 'NEC' }, { value: 'lapc', label: 'LAPC' }]}
+              options={[{ value: 'all', label: 'All' }, { value: 'nec', label: 'NEC' }, { value: 'lapc', label: 'LAPC' }]}
             />
           </Space>
           {addStudentError && <div role="alert"><Text type="danger">{addStudentError}</Text></div>}
@@ -408,7 +366,8 @@ const BedFeeManagement = () => {
         </Modal>
 
         {/* Modal: Selective Generation */}
-        <Modal
+        <Modal permissionAction="create"
+          className="mess-design"
           title={<div className="flex items-center gap-2"><ClipboardCheck size={18}/> Selective Bed Fee Generation</div>}
           open={isGenerateFeeModalVisible}
           onCancel={() => { setIsGenerateFeeModalVisible(false); generateFeeForm.resetFields(); setStudentsForSelection([]); }}
@@ -433,9 +392,9 @@ const BedFeeManagement = () => {
               </Col>
             </Row>
 
-            <Divider orientation="left"><Text className="text-[10px] font-bold uppercase text-slate-400">Eligible Students (requires_bed = 1)</Text></Divider>
+            <Divider titlePlacement="left">Eligible students</Divider>
             
-            <div className="bg-slate-50 p-4 rounded-xl border">
+            <div className="bg-slate-50 p-4 rounded-surface border">
                {modalLoading ? <Skeleton active paragraph={{ rows: 2 }} /> : (
                  <>
                   <Checkbox
@@ -472,22 +431,17 @@ const BedFeeManagement = () => {
         </Modal>
 
         {/* Modal: Bulk Session Create */}
-        <Modal
-          title={<div className="flex items-center gap-2 text-blue-600"><LayoutGrid size={18}/> Batch Bulk Creation</div>}
+        <Modal permissionAction="create"
+          className="mess-design"
+          title="Batch Bulk Creation"
           open={isBulkModalVisible}
           onCancel={() => setIsBulkModalVisible(false)}
           onOk={() => bulkForm.submit()}
           confirmLoading={loading}
           okText="Generate All"
         >
-           <Form form={bulkForm} layout="vertical" onFinish={handleBulkSessionGenerate}>
-              <div className="p-4 bg-amber-50 rounded-xl border border-amber-100 flex gap-3 mb-6">
-                  <Info size={18} className="text-amber-500 shrink-0" />
-                  <Text className="text-[11px] text-amber-700">
-                    This action will generate bed fees for <b>every active student</b> in the selected batch
-                    who has <b>Requires Bed = Yes</b> in their enrollment record.
-                  </Text>
-              </div>
+           <Form form={bulkForm} layout="vertical" onFinish={handleBulkSessionGenerate} className="mess-billing-form">
+              <Alert type="info" showIcon title="This applies the fee to every active student in the selected batch who requires a bed." />
               <Form.Item name="session_id" label="Target Batch" rules={[{ required: true }]}>
                 <Select placeholder="Select Batch">
                   {sessions.map(s => <Option key={s.id} value={s.id}>{s.name}</Option>)}
@@ -499,8 +453,7 @@ const BedFeeManagement = () => {
            </Form>
         </Modal>
 
-      </div>
-    </ConfigProvider>
+    </section>
   );
 };
 

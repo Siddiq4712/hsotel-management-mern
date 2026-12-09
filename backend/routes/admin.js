@@ -1,5 +1,9 @@
+import { listStaffWorkspaces } from '../services/staffWorkspace.js';
+import { createRoomAvailabilityHandler } from '../controllers/roomAvailabilityController.js';
+import { createRoomCategoryHandler } from '../controllers/roomCategoryController.js';
 import { uploadReductionDocument, reductionDocument, reviseReduction, decideReduction } from '../controllers/reductionController.js';
 import express from 'express';
+import { previewAdminRooms, createAdminRooms, deleteAdminRooms } from '../controllers/bulkRoomsController.js';
 import { getStaffAccess, updateStaffAccess } from '../controllers/staffAccessController.js';
 import { getBatches, saveBatch, archiveBatch, previewAllocation, applyAllocation, assignHostelBatches } from '../controllers/batchController.js';
 import { listActivities, getActivity, previewActivityReversal, applyActivityReversal, correctActivityRecord, deleteActivityRecord } from '../controllers/activityController.js';
@@ -15,6 +19,7 @@ import {
 
   // Room Management
   createRoom, getRooms, updateRoom, deleteRoom,
+  getAssignableStudents, assignRoomStudents, unassignRoomStudent,
 
   // Facility Type Management
   createFacilityType, getFacilityTypes, updateFacilityType, deleteFacilityType,
@@ -41,17 +46,30 @@ import {
 
   // Dashboard
   getDashboardStats,
-  getAdminChartData
+  getAdminChartData,
+  getRoomOccupancyDetails,
 } from '../controllers/adminController.js'; // Added .js extension
 
 import { auth, authorize } from '../middleware/auth.js'; // Added .js extension
 import { getMonthlyAttendanceRoster, previewMonthlyAttendance, importMonthlyAttendance, getMonthlyAttendanceImports } from '../controllers/monthlyAttendanceController.js';
+import { resolveAdminReportHostel, getAdminMonthlyMessReport, getAdminDailyRateReport, getAdminAdditionalFoodReport,
+  getAdminMessExpenseReport } from '../controllers/adminReportController.js';
+import {
+  getAdminHostelWorkflowSettings,
+  getAdminWorkflowSettingsHistory,
+  updateAdminHostelWorkflowSettings,
+} from '../controllers/workflowSettingsController.js';
 
 const router = express.Router();
 
 // Apply auth and admin authorization to all routes
 router.use(auth);
 router.use(authorize(['admin']));
+router.param('reportHostelId', resolveAdminReportHostel);
+router.get('/reports/:reportHostelId/monthly-mess', getAdminMonthlyMessReport);
+router.get('/reports/:reportHostelId/daily-rate', getAdminDailyRateReport);
+router.get('/reports/:reportHostelId/mess-expenses', getAdminMessExpenseReport);
+router.get('/reports/:reportHostelId/additional-food', getAdminAdditionalFoodReport);
 router.get('/staff-access', getStaffAccess);
 router.put('/staff-access/:id', updateStaffAccess);
 router.get('/activities', listActivities);
@@ -67,7 +85,9 @@ router.post('/monthly-attendance/preview', previewMonthlyAttendance);
 router.post('/monthly-attendance/import', importMonthlyAttendance);
 
 // Dashboard
+router.get('/staff-workspaces', listStaffWorkspaces);
 router.get('/dashboard-stats', getDashboardStats);
+router.get('/room-occupancy', getRoomOccupancyDetails);
 router.get('/chart-data', getAdminChartData);
 
 // Hostel Management
@@ -93,8 +113,16 @@ router.delete('/room-types/:id', deleteRoomType);
 
 // Room Management
 router.post('/rooms', createRoom);
+router.post('/rooms/bulk-preview', previewAdminRooms);
+router.post('/rooms/bulk', createAdminRooms);
+router.post('/rooms/bulk-delete', deleteAdminRooms);
+router.get('/rooms/assignable-students', getAssignableStudents);
 router.get('/rooms', getRooms);
+router.post('/rooms/:id/assign', assignRoomStudents);
+router.post('/rooms/:id/unassign', unassignRoomStudent);
 router.put('/rooms/:id', updateRoom);
+router.post('/rooms/bulk-category', createRoomCategoryHandler(() => null));
+router.post('/rooms/:id/availability', createRoomAvailabilityHandler(() => null));
 router.delete('/rooms/:id', deleteRoom);
 
 // Session Management
@@ -153,7 +181,10 @@ router.get('/day-reduction-requests/:id/document', reductionDocument);
 router.get('/day-reduction-requests', getDayReductionRequestsForAdmin);
 router.put('/day-reduction-requests/:id/status', updateDayReductionRequestStatusByAdmin);
 
-// Fee Settings
+// Fee & Workflow Settings
 router.put('/hostels/:id/fee-settings', updateHostelFeeSettings);
+router.get('/hostels/:id/workflow-settings', getAdminHostelWorkflowSettings);
+router.put('/hostels/:id/workflow-settings', updateAdminHostelWorkflowSettings);
+router.get('/hostels/:id/workflow-settings/history', getAdminWorkflowSettingsHistory);
 
 export default router;

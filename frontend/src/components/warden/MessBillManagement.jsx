@@ -1,21 +1,23 @@
-import { DatePicker } from '../common/MomentPickers';
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import { PermissionNativeButton, PermissionPopconfirm as Popconfirm, PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
+import { Card, message, Table, Row, Col, Typography, Tooltip, Spin, Collapse, Badge, Empty } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
+import { useWardenHostelName } from './WardenWorkspace';
 import {
-  Card, Button, message, Table, Row, Col,
-  Typography, Tooltip, Popconfirm, Spin, Collapse, Badge, Empty, Alert
-} from 'antd';
-import {
-  DollarSign, Calendar, CheckCircle, XCircle, AlertTriangle,
-  RefreshCw, FileText, Coffee, Calculator, Clock, ChevronDown
+  CheckCircle, XCircle, AlertTriangle,
+  RefreshCw, Coffee, Calculator, Clock, ChevronDown
 } from 'lucide-react';
-import { wardenAPI, messAPI, adminAPI } from '../../services/api';
-import { requestEntryHostel } from '../../services/entryHostel';
-import { useAuth } from '../../context/AuthContext';
+import { wardenAPI, messAPI } from '../../services/api';
+import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
 import moment from 'moment';
 const { Title, Text } = Typography;
 const { Panel } = Collapse;
 const MessBillManagement = () => {
-  const { user } = useAuth();
+  const hostelName = useWardenHostelName();
+  const staff = useStaffWorkspace();
   const [loading, setLoading] = useState(false);
   const [billsLoading, setBillsLoading] = useState(false);
   const [messBills, setMessBills] = useState([]);
@@ -164,11 +166,9 @@ const MessBillManagement = () => {
     try {
       const month = selectedMonth.month() + 1;
       const year = selectedMonth.year();
-      let hostelId;
+      const hostelId = staff?.hostel.id;
       let amountPerDay = summary.averageDailyCost;
-      if (user?.role === 'admin') {
-        const response = await adminAPI.getHostels();
-        hostelId = await requestEntryHostel(response.data.data || []);
+      if (hostelId) {
         const schedules = await messAPI.getMenuSchedule({hostel_id:hostelId,
           start_date:selectedMonth.clone().startOf('month').format('YYYY-MM-DD'),
           end_date:selectedMonth.clone().endOf('month').format('YYYY-MM-DD')});
@@ -266,34 +266,34 @@ const MessBillManagement = () => {
         <div className="flex space-x-2">
           {record.status !== 'paid' && (
             <Tooltip title="Mark as Paid">
-              <button
-                className="p-2 bg-green-500 text-white rounded hover:bg-green-600 transition"
+              <PermissionNativeButton permissionAction="edit"
+                className="p-2 bg-green-500 text-white rounded-control hover:bg-green-600 transition"
                 onClick={() => handleStatusChange(record.id, 'paid')}
               >
                 <CheckCircle size={16} />
-              </button>
+              </PermissionNativeButton>
             </Tooltip>
           )}
           {record.status === 'pending' && (
             <Tooltip title="Mark as Lapsed">
-              <button
-                className="p-2 bg-red-500 text-white rounded hover:bg-red-600 transition"
+              <PermissionNativeButton permissionAction="edit"
+                className="p-2 bg-red-500 text-white rounded-control hover:bg-red-600 transition"
                 onClick={() => handleStatusChange(record.id, 'overdue')}
               >
                 <XCircle size={16} />
-              </button>
+              </PermissionNativeButton>
             </Tooltip>
           )}
           {record.status !== 'pending' && (
             <Tooltip title="Reset to Unpaid">
-              <Popconfirm
+              <Popconfirm permissionAction="edit"
                 title="Reset bill status?"
                 description="Are you sure you want to reset this bill to unpaid status?"
                 onConfirm={() => handleStatusChange(record.id, 'pending')}
                 okText="Yes"
                 cancelText="No"
               >
-                <button className="p-2 bg-gray-500 text-white rounded hover:bg-gray-600 transition">
+                <button className="p-2 bg-gray-500 text-white rounded-control hover:bg-gray-600 transition">
                   <RefreshCw size={16} />
                 </button>
               </Popconfirm>
@@ -367,10 +367,8 @@ const MessBillManagement = () => {
     setSelectedMonth(value || moment());
   };
   return (
-    <div className="space-y-6">
-      <div className="module-page-header flex justify-between items-center">
-        <Title level={2}>Mess Bill Register</Title>
-      </div>
+    <div className="module-page space-y-6">
+      <WorkspacePageHeader title="Mess Bill Register" description={hostelName || 'Review hostel bills by month.'} icon={Calculator} />
      
       {debugInfo && debugInfo.error && (
         <Alert
@@ -407,15 +405,14 @@ const MessBillManagement = () => {
           <Card title={<div className="flex items-center"><Calculator className="mr-2" size={18} /> Create Monthly Bills</div>} className="h-full">
             <div className="mb-4">
               <div className="text-gray-700 mb-2">Select Month</div>
-              <DatePicker
-                picker="month"
+              <MomentMonthSelector
                 value={selectedMonth}
                 onChange={handleMonthChange}
                 className="w-full"
-              />
+ />
             </div>
            
-            <div className="mb-6 p-4 bg-blue-50 rounded-lg">
+            <div className="mb-6 p-4 bg-blue-50 rounded-control">
               <div className="flex justify-between items-center mb-1">
                 <span className="text-sm text-blue-700">Average Daily Rate</span>
                 {calculatingCosts && <Spin size="small" />}
@@ -441,7 +438,7 @@ const MessBillManagement = () => {
               </ul>
             </div>
            
-            <Button
+            <Button permissionAction="generate"
               type="primary"
               onClick={handleGenerate}
               loading={loading}
@@ -452,7 +449,7 @@ const MessBillManagement = () => {
             </Button>
            
             {debugInfo && debugInfo.sampleMenus && (
-              <div className="mt-4 border rounded p-3 text-xs">
+              <div className="mt-4 border rounded-surface p-3 text-xs">
                 <div className="font-medium mb-2">Meal Data Status</div>
                 <p>Found {debugInfo.totalMenusFound} total menus, {debugInfo.servedMenusFound} served.</p>
                 {debugInfo.sampleMenus.length > 0 && (
@@ -473,69 +470,30 @@ const MessBillManagement = () => {
         </Col>
        
         <Col xs={24} lg={16}>
-          <Card title={<div className="flex items-center"><FileText className="mr-2" size={18} /> Payment Collection Status</div>} className="h-full">
-            <Row gutter={16} className="mb-4">
-              <Col span={8}>
-                <div className="p-4 bg-blue-50 rounded-lg">
-                  <div className="text-sm text-blue-700 mb-1">Total Registered</div>
-                  <div className="text-2xl font-semibold text-blue-900">{summary.totalBills}</div>
-                  <div className="text-lg font-medium text-blue-800">₹{summary.totalAmount.toFixed(2)}</div>
-                </div>
-              </Col>
-              <Col span={8}>
-                <div className="p-4 bg-yellow-50 rounded-lg">
-                  <div className="text-sm text-yellow-700 mb-1">Unpaid Bills</div>
-                  <div className="text-2xl font-semibold text-yellow-900">{summary.pendingBills}</div>
-                  <div className="text-lg font-medium text-yellow-800">₹{summary.pendingAmount.toFixed(2)}</div>
-                </div>
-              </Col>
-              <Col span={8}>
-                <div className="p-4 bg-green-50 rounded-lg">
-                  <div className="text-sm text-green-700 mb-1">Collected</div>
-                  <div className="text-2xl font-semibold text-green-900">{summary.paidBills}</div>
-                  <div className="text-lg font-medium text-green-800">₹{summary.paidAmount.toFixed(2)}</div>
-                </div>
-              </Col>
-            </Row>
-            <Card
-              title={<div className="text-gray-700 font-medium">Daily Rate Details</div>}
-              className="mb-4"
-              size="small"
-              bodyStyle={{ maxHeight: "350px", overflow: "auto" }}
-            >
-              {calculatingCosts ? (
-                <div className="flex justify-center items-center py-8">
-                  <Spin />
-                </div>
-              ) : dailyCosts.filter(day => day.total_cost > 0).length > 0 ? (
-                <Table
-                  columns={dailyCostColumns}
-                  dataSource={dailyCosts}
-                  rowKey="date"
-                  pagination={false}
-                  size="small"
-                />
-              ) : (
-                <Empty
-                  description="No served menus found for this month"
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                />
-              )}
-            </Card>
+          <Card title="Daily Rate Details">
+            {calculatingCosts ? <Spin /> : dailyCosts.some(day => day.total_cost > 0) ? (
+              <Table columns={dailyCostColumns} dataSource={dailyCosts} rowKey="date" size="small" scroll={{ x: 560, y: 350 }} pagination={false} />
+            ) : <Empty description="No served menus found for this month" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
           </Card>
         </Col>
       </Row>
-      <Card title={<div className="flex items-center"><DollarSign className="mr-2" size={18} /> Mess Bills for {selectedMonth.format('MMMM YYYY')}</div>}>
+      <section className="workspace-data-panel" aria-label="Monthly mess bills">
+        <h2 className="workspace-data-toolbar font-semibold">Mess bills for {selectedMonth.format('MMMM YYYY')}</h2>
+        <WorkspaceTableSummary entries={[
+          ['Total registered', summary.totalBills, `₹${summary.totalAmount.toFixed(2)}`],
+          ['Unpaid bills', summary.pendingBills, `₹${summary.pendingAmount.toFixed(2)}`],
+          ['Collected', summary.paidBills, `₹${summary.paidAmount.toFixed(2)}`],
+        ]} />
         <Table
           columns={columns}
           dataSource={messBills}
           rowKey="id"
           loading={billsLoading}
           pagination={{ pageSize: 10 }}
-          className="mt-4"
+          scroll={{ x: 840 }}
           locale={{ emptyText: "No bills found for the selected month" }}
         />
-      </Card>
+      </section>
     </div>
   );
 };

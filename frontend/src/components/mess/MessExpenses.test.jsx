@@ -169,6 +169,7 @@ it('sorts expense rows and combines search, category, hostel, and date filters w
 it('records an expense with the formatted date and keeps editing and cancel actions working', async () => {
   render(<MessExpenses />);
   await screen.findByText('Cylinder refill');
+  fireEvent.click(screen.getByRole('button', { name: 'New expense' }));
   await choose('Category', 'Gas');
   fireEvent.change(screen.getByLabelText('Amount (₹)'), { target: { value: '150' } });
   fireEvent.change(screen.getByLabelText('Notes (optional)'), { target: { value: 'New fuel purchase' } });
@@ -181,7 +182,8 @@ it('records an expense with the formatted date and keeps editing and cancel acti
   await waitFor(() => expect(messAPI.updateMessDailyExpense).toHaveBeenCalledWith(1, expect.objectContaining({ amount: 350, expense_date: '2026-10-10' })));
   fireEvent.click(await screen.findByRole('button', { name: 'Edit expense 3' }));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel edit' }));
-  expect(screen.getByRole('button', { name: 'Record expense' })).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'New expense' })).toBeEnabled();
   expect(messAPI.updateMessDailyExpense).toHaveBeenCalledTimes(1);
 }, 30000);
 

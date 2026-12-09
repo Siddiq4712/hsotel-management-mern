@@ -1,6 +1,8 @@
+import { withScreenPermission } from '../../auth/PermissionContext';
+import { Text } from "../../components/common/ReferenceDesign";
 // warden/AttendanceSummaryScreen.js
 import React, { useEffect, useState } from 'react';
-import { View, Text } from 'react-native';
+import { View } from 'react-native';
 import axios from 'axios';
 
 const AttendanceSummaryScreen = () => {
@@ -25,4 +27,4 @@ const AttendanceSummaryScreen = () => {
   );
 };
 
-export default AttendanceSummaryScreen;
+export default withScreenPermission(AttendanceSummaryScreen, 'attendance');

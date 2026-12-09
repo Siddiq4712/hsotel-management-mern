@@ -1,8 +1,8 @@
 import { Op, fn, col, where } from 'sequelize';
+import { normalizeRole } from '../../shared/roles.js';
 import { User, Role, Hostel } from '../models/index.js';
 
 const staffRoles = ['warden', 'mess', 'messstaff', 'mess staff'];
-const isStaff = role => staffRoles.includes(String(role || '').trim().toLowerCase());
 
 export const getStaffAccess = async (req, res) => {
   try {
@@ -32,12 +32,13 @@ export const updateStaffAccess = async (req, res) => {
     if (!user) return res.status(404).json({ success: false, message: 'Staff member not found.' });
     const currentRole = await Role.findByPk(user.roleId);
     const targetRole = await Role.findByPk(roleId);
-    if (!isStaff(currentRole?.roleName) || !isStaff(targetRole?.roleName)) {
+    const targetType = normalizeRole(targetRole);
+    if (!staffRoles.includes(normalizeRole(currentRole)) || !staffRoles.includes(targetType)) {
       return res.status(400).json({ success: false, message: 'These settings only support warden and mess staff roles.' });
     }
     const hostel = await Hostel.findByPk(hostel_id);
     if (!hostel || !hostel.is_active) return res.status(400).json({ success: false, message: 'Choose an active hostel.' });
-    await user.update({ roleId: Number(roleId), hostel_id: Number(hostel_id) });
+    await user.update({ roleId: Number(roleId), hostel_id: Number(hostel_id), resident_type: targetType });
     return res.json({ success: true, message: 'Staff access updated. The new assignment applies to subsequent requests.' });
   } catch (error) {
     console.error('Staff access update failed:', error);

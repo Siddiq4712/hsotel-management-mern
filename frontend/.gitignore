@@ -12,6 +12,7 @@
 
 # production
 /build
+/public/downloads/hostel-android.apk
 
 # misc
 .DS_Store

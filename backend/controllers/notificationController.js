@@ -1,5 +1,6 @@
 import { Op } from 'sequelize';
 import { InAppNotification } from '../models/index.js';
+import { isFcmEnabled, registerDeviceToken, unregisterDeviceToken } from '../services/fcmService.js';
 
 export async function listNotifications(req,res) {
   try {
@@ -33,4 +34,40 @@ export async function readAllNotifications(req,res) {
     const [updated]=await InAppNotification.update({status:'read'}, {where:{user_id:req.user.userId,status:'unread',id:{[Op.lte]:throughId||0}}});
     res.json({success:true,updated});
   }catch(error){console.error('Notification read-all failed:',error.message);res.status(500).json({message:'Unable to mark notifications as read.'});}
+}
+
+export async function getPushStatus(req, res) {
+  res.json({ success: true, enabled: isFcmEnabled() });
+}
+
+export async function saveDeviceToken(req, res) {
+  try {
+    const { token, platform, deviceId } = req.body || {};
+    const record = await registerDeviceToken({
+      userId: req.user.userId,
+      token,
+      platform,
+      deviceId,
+    });
+    res.json({
+      success: true,
+      enabled: isFcmEnabled(),
+      data: { id: record.id, platform: record.platform, last_seen_at: record.last_seen_at },
+    });
+  } catch (error) {
+    const status = error.status || 500;
+    console.error('Device token registration failed:', error.message);
+    res.status(status).json({ message: status === 400 ? error.message : 'Unable to register device token.' });
+  }
+}
+
+export async function removeDeviceToken(req, res) {
+  try {
+    const token = req.body?.token || req.query?.token;
+    const removed = await unregisterDeviceToken({ userId: req.user.userId, token });
+    res.json({ success: true, removed });
+  } catch (error) {
+    console.error('Device token removal failed:', error.message);
+    res.status(500).json({ message: 'Unable to remove device token.' });
+  }
 }

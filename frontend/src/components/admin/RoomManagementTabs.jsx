@@ -1,45 +1,44 @@
-import React from 'react';
-import { Tabs, ConfigProvider, theme } from 'antd';
-import { Bed, LayoutGrid } from 'lucide-react';
+import React, { useState } from 'react';
+import { Tabs } from 'antd';
+import { Bed } from 'lucide-react';
 import ManageRoomTypes from './ManageRoomTypes';
 import ManageRooms from './ManageRooms';
+import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import RoomOccupancyLists from '../common/RoomOccupancyLists';
+import { adminAPI } from '../../services/api';
 
 const RoomManagementTabs = () => {
+  const [activeTab, setActiveTab] = useState('types');
+  const [occupancyView, setOccupancyView] = useState('floors');
   const items = [
     {
       key: 'types',
-      label: (
-        <span className="flex items-center gap-2">
-          <LayoutGrid size={18} />
-          Room Types (Templates)
-        </span>
-      ),
-      children: <ManageRoomTypes isTabbed={true} />,
+      label: 'Room Types',
+      children: <ManageRoomTypes active={activeTab === 'types'} />,
     },
     {
       key: 'rooms',
-      label: (
-        <span className="flex items-center gap-2">
-          <Bed size={18} />
-          Manage Rooms
-        </span>
-      ),
-      children: <ManageRooms isTabbed={true} />,
+      label: 'Rooms',
+      children: <ManageRooms active={activeTab === 'rooms'} />,
+    },
+    {
+      key: 'occupancy',
+      label: 'Occupancy',
+      children: <Tabs activeKey={occupancyView} onChange={setOccupancyView}
+        items={[{ key: 'floors', label: 'By Floor' }, { key: 'unavailable', label: 'Unavailable rooms' }].map(item => ({
+          ...item,
+          children: <RoomOccupancyLists fetchRoomDetails={adminAPI.getRoomOccupancy} setRoomAvailability={adminAPI.setRoomAvailability}
+            view={item.key} showHostel active={activeTab === 'occupancy' && occupancyView === item.key} />,
+        }))} />,
     },
   ];
 
   return (
-    <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm, token: { colorPrimary: '#2563eb' } }}>
-      <div className="module-page bg-slate-50 min-h-screen">
-        <Tabs 
-          defaultActiveKey="types" 
-          items={items} 
-          className="custom-admin-tabs"
-          type="card"
-          size="large"
-        />
-      </div>
-    </ConfigProvider>
+    <section className="module-page" aria-labelledby="manage-rooms-title">
+      <WorkspacePageHeader id="manage-rooms-title" title="Manage Rooms" icon={Bed}
+        description="Manage room types, room numbers, and occupancy across hostels." />
+      <Tabs activeKey={activeTab} onChange={setActiveTab} items={items} />
+    </section>
   );
 };
 

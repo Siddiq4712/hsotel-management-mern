@@ -3,15 +3,18 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import AttendanceManagement from './AttendanceManagement';
 const api=vi.hoisted(()=>({getAttendanceRoster:vi.fn(),getAttendance:vi.fn(),bulkMarkAttendance:vi.fn(),message:{error:vi.fn(),success:vi.fn()}}));
+vi.mock('../../context/AuthContext',()=>({useAuth:()=>({user:{hostel:{name:'Boys Hostel'}}})}));
 vi.mock('../../services/api',()=>({wardenAPI:api}));
-vi.mock('antd',()=>{
+vi.mock('antd',async importOriginal=>{
+ const { Radio } = await importOriginal();
  const Wrap=({children})=><div>{children}</div>;
- return {App:{useApp:()=>({message:api.message})},Card:Wrap,Tag:Wrap,Space:Wrap,Typography:{Title:Wrap,Text:Wrap,Paragraph:Wrap},
- Alert:({message,description})=><div>{message}{description}</div>,
- Input:props=><input {...props}/>,
+ return {Radio,Modal:{}, Form:{}, message:{}, App:{useApp:()=>({message:api.message})},Card:Wrap,Tag:Wrap,Space:Wrap,Typography:{Title:Wrap,Text:Wrap,Paragraph:Wrap},
+ Alert:({title,message,description})=><div>{title||message}{description}</div>,
+ Input:({prefix,allowClear,...props})=><input {...props}/>,
+ DatePicker:({id,value})=><input id={id} value={value?.format('MMMM YYYY') || ''} readOnly />,
  Button:({children,onClick,disabled})=><button onClick={onClick} disabled={disabled}>{children}</button>,
  Select:({value,onChange,options,'aria-label':label})=><select aria-label={label} value={value||''} onChange={e=>onChange(e.target.value)}><option value="">Select</option>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>,
- Table:({dataSource,columns})=><table><tbody>{dataSource.map((r,i)=><tr key={r.key||r.id||i}>{columns.map(c=><td key={c.key}>{c.render?c.render(null,r):r[c.dataIndex]}</td>)}</tr>)}</tbody></table>};
+ Table:({dataSource,columns,pagination})=><table data-page-size={pagination?pagination.pageSize:undefined}><tbody>{dataSource.map((r,i)=><tr key={r.key||r.id||i}>{columns.map(c=><td key={c.key}>{c.render?c.render(null,r):r[c.dataIndex]}</td>)}</tr>)}</tbody></table>};
 });
 beforeEach(()=>{
  vi.clearAllMocks();window.history.replaceState({},'','/attendance');
@@ -60,10 +63,12 @@ it('does not enable bulk actions when the attendance records could not be loaded
 it('monthly attendance requests actual dated records and keeps legacy totals separate',async()=>{
  api.getAttendance.mockResolvedValue({data:{data:[],legacyMonthlySummaries:[{id:2,student_id:8,Student:{userName:'ANISH'},totalManDays:29}]}});
  render(<AttendanceManagement/>);await screen.findByText('ANISH');
+ expect(screen.getByRole('table')).toHaveAttribute('data-page-size','5');
  fireEvent.change(screen.getByLabelText('Attendance view'),{target:{value:'monthly'}});
  await screen.findByText('These imported totals do not identify individual attendance dates and do not grant reductions.');
  expect(api.getAttendance).toHaveBeenCalledWith(expect.objectContaining({view:'monthly'}));
  expect(screen.queryByRole('button',{name:'Present all'})).not.toBeInTheDocument();
+ expect(screen.getAllByRole('table').map(table=>table.getAttribute('data-page-size'))).toEqual(['10','10']);
 });
 
 it('allows a searched student to be absent after selecting present all, then saves once',async()=>{

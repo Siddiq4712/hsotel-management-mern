@@ -1,129 +1,68 @@
-import React, { useEffect, useState } from 'react';
+import { cornerRadius } from '../../theme/cornerRadius';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Spin, message, Avatar } from 'antd';
 import { UserOutlined, GoogleOutlined } from '@ant-design/icons';
-
-const normalizeRole = (role) => {
-  if (role === null || role === undefined) return null;
-
-  const normalized = String(role).trim().toLowerCase();
-  const roleMap = {
-    admin: 'admin',
-    administrator: 'admin',
-    warden: 'warden',
-    student: 'student',
-    lapc: 'lapc',
-    mess: 'mess',
-    messstaff: 'mess',
-    'mess staff': 'mess'
-  };
-
-  return roleMap[normalized] || normalized;
-};
+import { normalizeRole } from '../../../../shared/roles.js';
+import { ROLE_LABELS } from '../../../../shared/permissions.js';
+import { useAuth } from '../../context/AuthContext';
+import { authAPI } from '../../services/api';
 
 const OAuthCallback = () => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { completeLogin } = useAuth();
   const [userData, setUserData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState(null);
 
+  const exchange = useRef(null);
   useEffect(() => {
-    const handleOAuthCallback = () => {
-      const urlParams = new URLSearchParams(location.search);
-      const token = urlParams.get('token');
-      const userDataParam = urlParams.get('user');
-      const error = urlParams.get('error');
-      const errorMessage = urlParams.get('message');
-
-      if (error) {
-        let displayMessage = 'Authentication failed';
-        
-        switch (error) {
-          case 'access_denied':
-            displayMessage = 'Access denied. Please try again.';
-            break;
-          case 'not_registered':
-            displayMessage = errorMessage ? decodeURIComponent(errorMessage) : 'Your account is not registered in the system. Please contact your administrator.';
-            break;
-          case 'account_inactive':
-            displayMessage = 'Your account is inactive. Please contact your administrator.';
-            break;
-          case 'invalid_role':
-            displayMessage = 'Your account does not have valid permissions.';
-            break;
-          case 'server_error':
-            displayMessage = 'Server error occurred. Please try again later.';
-            break;
-          default:
-            displayMessage = 'An error occurred during authentication.';
-        }
-        
-        setErrorMsg(displayMessage);
-        message.error(displayMessage, 5);
-        setTimeout(() => navigate('/login'), 2000);
-        return;
-      }
-
-      if (token && userDataParam) {
-        try {
-          const user = JSON.parse(decodeURIComponent(userDataParam));
-          const normalizedUser = { ...user, role: normalizeRole(user.role) };
-          
-          // Set the user data in state to display profile info while processing
-          setUserData(normalizedUser);
-          
-          // Retrieve Google profile picture from localStorage if available
-          // This would need to be set during Google login
-          const googleProfilePic = localStorage.getItem('googleProfilePic');
-          
-          // Store token and user data
-          localStorage.setItem('token', token);
-          localStorage.setItem('user', JSON.stringify({
-            ...normalizedUser,
-            profile_picture: normalizedUser.profile_picture || googleProfilePic || null
-          }));
-          
-          message.success(`Welcome back, ${normalizedUser.first_name || normalizedUser.username}!`);
-          
-          // Add slight delay for better UX
-          setTimeout(() => {
-            // Redirect based on user role
-            switch (normalizedUser.role) {
-              case 'admin':
-                navigate('/admin');
-                break;
-              case 'warden':
-                navigate('/warden');
-                break;
-              case 'mess':
-                navigate('/mess');
-                break;
-              case 'student':
-                navigate('/student');
-                break;
-              default:
-                message.error('Invalid user role');
-                navigate('/login');
-            }
-          }, 1000);
-        } catch (err) {
-          console.error('Error parsing user data:', err);
-          setErrorMsg('Error processing authentication data');
-          message.error('Error processing authentication data');
-          setTimeout(() => navigate('/login'), 2000);
-        }
-      } else {
-        setErrorMsg('Authentication data not received');
-        message.error('Authentication data not received');
-        setTimeout(() => navigate('/login'), 2000);
-      }
-      
+    let current = true;
+    let redirectTimer;
+    const failLogin = text => {
+      setErrorMsg(text);
       setLoading(false);
+      message.error({ key: 'google-sign-in-error', content: text });
+      redirectTimer = setTimeout(() => navigate('/login', { replace: true }), 2000);
     };
 
-    handleOAuthCallback();
-  }, [location, navigate]);
+    const code = new URLSearchParams(location.hash.slice(1)).get('code');
+    if (!exchange.current) {
+      const verifier = sessionStorage.getItem('googleLoginVerifier');
+      sessionStorage.removeItem('googleLoginVerifier');
+      if (code && verifier) exchange.current = authAPI.googleExchange({ code, verifier });
+    }
+
+    if (!exchange.current) {
+      failLogin('Google sign-in could not be completed. Please try again.');
+    } else {
+      exchange.current.then(({ data }) => {
+        if (!current) return;
+        if (data.activationToken) {
+          navigate('/login', { replace: true, state: { activationToken: data.activationToken } });
+          return;
+        }
+        const role = normalizeRole(data.user?.role);
+        if (!data.token || !Object.hasOwn(ROLE_LABELS, role)) {
+          failLogin('Your account does not have valid permissions.');
+          return;
+        }
+        const user = { ...data.user, role };
+        setUserData(user);
+        setLoading(false);
+        completeLogin(data.token, user);
+        message.success({ key: 'google-sign-in-welcome', content: 'Welcome back, ' + (user.first_name || user.username) + '!' });
+        navigate('/dashboard', { replace: true });
+      }).catch(() => {
+        if (current) failLogin('Google sign-in expired. Start sign-in again.');
+      });
+    }
+    return () => {
+      current = false;
+      clearTimeout(redirectTimer);
+    };
+  }, [location.hash, navigate, completeLogin]);
 
   return (
     <div style={{ 
@@ -137,7 +76,7 @@ const OAuthCallback = () => {
       <div style={{
         background: 'white',
         padding: '30px',
-        borderRadius: '8px',
+        borderRadius: cornerRadius.surface,
         boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
         textAlign: 'center',
         maxWidth: '400px',

@@ -1,8 +1,7 @@
-import { DatePicker } from '../common/MomentPickers';
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import {
-  Card, Table, Tag, Spin, Empty, Typography, Statistic, Row, Col, Button, message, Tooltip
-} from 'antd';
+import { Card, Table, Tag, Spin, Empty, Typography, Statistic, Row, Col, message, Tooltip } from 'antd';
 import { 
   DollarSign, AlertTriangle, CheckCircle, Calendar, 
   FileText, Download, CreditCard, Clock, XCircle
@@ -199,7 +198,7 @@ const ViewBills = () => {
           )}
           {record.status === 'paid' && (
             <Tooltip title="Download Receipt">
-              <Button
+              <Button permissionAction="export"
                 type="default"
                 size="small"
                 icon={<Download size={14} />}
@@ -219,12 +218,11 @@ const ViewBills = () => {
     <div className="space-y-6">
       <div className="module-page-header flex justify-between items-center">
         <Title level={2}>My Mess Bills</Title>
-        <DatePicker 
-          picker="month" 
+        <MomentMonthSelector
           value={selectedMonth}
           onChange={handleMonthChange}
           allowClear={false}
-        />
+ />
       </div>
 
       <Row gutter={16}>
@@ -289,7 +287,7 @@ const ViewBills = () => {
             <Spin size="small" />
           </div>
         ) : (
-          <div className={`flex flex-col items-center p-6 border rounded-lg ${statusInfo.color}`}>
+          <div className={`flex flex-col items-center p-6 border rounded-control ${statusInfo.color}`}>
             {statusInfo.icon}
             <Title level={4} className="mt-2 mb-1">{statusInfo.text}</Title>
             {attendance && (

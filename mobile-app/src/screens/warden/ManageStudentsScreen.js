@@ -1,17 +1,16 @@
+import { withScreenPermission } from '../../auth/PermissionContext';
+import { Text } from "../../components/common/ReferenceDesign";
+import MoreSectionNav from '../../components/common/MoreSectionNav';
+import Screen from '../../components/common/Screen';
+import Button from '../../components/common/Button';
+import Input from '../../components/common/Input';
+import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  ActivityIndicator,
-  Modal,
-  ScrollView,
-  TextInput
-} from 'react-native';
+import { Alert, View, FlatList, TouchableOpacity, ActivityIndicator, Modal, ScrollView } from 'react-native';
 
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
+import ImsProfileDetails from '../../components/common/ImsProfileDetails';
 import { User, Search, ChevronRight } from 'lucide-react-native';
 
 const ManageStudentsScreen = () => {
@@ -21,10 +20,50 @@ const ManageStudentsScreen = () => {
   const [enrollmentYear, setEnrollmentYear] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const [ims, setIms] = useState(null);
+  const [savingGuardian, setSavingGuardian] = useState(null);
 
   useEffect(() => {
     fetchStudents();
   }, []);
+
+  const selectedId = selectedStudent?.userId ?? selectedStudent?.id;
+  useEffect(() => {
+    if (!modalVisible || selectedId == null) return;
+    const request = new AbortController();
+    wardenAPI.getStudentProfileRecords(selectedId, request.signal)
+      .then(({ data }) => { if (!request.signal.aborted) setIms(data.data?.ims ?? null); })
+      .catch(() => { if (!request.signal.aborted) setIms(null); });
+    return () => request.abort();
+  }, [modalVisible, selectedId]);
+
+  const updateGuardian = async relative => {
+    setSavingGuardian(relative.id);
+    try {
+      const { data } = await wardenAPI.setGuardianLoginOverride(selectedId, relative.id, {
+        enabled: !relative.loginOverride, phone: relative.phone,
+      });
+      setIms(profile => ({ ...profile, relatives: profile.relatives.map(contact => contact.id === relative.id
+        ? { ...contact, loginOverride: data.data.loginOverride, canOverrideLogin: !contact.approved || data.data.loginOverride }
+        : contact
+      ) }));
+    } catch (error) {
+      Alert.alert('Could not update parent sign-in', error.response?.data?.message || 'Please try again.');
+    } finally {
+      setSavingGuardian(null);
+    }
+  };
+
+  const confirmGuardianUpdate = relative => Alert.alert(
+    relative.loginOverride ? 'Remove the parent sign-in override?' : 'Allow parent sign-in for this mobile number?',
+    relative.phone,
+    [{ text: 'Cancel', style: 'cancel' }, {
+      text: relative.loginOverride ? 'Remove override' : 'Allow sign-in',
+      onPress: () => updateGuardian(relative),
+    }]
+  );
+
+  const closeProfile = () => { if (savingGuardian === null) setModalVisible(false); };
 
   const fetchStudents = async (yearOverride) => {
     setLoading(true);
@@ -59,6 +98,7 @@ const ManageStudentsScreen = () => {
     return (
       <TouchableOpacity
         onPress={() => {
+          setIms(null);
           setSelectedStudent(item);
           setModalVisible(true);
         }}
@@ -66,7 +106,7 @@ const ManageStudentsScreen = () => {
       >
         <View className="flex-row items-center flex-1">
           <View className="bg-blue-100 p-3 rounded-full mr-4">
-            <User size={20} color="#3B82F6" />
+            <User size={20} color={colors.primary} />
           </View>
           <View>
             <Text className="font-bold text-gray-900">{item.userName}</Text>
@@ -92,7 +132,7 @@ const ManageStudentsScreen = () => {
               Not Assigned
             </Text>
           )}
-          <ChevronRight size={18} color="#9CA3AF" />
+          <ChevronRight size={18} color={colors.mutedText} />
         </View>
       </TouchableOpacity>
     );
@@ -105,21 +145,22 @@ const ManageStudentsScreen = () => {
   );
 
   return (
-    <View className="flex-1 bg-gray-50">
+    <Screen className="flex-1 bg-background">
       <Header />
+      <MoreSectionNav />
 
       <View className="p-4 flex-1">
-        <Text className="text-2xl font-bold text-gray-900 mb-4">
+        <Text className="text-2xl font-bold text-indigo-900 mb-4">
           Manage Students
         </Text>
 
         <View className="relative mb-4">
           <Search
             size={20}
-            color="#9CA3AF"
+            color={colors.mutedText}
             style={{ position: 'absolute', left: 12, top: 14 }}
           />
-          <TextInput
+          <Input
             placeholder="Search by name or roll..."
             value={search}
             onChangeText={setSearch}
@@ -131,35 +172,35 @@ const ManageStudentsScreen = () => {
           <Text className="text-sm font-semibold text-gray-700 mb-2">
             Filter by Enrollment Year
           </Text>
-          <View className="flex-row items-center">
-            <TextInput
+          <View className="flex-row flex-wrap items-center">
+            <Input
               placeholder="e.g. 2025"
               value={enrollmentYear}
               onChangeText={setEnrollmentYear}
               keyboardType="number-pad"
               maxLength={4}
-              className="flex-1 px-4 py-3 bg-white rounded-xl border border-gray-200"
+              className="w-full mb-3 px-4 py-3 bg-white rounded-xl border border-gray-200"
             />
-            <TouchableOpacity
+            <Button
               onPress={() => fetchStudents()}
-              className="ml-3 px-4 py-3 bg-blue-600 rounded-xl"
+              className="flex-1 mr-2 px-4 py-3 bg-blue-600 rounded-xl"
             >
               <Text className="text-white font-semibold">Apply</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
+            </Button>
+            <Button variant="secondary"
               onPress={() => {
                 setEnrollmentYear('');
                 fetchStudents('');
               }}
-              className="ml-2 px-4 py-3 bg-gray-200 rounded-xl"
+              className="flex-1 ml-2 px-4 py-3 bg-gray-100 rounded-xl"
             >
               <Text className="text-gray-700 font-semibold">Clear</Text>
-            </TouchableOpacity>
+            </Button>
           </View>
         </View>
 
         {loading ? (
-          <ActivityIndicator size="large" color="#4F46E5" />
+          <ActivityIndicator size="large" color={colors.primary} />
         ) : (
           <FlatList
             data={filteredStudents}
@@ -174,16 +215,16 @@ const ManageStudentsScreen = () => {
         )}
       </View>
 
-      <Modal visible={modalVisible} animationType="slide">
+      <Modal visible={modalVisible} animationType="slide" onRequestClose={closeProfile}>
         <View className="flex-1 bg-white">
           <View className="p-4 border-b flex-row justify-between">
             <Text className="text-xl font-bold">Student Details</Text>
-            <TouchableOpacity onPress={() => setModalVisible(false)}>
+            <TouchableOpacity onPress={closeProfile} disabled={savingGuardian !== null}>
               <Text className="text-gray-500">Close</Text>
             </TouchableOpacity>
           </View>
 
-          <ScrollView className="p-4">
+          <ScrollView contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled" className="p-4">
             {selectedStudent && (
               <>
                 <Text className="text-2xl font-bold">
@@ -192,25 +233,34 @@ const ManageStudentsScreen = () => {
                 <Text className="text-gray-500 mb-4">
                   Roll: {selectedStudent.roll_number || 'N/A'}
                 </Text>
-                <Text className="text-gray-500 mb-4">
+                <Text className="text-gray-500 mb-2">
                   Enrollment Year: {selectedStudent.enrollment_year || 'N/A'}
+                </Text>
+                <Text className="text-gray-500 mb-4">
+                  Department: {selectedStudent.department || 'N/A'}
                 </Text>
 
                 <Text className="font-bold mb-2">Room Assignment</Text>
                 {getRoomInfo(selectedStudent) ? (
-                  <Text className="text-green-600">
+                  <Text className="text-green-600 mb-4">
                     Room {getRoomInfo(selectedStudent).roomNumber}
                   </Text>
                 ) : (
-                  <Text className="text-orange-600">Not Assigned</Text>
+                  <Text className="text-orange-600 mb-4">Not Assigned</Text>
                 )}
               </>
             )}
+            <ImsProfileDetails ims={ims} renderGuardianAction={relative => (
+              <Button variant="secondary" permissionAction="edit" disabled={savingGuardian !== null}
+                loading={savingGuardian === relative.id} onPress={() => confirmGuardianUpdate(relative)}>
+                {relative.loginOverride ? 'Remove override' : 'Override for parent sign-in'}
+              </Button>
+            )} />
           </ScrollView>
         </View>
       </Modal>
-    </View>
+    </Screen>
   );
 };
 
-export default ManageStudentsScreen;
+export default withScreenPermission(ManageStudentsScreen, 'students');

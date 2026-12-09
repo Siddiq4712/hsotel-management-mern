@@ -4,7 +4,6 @@ import svgr from 'vite-plugin-svgr';
 import path from 'path';
 
 export default defineConfig({
-  base: './',
   plugins: [react(), svgr()],
   resolve: {
     alias: {
@@ -43,6 +42,7 @@ export default defineConfig({
   // ----------------------------------
   test: {
     alias: {
+      '/nec-logo.png': path.resolve(__dirname, './public/nec-logo.png'),
       '/nec_logo.jpeg': path.resolve(__dirname, './public/nec_logo.jpeg'),
       '/nec_image.jpg': path.resolve(__dirname, './public/nec_image.jpg')
     },

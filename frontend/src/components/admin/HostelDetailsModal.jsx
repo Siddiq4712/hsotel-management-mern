@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Form, Input, InputNumber, Modal, Spin, Switch, message } from 'antd';
+import { Alert, Divider, Form, Input, InputNumber, Modal, Select, Spin, Switch, message } from 'antd';
 import { adminAPI } from '../../services/api';
+import {
+  BATCH_RULE_OPTIONS,
+  DEPARTMENT_RULE_OPTIONS,
+  FILL_STRATEGY_OPTIONS,
+  RULE_ENFORCEMENT_OPTIONS,
+} from '../../../../shared/roomAllocationRules';
 
 export default function HostelDetailsModal({ hostelId, onClose, onSaved }) {
   const [form] = Form.useForm();
@@ -15,7 +21,13 @@ export default function HostelDetailsModal({ hostelId, onClose, onSaved }) {
       if (cancelled) return;
       const hostel = response.data.data;
       form.setFieldsValue({ name: hostel.name, address: hostel.address || '', contact_number: hostel.contact_number || '',
-        email: hostel.email || '', capacity: Number(hostel.capacity), is_active: Boolean(hostel.is_active) });
+        email: hostel.email || '', capacity: Number(hostel.capacity), is_active: Boolean(hostel.is_active),
+        auto_allocate_on_enroll: Boolean(hostel.auto_allocate_on_enroll),
+        auto_allocate_on_transfer: Boolean(hostel.auto_allocate_on_transfer),
+        room_allocation_strategy: hostel.room_allocation_strategy || 'fill_first',
+        room_department_rule: hostel.room_department_rule || 'any',
+        room_batch_rule: hostel.room_batch_rule || 'same_batch',
+        room_rule_enforcement: hostel.room_rule_enforcement || 'prefer' });
     }).catch(error => {
       if (!cancelled) setError(error.response?.data?.message || 'Unable to load hostel details. Close and try again.');
     }).finally(() => { if (!cancelled) setLoading(false); });
@@ -46,6 +58,21 @@ export default function HostelDetailsModal({ hostelId, onClose, onSaved }) {
         <InputNumber min={1} max={2147483647} precision={0} style={{ width: '100%' }} />
       </Form.Item>
       <Form.Item name="is_active" label="Active hostel" valuePropName="checked"><Switch /></Form.Item>
+      <Divider>Automatic Room Allocation Policy</Divider>
+      <Form.Item name="auto_allocate_on_enroll" label="Auto-allocate room on enrollment" valuePropName="checked"><Switch /></Form.Item>
+      <Form.Item name="auto_allocate_on_transfer" label="Auto-allocate room on transfer" valuePropName="checked"><Switch /></Form.Item>
+      <Form.Item name="room_allocation_strategy" label="Fill strategy">
+        <Select options={FILL_STRATEGY_OPTIONS} />
+      </Form.Item>
+      <Form.Item name="room_department_rule" label="Department roommate rule">
+        <Select options={DEPARTMENT_RULE_OPTIONS} />
+      </Form.Item>
+      <Form.Item name="room_batch_rule" label="Batch roommate rule">
+        <Select options={BATCH_RULE_OPTIONS} />
+      </Form.Item>
+      <Form.Item name="room_rule_enforcement" label="Rule enforcement">
+        <Select options={RULE_ENFORCEMENT_OPTIONS} />
+      </Form.Item>
     </Form>
   </Modal>;
 }

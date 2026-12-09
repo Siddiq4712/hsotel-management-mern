@@ -1,0 +1,39 @@
+.request-queue { color: #17263c; min-width: 0; }
+.request-queue-summary {
+  padding: 8px 20px; border-bottom: 1px solid #dbe4f0;
+  background: #eff6ff; color: #214584; font-size: 13px; font-weight: 600;
+}
+.request-queue-card {
+  container: request-queue / inline-size;
+}
+.request-queue-toolbar {
+  justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #e7edf5;
+}
+.request-queue-toolbar h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 650; }
+.request-queue-toolbar h2 span { padding: 1px 7px; border-radius: var(--ui-radius-tag); background: #eef2f8; color: #425875; font-size: 12px; }
+.request-panel-body { min-width: 0; padding: 16px 20px; }
+.request-queue-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.request-queue-filters > * { max-width: 100%; }
+.request-queue-filters > .request-queue-search { width: min(100%, 240px); }
+.request-queue-filters > .ant-select { width: 160px; }
+
+@container request-queue (min-width: 820px) {
+  .request-queue-card .request-queue-toolbar, .request-queue-filters { flex-wrap: nowrap; }
+  .request-queue-toolbar h2 { white-space: nowrap; }
+  .request-queue-filters > :is(.ant-select, .request-queue-search) { min-width: 0; }
+  .request-queue-filters > .ant-btn { flex-shrink: 0; }
+}
+
+.request-queue-message { padding: 16px 20px; }
+.request-queue-card .ant-table-thead > tr > th { background: #f4f7fb; color: #465b77; font-size: 12px; }
+.request-queue-card .ant-table-tbody > tr > td { padding-block: 15px; }
+.request-queue-card .ant-table-pagination { margin: 0; padding: 12px 20px; }
+.request-queue-card .ant-pagination-total-text { margin-inline-end: auto; color: #506582; font-size: 12px; }
+.request-queue-card .ant-tag { border-radius: var(--ui-radius-tag); }
+.request-queue-card .request-pending-tag::before {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin-inline-end: 5px;
+  border-radius: 50%; background: currentColor; vertical-align: middle;
+}
+@media (max-width: 640px) {
+  .request-queue-toolbar, .request-queue-summary, .request-panel-body { padding: 12px; }
+}

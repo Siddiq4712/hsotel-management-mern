@@ -1,0 +1,71 @@
+.room-status-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.room-status-tags .ant-tag { display: inline-flex; align-items: center; gap: 4px; margin: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+
+.room-availability-title { display: inline-flex; align-items: center; gap: 8px; }
+.room-availability-title svg { color: #b42318; }
+
+.room-availability-form { display: grid; gap: 14px; }
+.room-availability-field { display: grid; gap: 6px; }
+.room-availability-field > span { color: #405675; font-size: 12.5px; font-weight: 600; }
+.room-availability-field em { color: #b42318; font-style: normal; }
+.room-availability-field .ant-picker { width: 220px; }
+
+.room-availability-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+.room-availability-presets button {
+  padding: 3px 10px; border: 1px solid #dce5f2; border-radius: 999px; background: #f7f9fc;
+  color: #405675; font: inherit; font-size: 12px; cursor: pointer;
+}
+.room-availability-presets button:hover:not(:disabled) { border-color: #b8ccfb; background: #f3f6ff; }
+.room-availability-presets button.is-active { border-color: #3265ed; background: #edf2ff; color: #2455c8; }
+.room-availability-presets button:focus-visible { outline: 2px solid #3265ed; outline-offset: 1px; }
+
+.room-availability-occupants { display: grid; gap: 10px; padding: 14px; border: 1px solid #f6dfc0; border-radius: var(--ui-radius-surface, 10px); background: #fffaf2; }
+.room-availability-occupants h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #8a4a0f; font-size: 13.5px; font-weight: 650; }
+.room-availability-occupants > ul { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; color: #405675; font-size: 12.5px; }
+.room-availability-occupants > ul .ant-tag { margin-left: 6px; }
+
+.room-availability-choice { display: grid !important; gap: 8px; }
+.room-availability-choice .ant-radio-wrapper {
+  align-items: flex-start; margin: 0; padding: 10px 12px;
+  border: 1px solid #e1e8f2; border-radius: var(--ui-radius-control, 8px); background: #fff;
+}
+.room-availability-choice .ant-radio-wrapper-checked { border-color: #3265ed; background: #f5f8ff; }
+.room-availability-choice-title { display: flex; align-items: center; gap: 6px; color: #17263c; font-weight: 600; }
+.room-availability-choice-desc { display: block; margin-top: 2px; color: #5f7290; font-size: 12px; }
+
+.room-availability-note { margin: 0; color: #526681; font-size: 13px; }
+
+.room-move-preview { display: grid; gap: 8px; color: #17263c; }
+.room-move-preview-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 10px; }
+.room-move-preview-header h4 { margin: 0; font-size: 14px; font-weight: 650; }
+.room-move-preview-header > span { color: #405675; font-size: 13px; }
+.room-move-destination { overflow: hidden; border: 1px solid #c9d8fb; border-radius: var(--ui-radius-control, 8px); background: #fff; }
+.room-move-destination-header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px;
+  background: #f0f5ff; color: #405675; font-size: 13px;
+}
+.room-move-destination-header svg { color: #2455c8; }
+.room-move-destination-header h5 { margin: 0; color: #173e8a; font-size: 16px; font-weight: 650; }
+.room-move-count { margin-inline-start: auto; }
+.room-move-roster, .room-move-unplaced { display: grid; gap: 8px 12px; margin: 0; padding: 10px 12px; list-style: none; }
+.room-move-roster { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.room-move-roster li, .room-move-unplaced li { display: grid; justify-items: start; gap: 3px; overflow-wrap: anywhere; }
+.room-move-roster strong, .room-move-unplaced strong { font-size: 13px; }
+.room-move-roster li > span:not(.ant-tag), .room-move-unplaced li > span { color: #405675; font-size: 12px; }
+.room-move-unplaced { padding: 4px 0 0; }
+
+.room-availability-restore p { margin: 0 0 12px; }
+.room-availability-restore dl { display: grid; gap: 8px; margin: 0; padding: 12px 14px; border-radius: var(--ui-radius-control, 8px); background: #f7f9fc; }
+.room-availability-restore dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.room-availability-restore dt { color: #526681; font-size: 12.5px; }
+.room-availability-restore dd { margin: 0; color: #17263c; font-weight: 600; text-align: right; }
+
+.room-category-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; padding: 8px 12px;
+  border: 1px solid #c9d8fb; border-radius: var(--ui-radius-control, 8px); background: #f3f6ff; color: #17263c; font-size: 13px;
+}
+.room-category-bar-mix { color: #5f7290; font-size: 12px; }
+.room-category-bar-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.room-category-skipped { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.room-category-skipped li { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--ui-radius-control, 8px); background: #fff6f5; }
+.room-category-skipped span { color: #8a2b1f; font-size: 12.5px; }

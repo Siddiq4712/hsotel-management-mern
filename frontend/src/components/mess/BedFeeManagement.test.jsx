@@ -38,9 +38,14 @@ describe('Add student to bed fees', () => {
     expect(within(duplicateRow).getByRole('radio')).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: 'Add Bed Fee' })).toBeDisabled();
 
+    const college = within(dialog).getByRole('radiogroup', { name: 'Filter students by college' });
+    fireEvent.click(within(college).getByRole('radio', { name: 'LAPC' }));
+    expect(within(dialog).queryByText('B.HARIRAAM')).not.toBeInTheDocument();
+    fireEvent.click(within(college).getByRole('radio', { name: 'All' }));
     fireEvent.change(within(dialog).getByLabelText('Search bed fee students'), { target: { value: '24104085' } });
     expect(within(dialog).queryByText('ALREADY CHARGED')).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('radio'));
+    const studentRow = within(dialog).getByText('B.HARIRAAM').closest('tr');
+    fireEvent.click(within(studentRow).getByRole('radio'));
     fireEvent.change(within(dialog).getByRole('spinbutton'), { target: { value: '500' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add Bed Fee' }));
 

@@ -1,41 +1,38 @@
 {
   "expo": {
-    "name": "HostelManagementApp",
+    "name": "NEC Hostel",
     "slug": "hostelmanagementapp",
     "scheme": "hostelapp",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/nec-hostel-launcher.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
-    },
     "ios": {
       "supportsTablet": true
     },
     "android": {
-      "package": "com.yourname.hostelmanagement",
+      "package": "in.edu.nec.hostelmanagement",
+      "googleServicesFile": "./android/app/google-services.json",
+      "versionCode": 4,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
-      },
-      "edgeToEdgeEnabled": true
+        "foregroundImage": "./assets/nec-hostel-launcher-foreground.png",
+        "backgroundColor": "#EAF1FF"
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "extra": {
-      "API_BASE_URL": "http://192.168.29.1:5001/api",
+      "API_BASE_URL": "https://erp.nec.edu.in/hostel_management",
       "GEOFENCE_LAT": "9.1474619",
       "GEOFENCE_LNG": "77.8276993",
       "GEOFENCE_RADIUS_M": "200"
     },
     "plugins": [
+      "./plugins/withApiNetworkSecurity",
       "expo-web-browser",
-      "expo-font"
+      "expo-font",
+      "expo-notifications"
     ]
   }
 }

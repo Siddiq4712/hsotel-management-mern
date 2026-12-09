@@ -1,11 +1,13 @@
 import { Op } from 'sequelize';
 import { DailyConsumption, MessDailyExpense, ExpenseType, AdditionalIncome, IncomeType, FoodOrder, MessBillingSnapshot, MessBill, DailyRateLog } from '../models/index.js';
 import { getBillingDays, billingMonth } from './billingDays.js';
-import { hostelPolicy } from './inventoryBilling.js';
+import { hostelPolicy, inventoryFinancialWhere, policyError } from './inventoryBilling.js';
 import { sharedHistoricalCalculation } from './sharedHistoricalBilling.js';
+import { historicalMonthlyRate } from './historicalMonthlyRate.js';
+import { MonthlyConsumption } from '../models/inventoryBilling.js';
 
 // Every open-month report, rate, and bill uses these exact costs and approval-backed days.
-async function getHostelCalculation(hostelId, month, year, transaction) {
+async function getHostelCalculation(hostelId, month, year, transaction, inventoryId) {
   const period = billingMonth(month, year);
   const snapshot = await MessBillingSnapshot.findOne({where:{hostel_id:hostelId,month,year},transaction});
   if (snapshot) {
@@ -23,10 +25,12 @@ async function getHostelCalculation(hostelId, month, year, transaction) {
   }
   const billing = await getBillingDays(hostelId, month, year, transaction);
   const range = { [Op.between]: [billing.start, billing.end] };
-  const [consumption, expenseRows, incomeRows, specialOrders] = await Promise.all([
-    DailyConsumption.sum('total_cost', { where: { hostel_id: hostelId, consumption_date: range }, transaction }),
-    MessDailyExpense.findAll({ where: { hostel_id: hostelId, expense_date: range }, include: [{ model: ExpenseType, as: 'ExpenseType' }], transaction }),
-    AdditionalIncome.findAll({ where: { hostel_id: hostelId, received_date: range }, include: [{ model: IncomeType, as: 'IncomeType' }], transaction }),
+  const costs = inventoryId ? inventoryFinancialWhere(inventoryId, [Number(hostelId)]) : { hostel_id: hostelId };
+  const [consumption, monthlyConsumption, expenseRows, incomeRows, specialOrders] = await Promise.all([
+    DailyConsumption.sum('total_cost', { where: { ...costs, consumption_date: range }, transaction }),
+    MonthlyConsumption.sum('total_cost', { where: { hostel_id: hostelId, ...(inventoryId ? { inventory_id: inventoryId } : {}), period_start: period.start }, transaction }),
+    MessDailyExpense.findAll({ where: { ...costs, expense_date: range }, include: [{ model: ExpenseType, as: 'ExpenseType' }], transaction }),
+    AdditionalIncome.findAll({ where: { ...costs, received_date: range }, include: [{ model: IncomeType, as: 'IncomeType' }], transaction }),
     FoodOrder.sum('total_amount', { where: { hostel_id: hostelId, status: { [Op.ne]: 'cancelled' }, payment_status: 'pending', requested_time: { [Op.between]: [new Date(`${billing.start}T00:00:00+05:30`), new Date(`${billing.end}T23:59:59.999+05:30`)] } }, transaction })
   ]);
   const grouped = new Map();
@@ -34,7 +38,7 @@ async function getHostelCalculation(hostelId, month, year, transaction) {
     const name = row.ExpenseType?.name || 'Other expenses';
     grouped.set(name, (grouped.get(name) || 0) + Number(row.amount));
   }
-  const expenses = [{ name: 'Rice & Grocery', amount: Number(consumption || 0) }, ...[...grouped].map(([name, amount]) => ({ name, amount }))];
+  const expenses = [{ name: 'Rice & Grocery', amount: Number(consumption || 0) + Number(monthlyConsumption || 0) }, ...[...grouped].map(([name, amount]) => ({ name, amount }))];
   const waterTotal = [...grouped].filter(([name]) => /water/i.test(name)).reduce((sum, [, value]) => sum + value, 0);
   const income = name => incomeRows.filter(row => row.IncomeType?.name === name).reduce((sum, row) => sum + Number(row.amount), 0);
   const deductions = {
@@ -54,13 +58,15 @@ async function getHostelCalculation(hostelId, month, year, transaction) {
 }
 
 export async function getMessCalculation(hostelId, month, year, transaction) {
+  const monthly = await historicalMonthlyRate(hostelId, month, year, transaction);
+  if (monthly) return monthly;
   const policy = await hostelPolicy(hostelId, billingMonth(month, year).start, transaction);
   const historical = await sharedHistoricalCalculation(policy, hostelId, month, year, transaction);
   if (historical) return historical;
-  const own = await getHostelCalculation(hostelId, month, year, transaction);
+  const own = await getHostelCalculation(hostelId, month, year, transaction, policy.inventory_id);
   if (own.finalized || own.legacyFinalized) return own;
   if (policy.mode !== 'shared') return { ...own, billingMode: 'hostel' };
-  const members = await Promise.all(policy.hostel_ids.map(id => id === Number(hostelId) ? own : getHostelCalculation(id, month, year, transaction)));
+  const members = await Promise.all(policy.hostel_ids.map(id => id === Number(hostelId) ? own : getHostelCalculation(id, month, year, transaction, policy.inventory_id)));
   if (members.some(member => member.legacyFinalized || member.finalized)) throw Object.assign(new Error('This shared period has inconsistent finalized records. Preserve the existing bills and review the group.'), { status: 409 });
   const studentDays = new Set();
   for (const member of members) for (const [student, days] of member.billing.byStudent) for (const date of days.billableDates || []) {
@@ -69,20 +75,26 @@ export async function getMessCalculation(hostelId, month, year, transaction) {
     studentDays.add(key);
   }
   const range = { [Op.between]: [own.billing.start, own.billing.end] };
-  const [poolCost, poolExpenses] = await Promise.all([
+  const [poolCost, monthlyPoolCost, poolExpenses, poolIncomes] = await Promise.all([
     DailyConsumption.sum('total_cost', { where: { inventory_id: policy.inventory_id, hostel_id: null, consumption_date: range }, transaction }),
+    MonthlyConsumption.sum('total_cost', { where: { inventory_id: policy.inventory_id, hostel_id: null, period_start: own.billing.start }, transaction }),
     MessDailyExpense.findAll({ where: { inventory_id: policy.inventory_id, hostel_id: null, expense_date: range }, include: [{ model: ExpenseType, as: 'ExpenseType' }], transaction }),
+    AdditionalIncome.findAll({ where: { inventory_id: policy.inventory_id, hostel_id: null, received_date: range }, include: [{ model: IncomeType, as: 'IncomeType' }], transaction }),
   ]);
   const grouped = new Map();
   for (const member of members) for (const expense of member.expenses) grouped.set(expense.name, (grouped.get(expense.name) || 0) + expense.amount);
-  grouped.set('Rice & Grocery', (grouped.get('Rice & Grocery') || 0) + Number(poolCost || 0));
+  grouped.set('Rice & Grocery', (grouped.get('Rice & Grocery') || 0) + Number(poolCost || 0) + Number(monthlyPoolCost || 0));
   for (const row of poolExpenses) grouped.set(row.ExpenseType?.name || 'Other expenses', (grouped.get(row.ExpenseType?.name || 'Other expenses') || 0) + Number(row.amount));
   const expenses = [...grouped].map(([name, amount]) => ({ name, amount }));
   const waterTotal = expenses.filter(row => /water/i.test(row.name)).reduce((sum, row) => sum + row.amount, 0);
   const poolWater = poolExpenses.filter(row => /water/i.test(row.ExpenseType?.name || '')).reduce((sum, row) => sum + Number(row.amount), 0);
   const totalManDays = members.reduce((sum, member) => sum + member.billing.totalManDays, 0);
   const totalBaseDays = members.reduce((sum, member) => sum + member.billing.totalBaseDays, 0);
-  const deductions = Object.fromEntries(Object.keys(own.deductions).map(key => [key, { amount: members.reduce((sum, member) => sum + Number(member.deductions[key]?.amount || 0), 0) }]));
+  const poolIncomeAmount = name => poolIncomes.filter(row => row.IncomeType?.name === name).reduce((sum, row) => sum + Number(row.amount), 0);
+  const poolDeductions = { cashToken: poolIncomeAmount('Cash Token'), creditToken: poolIncomeAmount('Sister Concern Bill'), guestIncome: poolIncomeAmount('Student Guest Income') };
+  const deductions = Object.fromEntries(Object.keys(own.deductions).map(key => [key, {
+    amount: members.reduce((sum, member) => sum + Number(member.deductions[key]?.amount || 0), 0) + Number(poolDeductions[key] || 0),
+  }]));
   const totalDeductions = Object.values(deductions).reduce((sum, row) => sum + row.amount, 0);
   const subTotal = expenses.reduce((sum, row) => sum + row.amount, 0);
   const totalExpenses = Math.max(0, subTotal - totalDeductions);
@@ -93,6 +105,10 @@ export async function getMessCalculation(hostelId, month, year, transaction) {
     waterRate: own.waterRate + (totalBaseDays ? poolWater / totalBaseDays : 0),
     sharedSummary: { inventoryId: policy.inventory_id, hostelIds: policy.hostel_ids, totalManDays, totalBaseDays, grossExpenses: subTotal, deductions: totalDeductions,
       foodExpenses, waterTotal, dailyRate: totalManDays > 0 ? foodExpenses / totalManDays : 0 } };
+}
+
+export function assertBillingDetails(calculation, message) {
+  if (calculation.rateOnly) throw policyError(message);
 }
 
 export function studentWaterCharge(calculation, days, fees = []) {

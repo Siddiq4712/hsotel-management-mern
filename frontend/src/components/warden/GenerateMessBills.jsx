@@ -1,9 +1,7 @@
-import { DatePicker } from '../common/MomentPickers';
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import {
-  Card, Form, InputNumber, Button, message, Table, Tag, Space,
-  Statistic, Row, Col, Typography, Divider
-} from 'antd';
+import { Card, Form, InputNumber, message, Table, Tag, Space, Statistic, Row, Col, Typography, Divider } from 'antd';
 import { wardenAPI } from '../../services/api';
 import moment from 'moment';
 
@@ -127,7 +125,7 @@ const GenerateMessBills = () => {
       render: (_, record) => (
         <Space>
           {record.status !== 'paid' && (
-            <Button 
+            <Button permissionAction="edit" 
               type="primary" 
               size="small" 
               onClick={() => handleStatusChange(record.id, 'paid')}
@@ -159,10 +157,9 @@ const GenerateMessBills = () => {
                 label="Month"
                 rules={[{ required: true, message: 'Please select month' }]}
               >
-                <DatePicker 
-                  picker="month" 
+                <MomentMonthSelector
                   style={{ width: '100%' }} 
-                />
+ />
               </Form.Item>
               
               <Form.Item
@@ -178,7 +175,7 @@ const GenerateMessBills = () => {
               </Form.Item>
               
               <Form.Item>
-                <Button type="primary" htmlType="submit" loading={loading} block>
+                <Button permissionAction="generate" type="primary" htmlType="submit" loading={loading} block>
                   Generate Bills for Month
                 </Button>
               </Form.Item>
@@ -212,10 +209,9 @@ const GenerateMessBills = () => {
       {/* Mess Bills Table */}
       <Card title="Mess Bills">
         <Space style={{ marginBottom: 16 }}>
-          <DatePicker 
-            picker="month" 
+          <MomentMonthSelector
             value={currentMonth}
-            onChange={value => setCurrentMonth(value)}
+            onChange={setCurrentMonth}
           />
         </Space>
         

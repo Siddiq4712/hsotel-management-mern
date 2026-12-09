@@ -1,14 +1,14 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import { PermissionButton as Button } from '../common/PermissionControls';
 import { exportWorkbook } from '../../utils/reportExport';
-import { DatePicker } from '../common/MomentPickers';
 import React, { useState } from 'react';
-import { Card, Button, Row, Col, Table, message, Spin, Descriptions, Tag, Typography } from 'antd';
+import { Card, Row, Col, Table, message, Spin, Descriptions, Tag, Typography } from 'antd';
 import { DownloadOutlined, CalculatorOutlined } from '@ant-design/icons';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
 import * as XLSX from 'xlsx';
 
 const { Title, Text } = Typography;
-const { MonthPicker } = DatePicker;
 
 const MessBillReport = () => {
   const [selectedMonth, setSelectedMonth] = useState(moment());
@@ -124,7 +124,7 @@ const MessBillReport = () => {
     <Card title="Monthly Mess Bill Report">
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
         <Col>
-          <MonthPicker value={selectedMonth} onChange={setSelectedMonth} format="MMMM YYYY" style={{ width: 200 }}/>
+          <MomentMonthSelector value={selectedMonth} onChange={setSelectedMonth} />
         </Col>
         <Col>
           <Button type="primary" icon={<CalculatorOutlined />} onClick={handleGenerateReport} loading={loading}>
@@ -132,7 +132,7 @@ const MessBillReport = () => {
           </Button>
         </Col>
         <Col>
-          <Button icon={<DownloadOutlined />} onClick={handleExport} disabled={!summaryData}>
+          <Button permissionAction="export" icon={<DownloadOutlined />} onClick={handleExport} disabled={!summaryData}>
             Export to Excel
           </Button>
         </Col>

@@ -34,6 +34,16 @@ it('chooses the next weekly occurrence, including today and Sunday rollover', ()
 });
 it('opens Add confirmation and submits one dated request without a cart', async () => {
   render(<StudentFoodMenu />);
+  await screen.findByText('Extra egg');
+  const category = within(screen.getByRole('radiogroup', { name: 'Food category' }));
+  const meal = within(screen.getByRole('radiogroup', { name: 'Meal' }));
+  fireEvent.click(category.getByRole('radio', { name: 'Veg' }));
+  expect(screen.queryByText('Extra egg')).not.toBeInTheDocument();
+  fireEvent.click(category.getByRole('radio', { name: 'Non-Veg' }));
+  fireEvent.click(meal.getByRole('radio', { name: 'Dinner' }));
+  expect(screen.queryByText('Extra egg')).not.toBeInTheDocument();
+  fireEvent.click(meal.getByRole('radio', { name: 'Lunch' }));
+  expect(screen.getByRole('tab', { name: 'New request', selected: true })).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
   const dialog = await screen.findByRole('dialog');
   expect(studentAPI.createFoodOrder).not.toHaveBeenCalled();

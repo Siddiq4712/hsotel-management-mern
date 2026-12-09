@@ -1,6 +1,7 @@
-import { DatePicker } from '../common/MomentPickers';
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import { Card, Row, Col, Statistic, Select, Button, Table, message, Space, Modal, Spin } from 'antd';
+import { Card, Row, Col, Statistic, Select, Table, message, Space, Modal, Spin } from 'antd';
 import { DollarOutlined, UserOutlined, CalendarOutlined, FileTextOutlined } from '@ant-design/icons';
 import api from '../../services/api';
 import moment from 'moment';
@@ -8,7 +9,6 @@ import { Bar, Pie } from 'react-chartjs-2';
 import 'chart.js/auto';
 
 const { Option } = Select;
-const { MonthPicker } = DatePicker;
 
 const MessBillingDashboard = () => {
   const [loading, setLoading] = useState(false);
@@ -202,17 +202,15 @@ const MessBillingDashboard = () => {
       <Card bordered={false}>
         <Row gutter={[16, 16]} align="middle" style={{ marginBottom: 16 }}>
           <Col xs={24} sm={12} md={6} lg={6}>
-            <DatePicker
-              picker="month"
+            <MomentMonthSelector
               value={moment(`${year}-${month}-01`)}
               onChange={handleMonthChange}
-              format="MMMM YYYY"
               style={{ width: '100%' }}
-            />
+ />
           </Col>
           <Col xs={24} sm={12} md={9} lg={9}>
             <Space>
-              <Button
+              <Button permissionAction="generate"
                 type="primary"
                 onClick={handleGenerateBills}
                 loading={generating}

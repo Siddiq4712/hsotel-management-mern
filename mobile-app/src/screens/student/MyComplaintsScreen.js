@@ -1,19 +1,78 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, ActivityIndicator, Alert, TouchableOpacity, TextInput, Modal } from 'react-native';
-import { studentAPI } from '../../api/api';
-import { MessageCircle, Calendar, CheckCircle, Clock, AlertCircle, XCircle, User, AlertTriangle, ChevronDown, ChevronUp, Search } from 'lucide-react-native';
+import { withScreenPermission } from '../../auth/PermissionContext';
+import { NewRequestCard } from '../../components/student/RequestUI';
+import ProgressiveRows from '../../components/common/ProgressiveRows';
+import { Text } from '../../components/common/ReferenceDesign';
+import Screen from '../../components/common/Screen';
+import Button from '../../components/common/Button';
+import Input from '../../components/common/Input';
+import Card from '../../components/common/Card';
+import colors from '../../theme/colors';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, ScrollView, ActivityIndicator, TouchableOpacity, Modal, StyleSheet, Image, Platform } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
+import * as DocumentPicker from 'expo-document-picker';
+import { useFocusEffect } from '@react-navigation/native';
+import { useStudentVisible } from '../../components/student/StudentPresentation';
+import { guestAPI, studentAPI } from '../../api/api';
+import { openComplaintPhoto } from '../../utils/complaintPhotos';
+import { MessageCircle, Calendar, CheckCircle, AlertTriangle, XCircle, Search, Image as ImageIcon, X } from 'lucide-react-native';
 import moment from 'moment';
-import Header from '../../components/common/Header';
-import StatusBadge from '../../components/common/StatusBadge'; // Reusing common badge component
-import { Picker } from '@react-native-picker/picker';
-const ComplaintManagementScreen = ({ navigation }) => {
+import Header from '../../components/student/StudentHeader';
+import ReferenceHeader from '../../components/common/ReferenceHeader';
+import StatusBadge from '../../components/common/StatusBadge';
+import { Picker } from '../../components/common/Picker';
+
+const CATEGORIES = [
+  { value: 'room', label: 'Room Issues', description: 'Problems related to your room' },
+  { value: 'mess', label: 'Mess Issues', description: 'Food quality or mess service problems' },
+  { value: 'facility', label: 'Facility Issues', description: 'Problems with hostel facilities' },
+  { value: 'maintenance', label: 'Maintenance', description: 'Repair or maintenance requests' },
+  { value: 'discipline', label: 'Discipline Issues', description: 'Behavioral or rule-related issues' },
+  { value: 'other', label: 'Other', description: 'Any other issues' },
+];
+
+const PRIORITIES = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'urgent', label: 'Urgent' },
+];
+
+const COMPLAINT_STATUSES = [
+  { value: 'submitted', label: 'Submitted' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'closed', label: 'Closed' },
+];
+
+const PRIORITY_TONES = {
+  urgent: { bg: colors.dangerSoft, border: colors.dangerTint, text: colors.danger },
+  high: { bg: colors.warningSoft, border: colors.warningTint, text: colors.warning },
+  medium: { bg: colors.primarySoft, border: colors.primaryTint, text: colors.primary },
+  low: { bg: colors.successSoft, border: colors.successTint, text: colors.success },
+};
+
+const CATEGORY_TONES = {
+  room: { bg: colors.surface, border: colors.border, text: colors.mutedText },
+  mess: { bg: colors.surface, border: colors.border, text: colors.mutedText },
+  facility: { bg: colors.surface, border: colors.border, text: colors.mutedText },
+  maintenance: { bg: colors.surface, border: colors.border, text: colors.mutedText },
+  discipline: { bg: colors.surface, border: colors.border, text: colors.mutedText },
+};
+
+const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false }) => {
+  const isVisible = useStudentVisible();
+  const complaintsAPI = guest ? guestAPI : studentAPI;
   const [formData, setFormData] = useState({
     subject: '',
     description: '',
     category: '',
-    priority: 'medium'
+    priority: 'medium',
   });
-  
+
+  const MAX_PHOTOS = 5;
+  const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+  const [photos, setPhotos] = useState([]);
   const [complaints, setComplaints] = useState([]);
   const [filteredComplaints, setFilteredComplaints] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -22,30 +81,25 @@ const ComplaintManagementScreen = ({ navigation }) => {
   const [tempFilters, setTempFilters] = useState({ status: 'all', category: 'all', priority: 'all', searchQuery: '' });
   const [appliedFilters, setAppliedFilters] = useState({ status: 'all', category: 'all', priority: 'all', searchQuery: '' });
 
-  useEffect(() => {
-    fetchComplaints();
-  }, []);
-
-  useEffect(() => {
-    applyFilters();
-  }, [complaints, appliedFilters]);
-
-  const fetchComplaints = async () => {
+  const fetchComplaints = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await studentAPI.getMyComplaints();
+      const response = await complaintsAPI.getMyComplaints();
       setComplaints(response.data.data || []);
     } catch (error) {
       console.error('Error fetching complaints:', error);
-      Alert.alert('Error', error.message || 'Failed to fetch complaints.');
+      AppAlert.alert('Error', error.message || 'Failed to fetch complaints.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [complaintsAPI]);
 
-  const applyFilters = () => {
+  useFocusEffect(useCallback(() => {
+    if (isVisible) fetchComplaints();
+  }, [fetchComplaints, isVisible]));
+
+  useEffect(() => {
     let result = [...complaints];
-    
     if (appliedFilters.status !== 'all') {
       result = result.filter(c => c.status === appliedFilters.status);
     }
@@ -57,35 +111,111 @@ const ComplaintManagementScreen = ({ navigation }) => {
     }
     if (appliedFilters.searchQuery) {
       const query = appliedFilters.searchQuery.toLowerCase();
-      result = result.filter(c => 
-        c.subject.toLowerCase().includes(query) || 
-        c.description.toLowerCase().includes(query)
+      result = result.filter(c =>
+        c.subject?.toLowerCase().includes(query) ||
+        c.description?.toLowerCase().includes(query)
       );
     }
     result.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     setFilteredComplaints(result);
+  }, [complaints, appliedFilters]);
+
+  const pickPhotos = async () => {
+    try {
+      const remaining = MAX_PHOTOS - photos.length;
+      if (remaining <= 0) {
+        AppAlert.alert('Photo limit reached', `You can attach up to ${MAX_PHOTOS} photos per complaint.`);
+        return;
+      }
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['image/png', 'image/jpeg', 'image/webp', 'image/*'],
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+      if (result.canceled || !result.assets?.length) return;
+
+      const next = [];
+      let skippedMessage = '';
+      for (const asset of result.assets) {
+        const mime = String(asset.mimeType || '').toLowerCase();
+        const name = String(asset.name || '').toLowerCase();
+        const isImage = mime ? mime.startsWith('image/') : /\.(png|jpe?g|webp|heic|heif)$/i.test(name);
+        if (!isImage) {
+          skippedMessage = skippedMessage || `${asset.name || 'Selected file'} is not an image.`;
+          continue;
+        }
+        if (asset.size && asset.size > MAX_PHOTO_BYTES) {
+          skippedMessage = skippedMessage || `${asset.name || 'Image'} exceeds the 5 MB limit.`;
+          continue;
+        }
+        const duplicate = photos.some(p => p.uri === asset.uri) || next.some(p => p.uri === asset.uri);
+        if (!duplicate) next.push(asset);
+      }
+
+      const accepted = next.slice(0, remaining);
+      if (next.length > remaining) {
+        skippedMessage = skippedMessage || `Up to ${MAX_PHOTOS} photos can be attached.`;
+      }
+      if (accepted.length > 0) {
+        setPhotos(prev => [...prev, ...accepted]);
+      }
+      if (skippedMessage) {
+        AppAlert.alert('Some files skipped', skippedMessage);
+      }
+    } catch (error) {
+      AppAlert.alert('Cannot select photos', error.message || 'Unable to open photo picker.');
+    }
+  };
+
+  const removePhoto = (uri) => {
+    setPhotos(prev => prev.filter(item => item.uri !== uri));
   };
 
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
-      if (!formData.subject || !formData.description || !formData.category) {
-        Alert.alert('Error', 'Subject, description, and category are required.');
+      if (!formData.subject.trim() || !formData.description.trim() || !formData.category) {
+        AppAlert.alert('Error', 'Subject, description, and category are required.');
         setSubmitting(false);
         return;
       }
-      await studentAPI.createComplaint(formData);
-      Alert.alert('Success', 'Complaint submitted successfully!');
+      let payload = formData;
+      if (photos.length > 0) {
+        const data = new FormData();
+        data.append('subject', formData.subject.trim());
+        data.append('description', formData.description.trim());
+        data.append('category', formData.category);
+        data.append('priority', formData.priority);
+        photos.forEach((photo, index) => {
+          if (Platform.OS === 'web' && photo.file) {
+            data.append('photos', photo.file);
+          } else {
+            data.append('photos', {
+              uri: photo.uri,
+              name: photo.name || `photo-${index + 1}.jpg`,
+              type: photo.mimeType || 'image/jpeg',
+            });
+          }
+        });
+        payload = data;
+      }
+      await complaintsAPI.createComplaint(payload);
+      AppAlert.alert('Success', 'Complaint submitted successfully!');
       setFormData({
         subject: '',
         description: '',
         category: '',
-        priority: 'medium'
+        priority: 'medium',
       });
-      fetchComplaints(); // Refresh list
+      setPhotos([]);
+      if (view === 'form') {
+        navigation?.goBack();
+      } else {
+        fetchComplaints();
+      }
     } catch (error) {
       console.error('Complaint creation error:', error);
-      Alert.alert('Error', error.message || 'Failed to submit complaint');
+      AppAlert.alert('Error', error.message || 'Failed to submit complaint');
     } finally {
       setSubmitting(false);
     }
@@ -96,8 +226,9 @@ const ComplaintManagementScreen = ({ navigation }) => {
       subject: '',
       description: '',
       category: '',
-      priority: 'medium'
+      priority: 'medium',
     });
+    setPhotos([]);
   };
 
   const handleApplyFilters = () => {
@@ -106,308 +237,321 @@ const ComplaintManagementScreen = ({ navigation }) => {
   };
 
   const handleResetFilters = () => {
-    setTempFilters({ status: 'all', category: 'all', priority: 'all', searchQuery: '' });
-    setAppliedFilters({ status: 'all', category: 'all', priority: 'all', searchQuery: '' });
+    const empty = { status: 'all', category: 'all', priority: 'all', searchQuery: '' };
+    setTempFilters(empty);
+    setAppliedFilters(empty);
     setShowFilterModal(false);
   };
 
-  const getPriorityColor = (priority) => {
-    switch (priority) {
-      case 'urgent': return 'bg-red-50 text-red-700 border-red-200';
-      case 'high': return 'bg-orange-50 text-orange-700 border-orange-200';
-      case 'medium': return 'bg-yellow-50 text-yellow-700 border-yellow-200';
-      case 'low': return 'bg-green-50 text-green-700 border-green-200';
-      default: return 'bg-gray-50 text-gray-700 border-gray-200';
-    }
-  };
+  const hasActiveFilters =
+    appliedFilters.status !== 'all' ||
+    appliedFilters.category !== 'all' ||
+    appliedFilters.priority !== 'all' ||
+    Boolean(appliedFilters.searchQuery);
 
-  const getCategoryColor = (category) => {
-    switch (category) {
-      case 'room': return 'bg-blue-50 text-blue-700 border-blue-200';
-      case 'mess': return 'bg-green-50 text-green-700 border-green-200';
-      case 'facility': return 'bg-purple-50 text-purple-700 border-purple-200';
-      case 'maintenance': return 'bg-orange-50 text-orange-700 border-orange-200';
-      case 'discipline': return 'bg-red-50 text-red-700 border-red-200';
-      default: return 'bg-gray-50 text-gray-700 border-gray-200';
-    }
-  };
-
-  const categories = [
-    { value: 'room', label: 'Room Issues', description: 'Problems related to your room' },
-    { value: 'mess', label: 'Mess Issues', description: 'Food quality or mess service problems' },
-    { value: 'facility', label: 'Facility Issues', description: 'Problems with hostel facilities' },
-    { value: 'maintenance', label: 'Maintenance', description: 'Repair or maintenance requests' },
-    { value: 'discipline', label: 'Discipline Issues', description: 'Behavioral or rule-related issues' },
-    { value: 'other', label: 'Other', description: 'Any other issues' }
+  const stats = [
+    { label: 'Total', count: complaints.length },
+    { label: 'Submitted', count: complaints.filter(c => c.status === 'submitted').length },
+    { label: 'In Progress', count: complaints.filter(c => c.status === 'in_progress').length },
+    { label: 'Resolved', count: complaints.filter(c => c.status === 'resolved').length },
   ];
 
-  const priorities = [
-    { value: 'low', label: 'Low', description: 'Non-urgent issues' },
-    { value: 'medium', label: 'Medium', description: 'Standard priority' },
-    { value: 'high', label: 'High', description: 'Important issues requiring quick attention' },
-    { value: 'urgent', label: 'Urgent', description: 'Critical issues requiring immediate attention' }
-  ];
+  const selectedCategoryInfo = CATEGORIES.find(cat => cat.value === formData.category);
 
-  const complaintStatuses = [
-    { value: 'submitted', label: 'Submitted' },
-    { value: 'in_progress', label: 'In Progress' },
-    { value: 'resolved', label: 'Resolved' },
-    { value: 'closed', label: 'Closed' }
-  ];
+  if (view === 'form') {
+    return (
+      <Screen style={styles.screen}>
+        {guest ? <ReferenceHeader title="New Complaint" back notifications={false} settings={false} /> : <Header title="New Complaint" back />}
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Submit New Complaint card */}
+          <View style={styles.formCard}>
 
-  return (
-    <View className="flex-1 bg-gray-50">
-      <Header />
-      <ScrollView className="p-4">
-        <Text className="text-3xl font-bold text-gray-900 mb-2">Complaint Management</Text>
-        <Text className="text-gray-600 mb-6">Submit and track complaints related to your hostel stay</Text>
-
-        {/* Statistics */}
-        <View className="flex-row flex-wrap justify-between mb-6">
-          <View className="w-[48%] bg-white rounded-lg shadow-md p-3 mb-2">
-            <View className="flex-row items-center">
-              <MessageCircle className="text-gray-600" size={24} />
-              <View className="ml-3">
-                <Text className="text-sm text-gray-600">Total</Text>
-                <Text className="text-2xl font-bold text-gray-900">{complaints.length}</Text>
-              </View>
-            </View>
-          </View>
-          <View className="w-[48%] bg-white rounded-lg shadow-md p-3 mb-2">
-            <View className="flex-row items-center">
-              <AlertCircle className="text-yellow-600" size={24} />
-              <View className="ml-3">
-                <Text className="text-sm text-gray-600">Submitted</Text>
-                <Text className="text-2xl font-bold text-yellow-900">
-                  {complaints.filter(c => c.status === 'submitted').length}
-                </Text>
-              </View>
-            </View>
-          </View>
-          <View className="w-[48%] bg-white rounded-lg shadow-md p-3 mt-2">
-            <View className="flex-row items-center">
-              <Clock className="text-blue-600" size={24} />
-              <View className="ml-3">
-                <Text className="text-sm text-gray-600">In Progress</Text>
-                <Text className="text-2xl font-bold text-blue-900">
-                  {complaints.filter(c => c.status === 'in_progress').length}
-                </Text>
-              </View>
-            </View>
-          </View>
-          <View className="w-[48%] bg-white rounded-lg shadow-md p-3 mt-2">
-            <View className="flex-row items-center">
-              <CheckCircle className="text-green-600" size={24} />
-              <View className="ml-3">
-                <Text className="text-sm text-gray-600">Resolved</Text>
-                <Text className="text-2xl font-bold text-green-900">
-                  {complaints.filter(c => c.status === 'resolved').length}
-                </Text>
-              </View>
-            </View>
-          </View>
-        </View>
-
-        {/* Submit Complaint Form */}
-        <View className="bg-white rounded-lg shadow-md p-6 mb-6">
-          <View className="flex-row items-center mb-4">
-            <MessageCircle className="text-gray-500 mr-2" size={20} />
-            <Text className="text-lg font-medium text-gray-900">Submit New Complaint</Text>
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Subject *</Text>
+            <Input
+              value={formData.subject}
+              onChangeText={text => setFormData(prev => ({ ...prev, subject: text }))}
+              style={styles.input}
+              placeholder="Brief summary of your complaint"
+            />
           </View>
 
-          <View className="space-y-5">
-            <View>
-              <Text className="block text-sm font-medium text-gray-700 mb-1">Subject *</Text>
-              <View className="relative">
-                <MessageCircle className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                <TextInput
-                  value={formData.subject}
-                  onChangeText={(text) => setFormData(prev => ({ ...prev, subject: text }))}
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg text-gray-900"
-                  placeholder="Brief summary of your complaint"
-                />
-              </View>
-            </View>
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Category *</Text>
+            <Picker
+              accessibilityLabel="Complaint category"
+              selectedValue={formData.category}
+              onValueChange={itemValue => setFormData(prev => ({ ...prev, category: itemValue }))}
+            >
+              <Picker.Item label="Select Category" value="" />
+              {CATEGORIES.map(category => (
+                <Picker.Item key={category.value} label={category.label} value={category.value} />
+              ))}
+            </Picker>
+            {!!selectedCategoryInfo && (
+              <Text style={styles.helperText}>{selectedCategoryInfo.description}</Text>
+            )}
+          </View>
 
-            <View>
-              <Text className="block text-sm font-medium text-gray-700 mb-1">Category *</Text>
-              <Picker
-                selectedValue={formData.category}
-                onValueChange={(itemValue) => setFormData(prev => ({ ...prev, category: itemValue }))}
-                className="w-full border border-gray-300 rounded-lg h-12"
-              >
-                <Picker.Item label="Select Category" value="" />
-                {categories.map(category => (
-                  <Picker.Item key={category.value} label={category.label} value={category.value} />
-                ))}
-              </Picker>
-              {formData.category && (
-                <Text className="mt-1 text-xs text-gray-600">
-                  {categories.find(cat => cat.value === formData.category)?.description}
-                </Text>
-              )}
-            </View>
-
-            <View>
-              <Text className="block text-sm font-medium text-gray-700 mb-1">Priority *</Text>
-              <View className="flex-row flex-wrap justify-between">
-                {priorities.map(priority => (
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Priority *</Text>
+            <View style={styles.priorityGrid}>
+              {PRIORITIES.map(priority => {
+                const selected = formData.priority === priority.value;
+                return (
                   <TouchableOpacity
                     key={priority.value}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    activeOpacity={0.75}
                     onPress={() => setFormData(prev => ({ ...prev, priority: priority.value }))}
-                    className={`relative flex-col p-2 border rounded-lg w-[48%] mb-2 ${
-                      formData.priority === priority.value
-                        ? 'border-blue-500 bg-blue-50'
-                        : 'border-gray-300'
-                    }`}
+                    style={[styles.priorityCard, selected && styles.priorityCardSelected]}
                   >
-                    <View className="flex-row items-center">
-                      <View className={`w-3 h-3 rounded-full border-2 ${
-                        formData.priority === priority.value
-                          ? 'border-blue-500 bg-blue-500'
-                          : 'border-gray-300'
-                      }`} />
-                      <Text className="ml-2 text-sm font-medium text-gray-900">{priority.label}</Text>
+                    <View style={styles.priorityHeader}>
+                      <View style={[styles.radioCircle, selected && styles.radioCircleSelected]} />
+                      <Text style={[styles.priorityLabel, selected && styles.priorityLabelSelected]}>
+                        {priority.label}
+                      </Text>
                     </View>
-                    <Text className="text-xs text-gray-600 mt-1">{priority.description}</Text>
                   </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            <View>
-              <Text className="block text-sm font-medium text-gray-700 mb-1">Description *</Text>
-              <TextInput
-                value={formData.description}
-                onChangeText={(text) => setFormData(prev => ({ ...prev, description: text }))}
-                multiline
-                numberOfLines={4}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg h-32 text-gray-900"
-                placeholder="Provide detailed information about your complaint..."
-                textAlignVertical="top"
-              />
-              <Text className="mt-1 text-xs text-gray-600">
-                Be specific to help us address your concern effectively.
-              </Text>
-            </View>
-
-            <View className="flex-row gap-3">
-              <TouchableOpacity
-                onPress={handleSubmit}
-                disabled={submitting}
-                className="bg-blue-600 text-white px-4 py-2 rounded-lg flex-row items-center justify-center disabled:opacity-50"
-              >
-                {submitting ? (
-                  <ActivityIndicator size="small" color="#fff" className="mr-2" />
-                ) : (
-                  <Text className="text-white text-sm font-semibold">Submit Complaint</Text>
-                )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleResetForm}
-                className="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg flex-row items-center justify-center"
-              >
-                <Text className="text-gray-700 text-sm font-semibold">Reset</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Guidelines */}
-            <View className="mt-5 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-              <View className="flex-row items-start">
-                <AlertTriangle className="text-amber-600 mt-0.5 mr-2" size={16} />
-                <View className="flex-1">
-                  <Text className="text-xs font-medium text-amber-800 mb-1">Guidelines</Text>
-                  <Text className="text-xs text-amber-700 space-y-0.5">
-                    • Be respectful and factual in your complaint{"\n"}
-                    • Provide specific details when possible{"\n"}
-                    • Use appropriate priority levels{"\n"}
-                    • False complaints may result in action
-                  </Text>
-                </View>
-              </View>
+                );
+              })}
             </View>
           </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Description *</Text>
+            <Input
+              value={formData.description}
+              onChangeText={text => setFormData(prev => ({ ...prev, description: text }))}
+              multiline
+              numberOfLines={4}
+              style={styles.textArea}
+              placeholder="Provide detailed information about your complaint..."
+              textAlignVertical="top"
+            />
+            <Text style={styles.helperText}>
+              Be specific to help us address your concern effectively.
+            </Text>
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.label}>Photos (optional)</Text>
+            <Text style={styles.helperText}>
+              Attach one or more photos of the issue.
+            </Text>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Add photos"
+              disabled={submitting}
+              activeOpacity={0.75}
+              onPress={pickPhotos}
+              style={[styles.photoUploadBox, submitting && styles.photoUploadDisabled]}
+            >
+              <Text style={styles.photoUploadText}>Add photos</Text>
+            </TouchableOpacity>
+            {photos.length > 0 && (
+              <View style={styles.photoPreviewGrid}>
+                {photos.map((photo, index) => (
+                  <View key={`${photo.uri}-${index}`} style={styles.photoPreviewItem}>
+                    <Image source={{ uri: photo.uri }} style={styles.photoThumb} resizeMode="cover" />
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove photo ${index + 1}`}
+                      disabled={submitting}
+                      onPress={() => removePhoto(photo.uri)}
+                      style={styles.photoRemoveButton}
+                    >
+                      <X size={14} color={colors.card} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+
+          <View style={styles.actionRow}>
+            <Button
+              variant="secondary"
+              onPress={handleResetForm}
+              disabled={submitting}
+              style={styles.resetButton}
+            >
+              <Text style={styles.resetButtonText}>Reset</Text>
+            </Button>
+            <Button
+              permissionAction="create"
+              onPress={handleSubmit}
+              loading={submitting}
+              disabled={submitting}
+              style={styles.submitButton}
+            >
+              Submit Complaint
+            </Button>
+          </View>
         </View>
-        
-        {/* Complaints History */}
-        <View className="bg-white shadow-md rounded-lg overflow-hidden h-full">
-          <View className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex-row justify-between items-center">
-            <View className="flex-row items-center">
-              <MessageCircle className="text-gray-400 mr-2" size={20} />
-              <Text className="text-lg font-medium text-gray-900">Complaint History</Text>
+
+        {/* Guidelines */}
+        <View style={styles.guidelinesCard}>
+          <AlertTriangle color={colors.warning} size={18} style={styles.guidelinesIcon} />
+          <View style={styles.guidelinesBody}>
+            <Text style={styles.guidelinesTitle}>Guidelines</Text>
+            <Text style={styles.guidelinesText}>
+              • Be respectful and factual in your complaint{'\n'}
+              • Provide specific details when possible{'\n'}
+              • Use appropriate priority levels{'\n'}
+              • False complaints may result in action
+            </Text>
+          </View>
+        </View>
+        </ScrollView>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen style={styles.screen}>
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <NewRequestCard
+          icon={MessageCircle}
+          title="Complaint request"
+          description="Report room, mess, facility, or maintenance issues."
+          button="New complaint"
+          onPress={() => navigation.navigate('ComplaintRequest')}
+        />
+
+        {/* 4-column summary card */}
+        <View style={styles.statsCard}>
+          {stats.map((item, index) => (
+            <View key={item.label} style={[styles.statCell, index > 0 && styles.statDivider]}>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.statLabel}>
+                {item.label}
+              </Text>
+              <Text style={styles.statValue}>{item.count}</Text>
             </View>
-            <TouchableOpacity onPress={() => setShowFilterModal(true)} className="p-2 bg-gray-100 rounded-md">
-                <Search size={20} color="#6B7280" />
+          ))}
+        </View>
+
+        {/* Complaint History */}
+        <View style={styles.historyCard}>
+          <View style={styles.historyHeader}>
+            <View style={styles.historyTitleRow}>
+              <MessageCircle color={colors.mutedText} size={18} />
+              <Text accessibilityRole="header" style={styles.historyTitle}>Complaint History</Text>
+            </View>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Filter complaints"
+              onPress={() => {
+                setTempFilters(appliedFilters);
+                setShowFilterModal(true);
+              }}
+              style={styles.filterButton}
+            >
+              <Search size={18} color={hasActiveFilters ? colors.primary : colors.mutedText} />
             </TouchableOpacity>
           </View>
 
           {loading ? (
-            <View className="flex items-center justify-center h-64">
-              <ActivityIndicator size="small" color="#4F46E5" />
+            <View style={styles.centerBox}>
+              <ActivityIndicator size="small" color={colors.primary} />
             </View>
           ) : filteredComplaints.length > 0 ? (
-            <View className="divide-y divide-gray-200">
-              {filteredComplaints.map((complaint) => (
-                <View key={complaint.id} className="p-4 hover:bg-gray-50">
-                  <View className="flex-row justify-between items-start mb-2">
-                    <View className="flex-1 mr-2">
-                      <Text className="text-base font-medium text-gray-900 mb-1">
-                        {complaint.subject}
-                      </Text>
-                      <View className="flex-row flex-wrap items-center mb-2">
-                        <View className={`px-2 py-0.5 rounded-full text-xs font-medium border mr-2 mb-1 ${getCategoryColor(complaint.category)}`}>
-                            <Text className={`text-xs font-medium ${getCategoryColor(complaint.category).split(' ').find(cls => cls.startsWith('text-'))}`}>
-                                {complaint.category.charAt(0).toUpperCase() + complaint.category.slice(1)}
-                            </Text>
+            <View>
+              <ProgressiveRows
+                data={filteredComplaints}
+                resetKey={JSON.stringify(appliedFilters)}
+                renderItem={(complaint, index) => {
+                  const categoryTone = CATEGORY_TONES[complaint.category] || { bg: colors.surface, border: colors.border, text: colors.mutedText };
+                  const priorityTone = PRIORITY_TONES[complaint.priority] || { bg: colors.surface, border: colors.border, text: colors.mutedText };
+                  return (
+                    <View key={complaint.id} style={[styles.historyItem, index > 0 && styles.historyDivider]}>
+                      <View style={styles.historyItemTop}>
+                        <View style={styles.historyItemMain}>
+                          <Text style={styles.historySubject}>{complaint.subject}</Text>
+                          <View style={styles.badgeRow}>
+                            <View style={[styles.pill, { backgroundColor: categoryTone.bg, borderColor: categoryTone.border }]}>
+                              <Text style={[styles.pillText, { color: categoryTone.text }]}>
+                                {complaint.category ? complaint.category.charAt(0).toUpperCase() + complaint.category.slice(1) : 'General'}
+                              </Text>
+                            </View>
+                            <View style={[styles.pill, { backgroundColor: priorityTone.bg, borderColor: priorityTone.border }]}>
+                              <Text style={[styles.pillText, { color: priorityTone.text }]}>
+                                {complaint.priority ? complaint.priority.charAt(0).toUpperCase() + complaint.priority.slice(1) : 'Medium'} Priority
+                              </Text>
+                            </View>
+                          </View>
                         </View>
-                        <View className={`px-2 py-0.5 rounded-full text-xs font-medium border mr-2 mb-1 ${getPriorityColor(complaint.priority)}`}>
-                            <Text className={`text-xs font-medium ${getPriorityColor(complaint.priority).split(' ').find(cls => cls.startsWith('text-'))}`}>
-                                {complaint.priority.charAt(0).toUpperCase() + complaint.priority.slice(1)} Priority
-                            </Text>
+                        <StatusBadge status={complaint.status} type="complaint" />
+                      </View>
+                      <Text style={styles.historyDescription}>{complaint.description}</Text>
+                      {Array.isArray(complaint.photos) && complaint.photos.length > 0 && (
+                        <View style={styles.historyPhotosRow}>
+                          {complaint.photos.map((photo, photoIndex) => (
+                            <TouchableOpacity
+                              key={photo.key || photoIndex}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Open photo ${photoIndex + 1}`}
+                              onPress={() => openComplaintPhoto(guest ? 'guest' : 'student', complaint.id, photo)}
+                              style={styles.historyPhotoChip}
+                            >
+                              <ImageIcon size={14} color={colors.primary} />
+                              <Text style={styles.historyPhotoChipText}>
+                                Photo {photoIndex + 1}
+                              </Text>
+                            </TouchableOpacity>
+                          ))}
                         </View>
+                      )}
+                      <View style={styles.historyMetaRow}>
+                        <View style={styles.metaItem}>
+                          <Calendar size={14} color={colors.mutedText} />
+                          <Text style={styles.metaText}>
+                            Submitted: {moment(complaint.createdAt).format('MMM DD, YYYY')}
+                          </Text>
+                        </View>
+                        {!!complaint.resolved_date && (
+                          <View style={styles.metaItem}>
+                            <CheckCircle size={14} color={colors.success} />
+                            <Text style={styles.metaText}>
+                              Resolved: {moment(complaint.resolved_date).format('MMM DD, YYYY')}
+                            </Text>
+                          </View>
+                        )}
                       </View>
+                      {!!complaint.resolution && (
+                        <View style={styles.resolutionBox}>
+                          <Text style={styles.resolutionTitle}>Resolution</Text>
+                          <Text style={styles.resolutionText}>{complaint.resolution}</Text>
+                        </View>
+                      )}
                     </View>
-                    <StatusBadge status={complaint.status} type="complaint" />
-                  </View>
-                  <Text className="text-sm text-gray-700 mb-3">{complaint.description}</Text>
-                  <View className="flex-row flex-wrap items-center text-xs text-gray-500">
-                    <View className="flex-row items-center mr-4">
-                      <Calendar className="mr-1" size={14} />
-                      <Text>Submitted: {moment(complaint.createdAt).format('MMM DD, YYYY')}</Text>
-                    </View>
-                    {complaint.resolved_date && (
-                      <View className="flex-row items-center">
-                        <CheckCircle className="mr-1" size={14} />
-                        <Text>Resolved: {moment(complaint.resolved_date).format('MMM DD, YYYY')}</Text>
-                      </View>
-                    )}
-                  </View>
-                  {complaint.resolution && (
-                    <View className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
-                      <Text className="text-xs font-medium text-green-800 mb-1">Resolution</Text>
-                      <Text className="text-sm text-green-700">{complaint.resolution}</Text>
-                    </View>
-                  )}
-                </View>
-              ))}
+                  );
+                }}
+              />
             </View>
           ) : (
-            <View className="text-center py-12">
-              <MessageCircle className="mx-auto h-12 w-12 text-gray-400" />
-              <Text className="mt-2 text-sm font-medium text-gray-900">No complaints found</Text>
-              <Text className="mt-1 text-sm text-gray-500">
-                {appliedFilters.status !== 'all' || appliedFilters.category !== 'all' || appliedFilters.priority !== 'all' || appliedFilters.searchQuery
-                  ? "Try changing your filters or search criteria."
-                  : "Your submitted complaints will appear here."}
+            <View style={styles.emptyBox}>
+              <MessageCircle size={32} color={colors.mutedText} />
+              <Text style={styles.emptyTitle}>No complaints found</Text>
+              <Text style={styles.emptySubtitle}>
+                {hasActiveFilters
+                  ? 'Try changing your filters or search criteria.'
+                  : 'Your submitted complaints will appear here.'}
               </Text>
-              {(appliedFilters.status !== 'all' || appliedFilters.category !== 'all' || appliedFilters.priority !== 'all' || appliedFilters.searchQuery) && (
-                  <TouchableOpacity
-                    onPress={handleResetFilters}
-                    className="mt-3 text-sm text-blue-600 hover:text-blue-800"
-                  >
-                    <Text className="text-blue-600">Clear all filters</Text>
-                  </TouchableOpacity>
-                )}
+              {hasActiveFilters && (
+                <Button variant="ghost" onPress={handleResetFilters}>
+                  Clear all filters
+                </Button>
+              )}
             </View>
           )}
         </View>
@@ -419,74 +563,319 @@ const ComplaintManagementScreen = ({ navigation }) => {
           visible={showFilterModal}
           onRequestClose={() => setShowFilterModal(false)}
         >
-          <View className="flex-1 justify-end bg-black/50">
-            <View className="bg-white rounded-t-xl p-6">
-              <View className="flex-row justify-between items-center mb-4">
-                <Text className="text-2xl font-bold">Filter Complaints</Text>
-                <TouchableOpacity onPress={() => setShowFilterModal(false)}>
-                  <XCircle size={28} color="#6B7280" />
-                </TouchableOpacity>
-              </View>
+          <View style={styles.modalBackdrop}>
+            <Card style={styles.modalCard}>
+              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalContent}>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>Filter Complaints</Text>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Close filters"
+                    onPress={() => setShowFilterModal(false)}
+                    style={styles.modalClose}
+                  >
+                    <XCircle size={26} color={colors.mutedText} />
+                  </TouchableOpacity>
+                </View>
 
-              <View className="space-y-4">
-                <View>
-                  <Text className="text-sm font-medium text-gray-700 mb-1">Status</Text>
-                  <Picker
-                    selectedValue={tempFilters.status}
-                    onValueChange={(itemValue) => setTempFilters(prev => ({ ...prev, status: itemValue }))}
-                    className="w-full border border-gray-300 rounded-lg h-12"
-                  >
-                    <Picker.Item label="All Statuses" value="all" />
-                    {complaintStatuses.map(s => <Picker.Item key={s.value} label={s.label} value={s.value} />)}
-                  </Picker>
-                </View>
-                <View>
-                  <Text className="text-sm font-medium text-gray-700 mb-1">Category</Text>
-                  <Picker
-                    selectedValue={tempFilters.category}
-                    onValueChange={(itemValue) => setTempFilters(prev => ({ ...prev, category: itemValue }))}
-                    className="w-full border border-gray-300 rounded-lg h-12"
-                  >
-                    <Picker.Item label="All Categories" value="all" />
-                    {categories.map(c => <Picker.Item key={c.value} label={c.label} value={c.value} />)}
-                  </Picker>
-                </View>
-                <View>
-                  <Text className="text-sm font-medium text-gray-700 mb-1">Priority</Text>
-                  <Picker
-                    selectedValue={tempFilters.priority}
-                    onValueChange={(itemValue) => setTempFilters(prev => ({ ...prev, priority: itemValue }))}
-                    className="w-full border border-gray-300 rounded-lg h-12"
-                  >
-                    <Picker.Item label="All Priorities" value="all" />
-                    {priorities.map(p => <Picker.Item key={p.value} label={p.label} value={p.value} />)}
-                  </Picker>
-                </View>
-                <View>
-                  <Text className="text-sm font-medium text-gray-700 mb-1">Search</Text>
-                  <TextInput
-                    value={tempFilters.searchQuery}
-                    onChangeText={(text) => setTempFilters(prev => ({ ...prev, searchQuery: text }))}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900"
-                    placeholder="Search in subject or description..."
-                  />
-                </View>
-              </View>
+                <View style={styles.modalFields}>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Status</Text>
+                    <Picker
+                      accessibilityLabel="Filter by status"
+                      selectedValue={tempFilters.status}
+                      onValueChange={itemValue => setTempFilters(prev => ({ ...prev, status: itemValue }))}
+                    >
+                      <Picker.Item label="All Statuses" value="all" />
+                      {COMPLAINT_STATUSES.map(s => <Picker.Item key={s.value} label={s.label} value={s.value} />)}
+                    </Picker>
+                  </View>
 
-              <View className="flex-row justify-between items-center mt-6 pt-4 border-t border-gray-200">
-                <TouchableOpacity onPress={handleResetFilters} className="bg-gray-300 py-3 px-4 rounded-lg">
-                  <Text className="font-semibold text-gray-700">Reset Filters</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={handleApplyFilters} className="bg-blue-600 py-3 px-6 rounded-lg">
-                  <Text className="text-white font-semibold text-lg">Apply Filters</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Category</Text>
+                    <Picker
+                      accessibilityLabel="Filter by category"
+                      selectedValue={tempFilters.category}
+                      onValueChange={itemValue => setTempFilters(prev => ({ ...prev, category: itemValue }))}
+                    >
+                      <Picker.Item label="All Categories" value="all" />
+                      {CATEGORIES.map(c => <Picker.Item key={c.value} label={c.label} value={c.value} />)}
+                    </Picker>
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Priority</Text>
+                    <Picker
+                      accessibilityLabel="Filter by priority"
+                      selectedValue={tempFilters.priority}
+                      onValueChange={itemValue => setTempFilters(prev => ({ ...prev, priority: itemValue }))}
+                    >
+                      <Picker.Item label="All Priorities" value="all" />
+                      {PRIORITIES.map(p => <Picker.Item key={p.value} label={p.label} value={p.value} />)}
+                    </Picker>
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Search</Text>
+                    <Input
+                      value={tempFilters.searchQuery}
+                      onChangeText={text => setTempFilters(prev => ({ ...prev, searchQuery: text }))}
+                      style={styles.input}
+                      placeholder="Search in subject or description..."
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.modalActions}>
+                  <Button variant="secondary" onPress={handleResetFilters} style={styles.resetButton}>
+                    <Text style={styles.resetButtonText}>Reset</Text>
+                  </Button>
+                  <Button onPress={handleApplyFilters} style={styles.submitButton}>
+                    Apply Filters
+                  </Button>
+                </View>
+              </ScrollView>
+            </Card>
           </View>
         </Modal>
       </ScrollView>
-    </View>
+    </Screen>
   );
 };
 
-export default ComplaintManagementScreen;
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  flex: { flex: 1 },
+  content: { padding: 16, paddingBottom: 32, gap: 16 },
+  statsCard: {
+    flexDirection: 'row',
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  statCell: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 6,
+    gap: 4,
+  },
+  statDivider: { borderLeftWidth: 1, borderLeftColor: colors.border },
+  statLabel: { fontSize: 12, lineHeight: 16, fontWeight: '500', color: colors.mutedText, textAlign: 'center' },
+  statValue: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: colors.text, textAlign: 'center' },
+  formCard: {
+    backgroundColor: colors.card,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 18,
+    gap: 16,
+  },
+  formTitle: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: colors.text },
+  fieldGroup: { gap: 6 },
+  label: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: colors.text },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    backgroundColor: colors.card,
+    color: colors.text,
+  },
+  pickerWrap: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    overflow: 'hidden',
+  },
+  picker: { width: '100%', color: colors.text },
+  helperText: { fontSize: 12, lineHeight: 17, color: colors.mutedText },
+  priorityGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  priorityCard: {
+    flexBasis: '48%',
+    flexGrow: 1,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+  },
+  priorityCardSelected: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+  },
+  priorityHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  radioCircle: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.card,
+  },
+  radioCircleSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primary,
+  },
+  priorityLabel: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: colors.text },
+  priorityLabelSelected: { color: colors.primary },
+  textArea: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    minHeight: 108,
+    backgroundColor: colors.card,
+    color: colors.text,
+  },
+  photoUploadBox: {
+    marginTop: 4,
+    minHeight: 54,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.withOpacity(colors.primary, 0.55),
+    backgroundColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  photoUploadDisabled: { opacity: 0.6 },
+  photoUploadText: { fontSize: 14, fontWeight: '700', color: colors.primary },
+  photoPreviewGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 6 },
+  photoPreviewItem: {
+    width: 72,
+    height: 72,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    backgroundColor: colors.surface,
+  },
+  photoThumb: { width: '100%', height: '100%' },
+  photoRemoveButton: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.withOpacity(colors.text, 0.72),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyPhotosRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
+  historyPhotoChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.primaryTint,
+  },
+  historyPhotoChipText: { fontSize: 12, fontWeight: '600', color: colors.primary },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2 },
+  resetButton: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 20,
+    minWidth: 88,
+  },
+  resetButtonText: { fontSize: 14, fontWeight: '600', color: colors.text },
+  submitButton: { flex: 1 },
+  guidelinesCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    padding: 14,
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warningTint,
+    borderRadius: 14,
+  },
+  guidelinesIcon: { marginTop: 2 },
+  guidelinesBody: { flex: 1, gap: 4 },
+  guidelinesTitle: { fontSize: 13, fontWeight: '700', color: colors.warning },
+  guidelinesText: { fontSize: 12, lineHeight: 18, color: colors.warning },
+  historyCard: {
+    backgroundColor: colors.card,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  historyTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  historyTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  filterButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerBox: { paddingVertical: 48, alignItems: 'center', justifyContent: 'center' },
+  historyItem: { padding: 16, gap: 10 },
+  historyDivider: { borderTopWidth: 1, borderTopColor: colors.border },
+  historyItemTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
+  historyItemMain: { flex: 1, minWidth: 0, gap: 6 },
+  historySubject: { fontSize: 15, lineHeight: 21, fontWeight: '700', color: colors.text },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  pill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, borderWidth: 1 },
+  pillText: { fontSize: 11, fontWeight: '600' },
+  historyDescription: { fontSize: 14, lineHeight: 20, color: colors.mutedText },
+  historyMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 2 },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  metaText: { fontSize: 12, color: colors.mutedText },
+  resolutionBox: {
+    marginTop: 4,
+    padding: 12,
+    backgroundColor: colors.successSoft,
+    borderWidth: 1,
+    borderColor: colors.successTint,
+    borderRadius: 12,
+    gap: 4,
+  },
+  resolutionTitle: { fontSize: 12, fontWeight: '700', color: colors.success },
+  resolutionText: { fontSize: 13, lineHeight: 19, color: colors.success },
+  emptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 36, paddingHorizontal: 24, gap: 8 },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: colors.text, textAlign: 'center' },
+  emptySubtitle: { fontSize: 13, lineHeight: 19, color: colors.mutedText, textAlign: 'center' },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.withOpacity(colors.text, 0.45) },
+  modalCard: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, maxHeight: '85%', padding: 0 },
+  modalContent: { padding: 18, paddingBottom: 32, gap: 16 },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  modalTitle: { flex: 1, fontSize: 20, fontWeight: '700', color: colors.text },
+  modalClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  modalFields: { gap: 12 },
+  modalActions: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
+});
+
+export default withScreenPermission(ComplaintManagementScreen, 'my-complaints');
+export const GuestComplaints = withScreenPermission(ComplaintManagementScreen, 'guest-complaints');

@@ -1,50 +1,32 @@
+import { PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
 import { exportWorkbook } from '../../utils/reportExport';
 import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  Card, Table, Button, Space, message, Modal, Form, Select, InputNumber,
-  Tabs, Typography, Tag, Input, Row, Col, Statistic, Alert,
-  ConfigProvider, theme, Skeleton, Divider
-} from 'antd';
-import {
-  Package, Search, RefreshCw, FileDown, AlertTriangle, 
-  Store, History, Edit3, Filter, LayoutGrid, FileSpreadsheet,Plus,
-  ChevronRight, CheckCircle2, ShoppingBag, PackageX
-} from 'lucide-react';
+import { Card, Table, Space, message, Form, Select, InputNumber, Tabs, Typography, Tag, Input, Alert, ConfigProvider, Skeleton } from 'antd';
+import { AlertTriangle, Edit3, PackageX, ShoppingBag } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
 import InventoryPageHeader, { inventoryTheme } from './InventoryPageHeader';
+import { MessEmpty } from './MessPageDesign';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import { useInventoryWorkspace } from './InventoryWorkspace';
 import * as XLSX from 'xlsx';
 
 const { Option } = Select;
-const { Text, Title } = Typography;
+const { Text } = Typography;
 const { RangePicker } = DatePicker;
 
-// --- 1. Meaningful Empty State Component ---
 const EmptyState = ({ icon: Icon, title, subtitle, actionText, onAction }) => (
-  <div className="flex flex-col items-center justify-center p-16 text-center bg-white rounded-[32px] border-2 border-dashed border-slate-100 my-4 animate-in fade-in zoom-in duration-500">
-    <div className="p-6 bg-slate-50 rounded-full mb-6">
-      <Icon size={48} className="text-slate-300" strokeWidth={1.5} />
-    </div>
-    <Title level={4} className="text-slate-800 mb-2">{title}</Title>
-    <Text className="text-slate-500 block mb-8 max-w-xs mx-auto">{subtitle}</Text>
-    {onAction && (
-      <Button 
-        type="primary" 
-        size="large" 
-        onClick={onAction} 
-        className="flex items-center gap-2 rounded-xl h-12 px-8 shadow-lg shadow-blue-100 font-semibold"
-      >
-        <Plus size={18} /> {actionText}
-      </Button>
-    )}
+  <div className="workspace-data-content">
+    <MessEmpty icon={Icon} title={title} description={subtitle}>
+      {onAction && <Button onClick={onAction}>{actionText}</Button>}
+    </MessEmpty>
   </div>
 );
 
 // --- 2. Meaningful Skeleton for Inventory ---
 const InventorySkeleton = () => (
-  <Card className="border-none shadow-sm rounded-[32px] p-6 bg-white overflow-hidden">
+  <Card className="border-none shadow-sm rounded-surface p-6 bg-white overflow-hidden">
     <div className="space-y-6">
       <div className="flex justify-between">
         <Skeleton.Input active style={{ width: 250 }} />
@@ -225,42 +207,40 @@ const InventoryManagement = () => {
 
   const inventoryColumns = [
     { 
-      title: 'Item Description', 
+      title: 'Item description',
+      width: '49%',
       key: 'name', 
       render: (_, r) => (
-        <Space direction="vertical" size={0}>
+        <div className="mess-table-detail">
           <Text strong className="text-slate-700">{r.Item?.name}</Text>
-          <Text className="text-[10px] text-slate-400 uppercase tracking-widest font-bold">{r.Item?.tbl_ItemCategory?.name}</Text>
-        </Space>
+          <span>{r.Item?.tbl_ItemCategory?.name}</span>
+        </div>
       )
     },
     { 
-      title: 'Current Stock', 
-      align: 'right',
+      title: 'Current stock',
+      width: '16%',
       render: (_, r) => {
         const isLow = parseFloat(r.current_stock) <= parseFloat(r.minimum_stock);
         return (
-          <Space direction="vertical" align="end" size={0}>
-            <Text strong className={isLow ? 'text-rose-500' : 'text-emerald-600'}>
+          <div className="mess-table-detail">
+            <Text strong={isLow}>
               {parseFloat(r.current_stock).toFixed(2)} {r.Item?.UOM?.abbreviation}
             </Text>
-            {isLow && <Tag color="error" bordered={false} className="m-0 text-[9px] rounded-full px-2 font-bold">LOW STOCK</Tag>}
-          </Space>
+            {isLow && <span>Low stock</span>}
+          </div>
         );
       }
     },
     { 
-      title: 'Latest Procurement', 
+      title: 'Latest procurement',
       key: 'procurement',
       render: (_, r) => r.last_bought_store_name ? (
-        <div className="bg-slate-50 p-2 rounded-xl border border-slate-100 min-w-[200px]">
-          <div className="flex items-center gap-2 mb-1">
-            <Store size={14} className="text-blue-500" />
-            <Text className="text-xs font-bold text-slate-700 truncate">{r.last_bought_store_name}</Text>
-          </div>
-          <Text className="text-[11px] text-slate-500">
+        <div className="mess-table-detail">
+          <Text strong>{r.last_bought_store_name}</Text>
+          <span>
             {parseFloat(r.last_bought_qty).toFixed(2)} units @ ₹{parseFloat(r.last_bought_unit_price).toFixed(2)}
-          </Text>
+          </span>
         </div>
       ) : <Text type="secondary" className="italic">No purchase history</Text>
     }
@@ -276,16 +256,22 @@ const InventoryManagement = () => {
   };
 
   const transactionColumns = [
-    { title: 'Date', dataIndex: 'transaction_date', render: d => moment(d).format('DD MMM YYYY') },
-    { title: 'Item', dataIndex: ['Item', 'name'], render: t => <Text strong>{t}</Text> },
-    { title: 'Type', dataIndex: 'transaction_type', render: t => <Tag bordered={false} className={`rounded-full px-3 font-bold ${t === 'purchase' ? 'bg-emerald-100 text-emerald-700' : 'bg-orange-100 text-orange-700'}`}>{t.toUpperCase()}</Tag> },
+    { title: 'Date', dataIndex: 'transaction_date', render: date => <strong>{moment(date).format('DD MMM YYYY')}</strong> },
+    {
+      title: 'Movement', dataIndex: 'transaction_type',
+      render: type => <Tag variant="filled" className={`mess-stock-status ${type === 'purchase' ? 'is-healthy' : 'is-neutral'}`}>
+        {type === 'purchase' ? 'Stock received' : (type || '').replaceAll('_', ' ')}
+      </Tag>,
+    },
+    { title: 'Material', dataIndex: ['Item', 'name'] },
     { title: 'Quantity', render: (_, r) => `${parseFloat(r.quantity).toFixed(2)} ${r.unit}` },
-    { title: 'Unit Price', render: (_, r) => <Text className="text-blue-600 font-medium">₹{parseFloat(r.unit_price || 0).toFixed(2)}</Text> },
+    { title: 'Unit price', render: (_, r) => `₹${parseFloat(r.unit_price || 0).toFixed(2)}` },
+    { title: 'Reference / notes', dataIndex: 'notes', render: notes => notes ? <span title={notes}>{notes.split('\n')[0]}</span> : '—' },
     {
       title: 'Action',
       align: 'right',
       render: (_, r) => r.transaction_type === 'purchase' && (
-        <Button icon={<Edit3 size={14}/>} onClick={() => { setCorrectionRecord(r); correctionForm.setFieldsValue(r); setCorrectionModalVisible(true); }} className="rounded-lg h-8 flex items-center">Correct</Button>
+        <Button permissionAction="edit" icon={<Edit3 size={14}/>} onClick={() => { setCorrectionRecord(r); correctionForm.setFieldsValue(r); setCorrectionModalVisible(true); }} className="rounded-control h-8 flex items-center">Correct</Button>
       )
     }
   ];
@@ -296,81 +282,63 @@ const InventoryManagement = () => {
         
         {/* Header Section */}
         <InventoryPageHeader title="Purchase History" description="Review purchases, correct entries, and export supplier reports.">
-             <Button icon={<RefreshCw size={16}/>} onClick={fetchInitialData} className="rounded-xl h-12">Refresh</Button>
-             <Button type="primary" icon={<FileSpreadsheet size={18}/>} onClick={() => handleExportLastPurchase()} className="rounded-xl h-12 shadow-lg shadow-blue-100 flex items-center gap-2 font-semibold">Generate Report</Button>
+             <Button onClick={fetchInitialData}>Refresh</Button>
+             <Button permissionAction="export" type="primary" onClick={() => handleExportLastPurchase()}>Generate Report</Button>
         </InventoryPageHeader>
-
-        {/* Stats Summary */}
-        <Row gutter={[24, 24]} className="mb-8">
-          <Col xs={24} sm={12} lg={6}>
-            <Card className="border-none shadow-sm rounded-2xl">
-              <Statistic title={<span className="text-xs uppercase tracking-widest text-slate-400 font-bold">Live Inventory</span>} value={inventory.length} prefix={<Package size={18} className="text-blue-500 mr-2" />} suffix="Items" />
-            </Card>
-          </Col>
-          <Col xs={24} sm={12} lg={6}>
-            <Card className="border-none shadow-sm rounded-2xl">
-              <Statistic title={<span className="text-xs uppercase tracking-widest text-slate-400 font-bold">Low Stock Alert</span>} value={inventory.filter(i => parseFloat(i.current_stock) <= parseFloat(i.minimum_stock)).length} valueStyle={{ color: '#ef4444' }} prefix={<AlertTriangle size={18} className="text-rose-500 mr-2" />} />
-            </Card>
-          </Col>
-        </Row>
 
         {/* Tab Navigation */}
         <Tabs 
           activeKey={activeTab} 
           onChange={setActiveTab}
-          className="custom-inventory-tabs"
+          className="mess-tabs mess-purchase-tabs"
           items={[
             {
               key: '1',
-              label: <span className="flex items-center gap-2"><Package size={16}/> Latest Purchases & Reports</span>,
+              label: 'Latest Purchases & Reports',
               children: (
-                <div className="space-y-6">
-                  <Card className="border-none shadow-sm rounded-2xl">
-                    <div className="flex flex-wrap gap-4 items-center">
-                      <Input className="inventory-search" prefix={<Search size={16} />} placeholder="Search item name..." value={searchText} onChange={e => setSearchText(e.target.value)} allowClear />
-                      <Select placeholder="Filter by Store" className="w-64" value={selectedStoreId} onChange={setSelectedStoreId} allowClear dropdownStyle={{ borderRadius: 12 }}>
+                <div className="workspace-data-panel inventory-table">
+                  <WorkspaceTableSummary entries={[
+                    ['Live inventory', `${inventory.length} items`],
+                    ['Low stock', inventory.filter(item => parseFloat(item.current_stock) <= parseFloat(item.minimum_stock)).length],
+                  ]} />
+                  <div className="inventory-toolbar mess-purchase-filters">
+                      <Input className="inventory-search" aria-label="Search item name" placeholder="Search item name..." value={searchText} onChange={e => setSearchText(e.target.value)} allowClear />
+                      <Select aria-label="Filter by store" placeholder="Filter by Store" className="mess-store-filter" value={selectedStoreId} onChange={setSelectedStoreId} allowClear>
                         {stores.map(s => <Option key={s.id} value={s.id}>{s.name}</Option>)}
                       </Select>
                       <Button 
                         onClick={() => setLowStockOnly(!lowStockOnly)} 
-                        className={`rounded-xl h-10 px-6 transition-all ${lowStockOnly ? 'bg-rose-50 text-rose-600 border-rose-100 font-bold' : 'text-slate-600'}`}
+                        aria-pressed={lowStockOnly}
                       >
                         {lowStockOnly ? 'Low Stock Active' : 'Filter Low Stock'}
                       </Button>
-                    </div>
-                  </Card>
+                  </div>
 
                   {loading ? <InventorySkeleton /> : filteredInventory.length === 0 ? (
                     <EmptyState icon={PackageX} title="No Inventory Data" subtitle="Your stock filters didn't return any results. Try adjusting the store or name search." actionText="Clear All Filters" onAction={() => { setSearchText(''); setSelectedStoreId(''); setLowStockOnly(false); }} />
                   ) : (
-                    <Card className="border-none shadow-sm rounded-[32px] overflow-hidden" bodyStyle={{ padding: 0 }}>
-                      <Table dataSource={filteredInventory} columns={inventoryColumns} pagination={{ defaultPageSize: 10, showSizeChanger: true }} scroll={{ x: 760 }} rowKey="id" />
-                    </Card>
+                    <Table dataSource={filteredInventory} columns={inventoryColumns} pagination={{ defaultPageSize: 10, showSizeChanger: true }} scroll={{ x: 760 }} rowKey="id" />
                   )}
                 </div>
               )
             },
             {
               key: '2',
-              label: <span className="flex items-center gap-2"><History size={16}/> Transactions</span>,
+              label: 'Transactions',
               children: (
-                <div className="space-y-6">
-                  <Card className="border-none shadow-sm rounded-2xl">
-                    <div className="flex flex-wrap gap-4 justify-between items-center">
-                      <Space size="large" wrap>
-                        <RangePicker value={dateRange} onChange={setDateRange} className="rounded-xl h-11" />
-                        <Button type="primary" ghost icon={<RefreshCw size={16}/>} onClick={fetchTransactions} className="rounded-xl">Update History</Button>
+                <div className="workspace-data-panel inventory-table">
+                  <div className="inventory-toolbar">
+                      <Space wrap>
+                        <RangePicker value={dateRange} onChange={setDateRange} format="YYYY-MM-DD" allowClear={false} />
+                        <Button onClick={fetchTransactions}>Update History</Button>
                       </Space>
-                      <Button type="primary" danger ghost icon={<FileDown size={18}/>} onClick={exportTransactions} className="rounded-xl h-11 border-dashed">Export transactions</Button>
-                    </div>
-                  </Card>
+                      <Button permissionAction="export" onClick={exportTransactions}>Export transactions</Button>
+                  </div>
 
                   {transactionLoading ? <InventorySkeleton /> : transactions.length === 0 ? (
                     <EmptyState icon={ShoppingBag} title="No Transactions" subtitle="No inventory transactions recorded for this date range." />
                   ) : (
-                    <Card className="border-none shadow-sm rounded-[32px] overflow-hidden" bodyStyle={{ padding: 0 }}>
-                      <Table dataSource={transactions} columns={transactionColumns} pagination={{ defaultPageSize: 10, showSizeChanger: true }} scroll={{ x: 760 }} rowKey="id" />
-                    </Card>
+                    <Table dataSource={transactions} columns={transactionColumns} pagination={{ defaultPageSize: 10, showSizeChanger: true }} scroll={{ x: 760 }} rowKey="id" />
                   )}
                 </div>
               )
@@ -379,18 +347,18 @@ const InventoryManagement = () => {
         />
 
         {/* Modal: FIFO Purchase Correction */}
-        <Modal 
+        <Modal permissionAction="edit" 
           title={<div className="flex items-center gap-2 text-blue-600"><Edit3 size={18}/> Purchase Correction</div>}
           open={correctionModalVisible}
           onCancel={() => setCorrectionModalVisible(false)}
           onOk={() => correctionForm.submit()}
           confirmLoading={confirmLoading}
-          className="rounded-2xl"
+          className="rounded-surface"
           okText="Apply Correction"
         >
           {correctionRecord && (
             <Form form={correctionForm} layout="vertical" onFinish={handleCorrectionSubmit} className="mt-4">
-               <div className="bg-blue-50/50 p-4 rounded-xl border border-blue-100 mb-6 flex justify-between">
+               <div className="bg-blue-50/50 p-4 rounded-surface border border-blue-100 mb-6 flex justify-between">
                   <div>
                     <Text className="text-blue-400 text-[10px] uppercase font-bold block mb-1">Item Info</Text>
                     <Text strong className="text-lg text-blue-900">{correctionRecord.Item?.name}</Text>
@@ -412,7 +380,7 @@ const InventoryManagement = () => {
                   type="warning" 
                   showIcon 
                   icon={<AlertTriangle size={20} />}
-                  className="rounded-2xl border-amber-100 bg-amber-50"
+                  className="rounded-surface border-amber-100 bg-amber-50"
                />
             </Form>
           )}

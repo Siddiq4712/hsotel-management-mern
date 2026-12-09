@@ -1,6 +1,7 @@
+import { Text } from "./common/ReferenceDesign";
 import React from 'react';
-import { View, Text } from 'react-native';
-import { Picker } from '@react-native-picker/picker';
+import { View } from 'react-native';
+import { Picker } from './common/Picker';
 
 const StudentPicker = ({ students, selectedStudent, onChange }) => (
   <View>
