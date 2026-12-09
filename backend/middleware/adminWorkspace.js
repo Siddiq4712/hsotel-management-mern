@@ -57,11 +57,14 @@ async function capture(handler, req) {
   result.buffer=Buffer.concat(chunks);
   return result;
 }
-function scopedRequest(req, hostel) {
-  const copy=Object.create(req);
-  copy.user={...req.user,hostel_id:hostel.id,hostelId:hostel.id};
-  copy.query={...req.query,hostel_id:hostel.id};
-  copy.body={...req.body,hostel_id:hostel.id};
+function scopedRequest(req, hostel, inventory = null, hostels = null) {
+  const copy = Object.create(req);
+  const hostelId = hostel?.id ?? null;
+  copy.user = { ...req.user, hostel_id: hostelId, hostelId };
+  copy.query = hostelId ? { ...req.query, hostel_id: hostelId } : { ...req.query };
+  copy.body = hostelId ? { ...req.body, hostel_id: hostelId } : { ...req.body };
+  if (inventory?.id) copy.inventory_id = inventory.id;
+  if (Array.isArray(hostels)) copy.inventoryHostels = hostels.map(row => row.id);
   return copy;
 }
 
@@ -71,19 +74,36 @@ export function installAdminWorkspace(router, portal) {
     router[method]=(path,...handlers)=>{
       const handler=handlers.pop();
       return register(path,...handlers,async(req,res,next)=>{
-        if(req.user?.role!=='admin' || (portal==='outpass' && !/^\/(warden|approve|reject)(\/|$)/.test(path)))return handler(req,res,next);
+        if(req.user?.role!=='admin' || (portal==='outpass' && !/^\/(warden|approve|reject|clear-late-return)(\/|$)/.test(path)))return handler(req,res,next);
         const staff = req.staffWorkspace;
         const shared=portal==='mess' && (sharedMess.test(path) || /^\/items(?:\/[^/]+)?$/.test(path) || /^\/items\/(bulk|:item_id\/stores)$/.test(path));
         const inventoryId = req.get('X-Inventory-Id') || req.body?.inventory_id || req.query.inventory_id;
         const poolRequest = portal === 'mess' && (inventoryPath.test(path) || consumptionWrite.test(path) || path === '/chart-data/monthly-expenses' || (method === 'get' && path === '/items' && (inventoryId || staff?.inventory)));
-        if((shared && !poolRequest) || path==='/sessions' || (portal==='warden' && method==='post' && (path==='/students' || path==='/students/bulk-import')))return handler(req,res,next);
+        const imsStudentPreview = portal === 'warden' && method === 'get' && path === '/students' && ['ims', 'erp'].includes(req.query?.source) && !staff && !req.get('X-Workspace-Hostel-Id');
+        if((shared && !poolRequest) || path==='/sessions' || imsStudentPreview || (portal==='warden' && (!staff || staff.role === 'warden') && method==='post' && (path==='/students' || path==='/students/bulk-import')))return handler(req,res,next);
         try {
           if (staff) {
             const scope = await staffEntryScope(req, { path, portal, method, poolRequest, inventoryId });
             if (scope.status) return res.status(scope.status).json({ message: scope.message });
-            const scoped = scopedRequest(req, scope.hostel);
-            if (scope.inventory) scoped.inventory_id = scope.inventory.id;
-            return handler(scoped, res, next);
+            const billingEntry = method === 'post' && (consumptionWrite.test(path)
+              || ['/daily-expenses', '/special-consumption', '/income-entries'].includes(path));
+            if (scope.inventory && !staff.hostel && billingEntry) {
+              const policy = await inventoryPolicy(scope.inventory.id, req.body?.consumption_date || req.body?.consumptions?.[0]?.consumption_date || req.body?.return_date || req.body?.expense_date || req.body?.date);
+              const hostels = scope.hostels.filter(hostel => policy.hostel_ids.includes(Number(hostel.id)));
+              if (policy.mode === 'shared') {
+                scope.hostel = null;
+              } else if (scope.hostel && !hostels.some(hostel => Number(hostel.id) === Number(scope.hostel.id))) {
+                return res.status(409).json({ message: 'This hostel was not in the inventory for the billing period.' });
+              } else if (!scope.hostel) {
+                if (!hostels.length) return res.status(409).json({ message: 'No member hostel is available for the billing period.' });
+                return res.status(409).json({
+                  code: 'HOSTEL_REQUIRED',
+                  message: 'Choose the hostel for this entry.',
+                  hostels: hostels.map(hostel => ({ id: hostel.id, name: hostel.name })),
+                });
+              }
+            }
+            return handler(scopedRequest(req, scope.hostel, scope.inventory, scope.hostels), res, next);
           }
           if (poolRequest && inventoryId) {
             const { inventory, hostels, explicit } = await inventoryEntryScope(req, inventoryId);
@@ -142,7 +162,7 @@ export function installAdminWorkspace(router, portal) {
           return res.json({...combined,success:true,allHostels:true,
             hostelSummaries:results.map(result=>({hostel_id:result.hostel.id,dailyRate:result.body?.data?.dailyRate,
               totalExpenses:result.body?.data?.totalExpenses,totalManDays:result.body?.data?.totalManDays}))});
-        }catch(error){return res.status(400).json({success:false,message:error.message});}
+        }catch(error){return res.status(error.status || 400).json({success:false,message:error.message});}
       });
     };
   }

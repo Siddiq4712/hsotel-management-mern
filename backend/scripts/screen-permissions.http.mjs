@@ -1,6 +1,6 @@
 // Read-only smoke checks against the running local API; no accounts or policies are changed.
 import assert from 'node:assert/strict';
-import jwt from 'jsonwebtoken';
+import { issueSessionToken } from '../services/sessionTokens.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
 import { validatePermissions } from '../../shared/permissions.js';
@@ -11,7 +11,7 @@ async function tokenFor(name) {
   const role = await Role.findOne({ where: { roleName: { [Op.in]: [name, name.toLowerCase()] } } });
   const user = role && await User.findOne({ where: { roleId: role.roleId, status: true } });
   assert.ok(user, `An active ${name} account is required for this read-only check.`);
-  return jwt.sign({ userId: user.userId, role: name.toLowerCase() }, process.env.JWT_SECRET, { expiresIn: '2m' });
+  return issueSessionToken(user, name.toLowerCase(), '2m');
 }
 async function get(path, token) {
   const response = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` } });

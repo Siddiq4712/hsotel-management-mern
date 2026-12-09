@@ -10,11 +10,13 @@ import { canAccessRole } from '../utils/workspacePermissions.js';
 import { User, Role, Hostel, Fee, AdditionalIncome, MessDailyExpense, OtherExpense, HostelMaintenance } from '../models/index.js';
 import { PermissionPolicy } from '../models/permissions.js';
 import { login } from '../controllers/authController.js';
-import { getRoles, createRole, getUsers, updateUser, deleteUser, getAdminChartData } from '../controllers/adminController.js';
+import { issueSessionToken } from '../services/sessionTokens.js';
+import { getRoles, createRole, getUsers, createUser, updateUser, deleteUser, getAdminChartData } from '../controllers/adminController.js';
 
 const secret = 'student-role-alias-test-only';
 const response = () => ({ code: 200, status(code) { this.code = code; return this; }, json(value) { this.body = value; return this; } });
 const account = roleName => ({ userId: 17, userName: 'Legacy student test', userMail: 'legacy@example.test', roleId: 40, hostel_id: 8,
+  password: 'legacy-student-test-hash', Hostel: { id: 8, name: 'Test hostel' },
   role: { roleName }, toJSON() { return { userId: this.userId, roleId: this.roleId, role: this.role, hostel_id: this.hostel_id }; } });
 const patch = (context, object, name, value) => context.mock.method(object, name, value);
 async function authenticate(context, dbRole, tokenRole, grants = defaultPermissions()) {
@@ -23,8 +25,7 @@ async function authenticate(context, dbRole, tokenRole, grants = defaultPermissi
   context.after(() => { if (previous === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previous; });
   patch(context, User, 'findByPk', async () => account(dbRole));
   patch(context, PermissionPolicy, 'findByPk', async () => ({ revision: 2, grants }));
-  const payload = { userId: 17, ...(tokenRole ? { role: tokenRole } : {}) };
-  const token = jwt.sign(payload, secret, { expiresIn: '5m' });
+  const token = issueSessionToken(account(dbRole), tokenRole, '5m');
   const req = { header: () => `Bearer ${token}`, originalUrl: '/api/student/profile', method: 'GET' };
   const res = response(); let reachedStudentRoute = false;
   await auth(req, res, () => authorize(['student'])(req, res, () => { reachedStudentRoute = true; }));
@@ -43,11 +44,11 @@ test('Student JWTs work with legacy LAPC database accounts and preserve hostel s
   assert.equal(result.res.code, 200); assert.equal(result.reachedStudentRoute, true);
   assert.equal(result.req.user.role, 'student'); assert.equal(result.req.user.hostel_id, 8);
 });
-test('old LAPC JWTs remain valid for accounts stored as Student', async context => {
+test('a LAPC role claim resolves to Student for credential-bound sessions', async context => {
   const result = await authenticate(context, 'Student', 'lapc');
   assert.equal(result.reachedStudentRoute, true); assert.equal(result.req.user.role, 'student');
 });
-test('OAuth tokens without a role resolve legacy LAPC accounts to Student', async context => {
+test('credential-bound tokens without a role resolve legacy LAPC accounts to Student', async context => {
   const result = await authenticate(context, 'LAPC', null);
   assert.equal(result.reachedStudentRoute, true); assert.equal(result.req.user.role, 'student');
 });
@@ -132,14 +133,31 @@ test('deactivating an account preserves the record and blocks existing sessions'
   assert.equal(result.code, 200);
   assert.equal(user.status, false);
 
-  const token = jwt.sign({ userId: 17, role: 'student' }, secret);
+  const token = issueSessionToken(user, 'student');
   const request = response();
   await auth({ header: () => `Bearer ${token}` }, request, () => assert.fail('Inactive accounts must be denied'));
   assert.equal(request.code, 401);
   assert.equal(request.body.code, 'ACCOUNT_INACTIVE');
 });
+test('new Admin, Warden, Mess, and Staff accounts store the type of their assigned role', async context => {
+  const roles = ['Administrator', 'Warden', 'Mess Staff', 'Staff'];
+  patch(context, User, 'findOne', async () => null);
+  patch(context, User, 'create', async values => ({ toJSON: () => ({ ...values }) }));
+  patch(context, Role, 'findByPk', async roleId => ({ roleId, roleName: roles[roleId - 1] }));
+  patch(context, Hostel, 'findByPk', async () => ({ is_active: true }));
+  for (const [index, residentType] of ['admin', 'warden', 'mess', 'staff'].entries()) {
+    const result = response();
+    await createUser({ body: {
+      username: 'Example account', email: 'account@example.test', password: 'test-only-password',
+      roleId: index + 1, hostel_id: 9, resident_type: 'student',
+    } }, result);
+    assert.equal(result.code, 201);
+    assert.equal(result.body.data.resident_type, residentType);
+  }
+});
 test('user management only reassigns wardens and mess staff to active hostels', async context => {
   const user = account('Warden');
+  user.resident_type = 'warden';
   user.update = async (values) => Object.assign(user, values);
   patch(context, User, 'findByPk', async () => user);
   patch(context, User, 'findOne', async () => null);
@@ -157,6 +175,7 @@ test('user management only reassigns wardens and mess staff to active hostels', 
   assert.equal(valid.code, 200);
   assert.equal(user.hostel_id, 9);
   assert.equal(user.roleId, 41);
+  assert.equal(user.resident_type, 'mess');
 });
 test('admin role charts combine Student and legacy LAPC counts', async context => {
   patch(context, Role, 'findAll', async () => [{ roleId: 3, roleName: 'Student' }, { roleId: 40, roleName: 'LAPC' }, { roleId: 2, roleName: 'Warden' }]);

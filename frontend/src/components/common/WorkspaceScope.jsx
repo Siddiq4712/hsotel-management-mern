@@ -28,9 +28,9 @@ export function ScopeControls({ children }) {
     : <div className="scope-report-controls">{children}</div>;
 }
 
-export function ScopeAnchor() {
+export function ScopeAnchor({ hidden = false }) {
   const scope = useWorkspaceScope();
-  return scope ? <div className="workspace-scope-anchor" ref={scope.setAnchorTarget} /> : null;
+  return scope ? <div className="workspace-scope-anchor" ref={scope.setAnchorTarget} hidden={hidden} /> : null;
 }
 
 export default function WorkspaceScope({ scope, value, options, onChange, label, selectLabel, description, loading, disabled, actions, children, showBar = true }) {

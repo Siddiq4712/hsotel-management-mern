@@ -1,20 +1,22 @@
 // Shared by the API, web app and mobile app. IDs describe capabilities, not URLs.
 import { normalizeRole } from './roles.js';
-export const ROLE_LABELS = { admin: 'Admin', warden: 'Warden', mess: 'Mess', student: 'Student', parent: 'Parent', security: 'Security' };
+export const ROLE_LABELS = { admin: 'Admin', warden: 'Warden', mess: 'Mess', student: 'Student', parent: 'Parent', tutor: 'Tutor', security: 'Security', staff: 'Staff', guest: 'Guest' };
 export const ACTION_LABELS = { view: 'View', create: 'Add / submit', edit: 'Edit', delete: 'Delete / cancel', approve: 'Approve / decide', export: 'Export / print', generate: 'Generate / publish' };
 export const normalizePermissionRole = normalizeRole;
 const crud = ['view', 'create', 'edit', 'delete'];
 const students = ['student'];
 const screen = (id, label, group, roles, actions = ['view'], views = [], note = '') => ({ id, label, group, roles: ['admin', ...roles.filter(r => r !== 'admin')], actions, views, note });
 export const SCREENS = [
-  screen('dashboard', 'Dashboard', 'General', ['warden', 'mess', ...students, 'parent', 'security'], ['view'], ['dashboard']),
-  screen('notifications', 'Notifications', 'General', ['warden', 'mess', ...students, 'parent', 'security'], ['view', 'edit']),
+  screen('dashboard', 'Dashboard', 'General', ['warden', 'mess', ...students, 'parent', 'tutor', 'security'], ['view'], ['dashboard']),
+  screen('notifications', 'Notifications', 'General', ['warden', 'mess', ...students, 'parent', 'tutor', 'security'], ['view', 'edit']),
   screen('screen-permissions', 'Screen Permissions', 'Administration', [], ['view', 'edit'], ['screen-permissions']),
   screen('activity-logs', 'Activity Logs', 'Administration', [], ['view', 'edit', 'delete'], ['activity-logs']),
   screen('hostels', 'Manage Hostels', 'Administration', [], crud, ['hostels', 'create-hostel']),
+  screen('workflow-settings', 'Workflow Settings', 'Administration', [], ['view', 'edit'], ['workflow-settings']),
   screen('users', 'Manage User', 'Administration', [], crud, ['create-user', 'staff-access']),
   screen('sessions', 'Manage Batches', 'Administration', [], crud, ['sessions']),
   screen('monthly-attendance-import', 'Monthly Attendance Import', 'Administration', [], ['view', 'create'], ['monthly-attendance-import']),
+  screen('admin-reports', 'Mess Reports (Admin)', 'Administration', [], ['view', 'generate', 'export'], ['admin-reports', 'admin-reports/daily-rate', 'admin-reports/additional', 'admin-reports/expenses']),
   screen('admin-rooms', 'Manage Rooms (Admin)', 'Administration', [], crud, ['room-management']),
   screen('facility-types', 'Facility Types', 'Administration', [], crud, ['facility-types']),
   screen('admin-facilities', 'Manage Facilities', 'Administration', [], crud, ['facilities']),
@@ -23,8 +25,11 @@ export const SCREENS = [
   screen('expense-types', 'Expense Types', 'Administration', [], crud, ['expense-types']),
   screen('admin-reductions', 'Mess Reductions (Admin)', 'Administration', [], ['view', 'approve'], ['days-reduc']),
   screen('outpass-logs', 'Outpass Logs (Admin)', 'Administration', [], ['view', 'edit'], ['outpass-logs']),
-  screen('students', 'Manage / Enroll Students', 'Students', ['warden'], [...crud, 'export'], ['students', 'enroll-student'], 'Enrollment and the student directory share student records and permissions.'),
+  screen('students', 'Manage / Enroll Residents', 'Students', ['warden'], [...crud, 'export'], ['students', 'enroll-student', 'batch-transfer-vacate'], 'Resident directory and enrollment, batch transfers, and student vacating share these permissions.'),
   screen('attendance', 'Attendance', 'Students', ['warden'], ['view', 'edit', 'export'], ['attendance']),
+  screen('take-attendance', 'Take Attendance (Mobile)', 'Students', ['staff'], ['view', 'edit']),
+  screen('guest-attendance', 'Guest Attendance (Mobile)', 'Guest services', ['guest'], ['view', 'create']),
+  screen('guest-complaints', 'Guest Complaints (Mobile)', 'Guest services', ['guest'], ['view', 'create']),
   screen('gps-attendance', 'GPS Attendance', 'Students', ['warden', ...students], ['view', 'create', 'edit']),
   screen('leave-approvals', 'Leave Requests', 'Students', ['warden'], ['view', 'approve'], ['leave-requests']),
   screen('complaint-management', 'Complaints', 'Students', ['warden'], ['view', 'edit'], ['complaints']),
@@ -43,7 +48,7 @@ export const SCREENS = [
   screen('uoms', 'Units of Measure', 'Inventory & stock', ['mess'], crud, ['uoms']),
   screen('manage-inventories', 'Manage Inventories', 'Inventory & stock', [], crud, ['manage-inventories']),
   screen('inventory', 'Inventory / Items / Stock / Purchases', 'Inventory & stock', ['mess'], [...crud, 'export'], ['inventory', 'items', 'stock', 'inventory-transactions', 'purchase-by-store'], 'Inventory tabs share stock and purchase records.'),
-  screen('consumption', 'Meal Entry / Record Consumption', 'Inventory & stock', ['mess'], ['view', 'create', 'edit'], ['single-page-daily-entry', 'record-consumption', 'daily-operations', 'daily-consumption']),
+  screen('consumption', 'Consumption Entry / Record Consumption', 'Inventory & stock', ['mess'], ['view', 'create', 'edit'], ['single-page-daily-entry', 'record-consumption', 'daily-operations', 'daily-consumption']),
   screen('stores', 'Manage Stores', 'Inventory & stock', ['mess'], crud, ['stores', 'item-store-mapping']),
   screen('purchase-orders', 'Purchase Orders', 'Inventory & stock', ['mess'], ['view', 'create', 'edit', 'export'], ['purchase-orders']),
   screen('special-food-items', 'Additional Food Items', 'Additional food', ['mess'], crud, ['special-food-items']),
@@ -66,6 +71,7 @@ export const SCREENS = [
   screen('my-facilities', 'Facility Usage', 'Student services', students, crud, ['facilities']),
   screen('my-outpass', 'My Outpass', 'Student services', students, ['view', 'create', 'delete'], ['outpass']),
   screen('parent-portal', 'Linked Student / Attendance / Profile', 'Parent services', ['parent'], ['view', 'edit'], [], 'Parent overview and attendance share the linked-student response.'),
+  screen('tutor-portal', 'Tutor Approvals / Assigned Students', 'Tutor services', ['tutor'], ['view', 'approve'], ['tutor-approvals'], 'Tutors can review and decide assigned students’ outpass, leave, and mess reduction requests.'),
   screen('gate-activity', 'Gate Activity / Students Outside', 'Security', ['security'], ['view']),
   screen('gate-scan', 'Scan / Verify Gate Pass', 'Security', ['security'], ['view', 'create']),
 ];

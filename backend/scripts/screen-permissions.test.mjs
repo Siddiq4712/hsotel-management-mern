@@ -63,6 +63,37 @@ test('read dependencies support enabled forms but never grant mutation access', 
   for (const id of Object.keys(grants.warden)) grants.warden[id] = [];
   assert.equal(canCallApi(grants, 'warden', '/warden/students', 'GET'), false);
 });
+test('warden transfer and vacate require Students edit permission', () => {
+  const grants = defaultPermissions();
+  grants.warden.students = ['view', 'create'];
+  for (const path of ['/warden/hostels', '/warden/batches/transfer-preview']) {
+    assert.equal(canCallApi(grants, 'warden', path, 'GET'), true);
+  }
+  for (const path of ['/warden/batches/10/transfer', '/warden/students/vacate']) {
+    assert.equal(canCallApi(grants, 'warden', path, 'POST'), false);
+  }
+  grants.warden.students = ['view', 'edit'];
+  for (const path of ['/warden/batches/10/transfer', '/warden/students/vacate']) {
+    assert.equal(canCallApi(grants, 'warden', path, 'POST'), true);
+  }
+});
+test('wardens can read allocation policy from Room Allotment or Manage Rooms, and only Manage Rooms edit can change it', () => {
+  const grants = defaultPermissions();
+  const path = '/warden/allocation-policy';
+  grants.warden['room-allotment'] = ['view', 'create'];
+  grants.warden['warden-rooms'] = [];
+  assert.equal(canCallApi(grants, 'warden', path, 'GET'), true);
+  assert.equal(canCallApi(grants, 'warden', path, 'PUT'), false);
+
+  grants.warden['room-allotment'] = [];
+  assert.equal(canCallApi(grants, 'warden', path, 'GET'), false);
+  grants.warden['warden-rooms'] = ['view'];
+  assert.equal(canCallApi(grants, 'warden', path, 'HEAD'), true);
+  assert.equal(canCallApi(grants, 'warden', path, 'PUT'), false);
+  grants.warden['warden-rooms'].push('edit');
+  assert.equal(canCallApi(grants, 'warden', path, 'PUT'), true);
+  assert.equal(canCallApi(grants, 'mess', path, 'PUT'), false);
+});
 test('shared web aliases use the same capability and changes contain before/after values', () => {
   assert.equal(screenForView('bed-fee-management', 'mess'), screenForView('mess-fee', 'mess'));
   assert.equal(screenForView('items', 'mess'), screenForView('inventory', 'mess'));

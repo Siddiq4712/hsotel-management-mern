@@ -9,12 +9,25 @@ const includedAssignments = [
   { model: Hostel, attributes: ['id', 'name'], where: { is_active: true }, required: true },
 ];
 
+async function inventoryMembers(inventoryId) {
+  const members = await InventoryHostel.findAll({ where: { inventory_id: inventoryId }, raw: true });
+  const ids = members.map(row => Number(row.hostel_id)).filter(Boolean);
+  if (!ids.length) return [];
+  return Hostel.findAll({
+    where: { id: { [Op.in]: ids }, is_active: true },
+    attributes: ['id', 'name'],
+    order: [['id', 'ASC']],
+    raw: true,
+  });
+}
+
 async function workspaceFor(user) {
   const role = normalizeRole(user?.role?.roleName);
   if (!staffRoles.includes(role) || !user.Hostel) return null;
   const assignment = role === 'mess' ? await InventoryHostel.findByPk(user.Hostel.id) : null;
-  const inventory = assignment ? await Inventory.findByPk(assignment.inventory_id, { attributes: ['id', 'name'] }) : null;
-  return { id: user.userId, name: user.userName, role, hostel: user.Hostel, inventory };
+  const inventory = assignment ? await Inventory.findByPk(assignment.inventory_id, { attributes: ['id', 'name'], raw: true }) : null;
+  const hostels = inventory ? await inventoryMembers(inventory.id) : [user.Hostel];
+  return { id: user.userId, name: user.userName, role, hostel: user.Hostel, hostels, inventory };
 }
 
 export async function resolveStaffWorkspace(value) {
@@ -35,4 +48,28 @@ export async function listStaffWorkspaces(req, res) {
     console.error('Staff workspace listing failed:', error.message);
     return res.status(500).json({ success: false, message: 'Could not load staff workspaces.' });
   }
+}
+
+export async function resolveAdminWorkspace(role, hostelValue, inventoryValue) {
+  if (!staffRoles.includes(role)) return null;
+  if (role === 'warden') {
+    const hostelId = Number(hostelValue);
+    if (inventoryValue || !Number.isSafeInteger(hostelId) || hostelId <= 0) return null;
+    const hostel = await Hostel.findOne({ where: { id: hostelId, is_active: true }, attributes: ['id', 'name'], raw: true });
+    return hostel ? { role, hostel, hostels: [hostel], inventory: null } : null;
+  }
+  const inventoryId = Number(inventoryValue);
+  if (!Number.isSafeInteger(inventoryId) || inventoryId <= 0) return null;
+  const inventory = await Inventory.findByPk(inventoryId, { attributes: ['id', 'name'], raw: true });
+  if (!inventory) return null;
+  const hostels = await inventoryMembers(inventoryId);
+  if (!hostels.length) return null;
+  if (hostelValue) {
+    const hostelId = Number(hostelValue);
+    const hostel = Number.isSafeInteger(hostelId) && hostelId > 0
+      ? hostels.find(row => Number(row.id) === hostelId)
+      : null;
+    return hostel ? { role, hostel, hostels, inventory } : null;
+  }
+  return { role, hostel: null, hostels, inventory };
 }

@@ -20,6 +20,17 @@ export function apiPermission(url, method = 'GET', role = '') {
   let action = read ? 'view' : ({ POST: 'create', PUT: 'edit', PATCH: 'edit', DELETE: 'delete' })[method.toUpperCase()];
   if (!action) return null;
   if (['auth', 'permissions'].includes(area)) return null; // Login/profile/password and permission bootstrap have their own guards.
+  if (area === 'mobile-access') {
+    if (resource === 'staff') return request('attendance', 'edit');
+    if (resource === 'guests') return request('complaint-management', 'edit');
+    return { any: [] };
+  }
+  if (area === 'staff') return request('take-attendance', read ? 'view' : 'edit');
+  if (area === 'guest') {
+    if (resource === 'attendance') return request('guest-attendance', action);
+    if (resource === 'complaints') return request('guest-complaints', action);
+    return { any: [] };
+  }
   if (area === 'notifications') return request('notifications', read ? 'view' : 'edit');
   if (area === 'admin') return request('screen-permissions', action); // Existing admin guard remains authoritative.
   if (area === 'menu-planning') return request('weekly-menu', resource === 'plans' ? 'generate' : resource === 'settings' && !read ? 'edit' : action);
@@ -33,10 +44,10 @@ export function apiPermission(url, method = 'GET', role = '') {
   }
   if (area === 'attendance') {
     if (resource === 'summary') return { any: ['dashboard', 'gps-attendance', 'attendance'].map(screen => ({ screen, action: 'view' })) };
-    return request('gps-attendance', parts.includes('close') ? 'edit' : action);
+    return request('gps-attendance', ['close', 'confirm'].includes(parts[2]) ? 'edit' : action);
   }
   if (area === 'outpass') {
-    if (['warden', 'approve', 'reject'].includes(resource)) return request('outpass-approvals', read ? 'view' : 'approve');
+    if (['warden', 'approve', 'reject', 'clear-late-return'].includes(resource)) return request('outpass-approvals', read ? 'view' : 'approve');
     if (resource === 'scan') return request('gate-scan', 'create');
     if (['today-activity', 'outside', 'recent-scans'].includes(resource)) return request('gate-activity', 'view', false);
     if (resource === 'admin') return request('outpass-logs', read ? 'view' : 'edit');
@@ -45,6 +56,13 @@ export function apiPermission(url, method = 'GET', role = '') {
   if (area === 'parent') {
     if (resource === 'notifications') return request('notifications', read ? 'view' : 'edit');
     return request('parent-portal', action);
+  }
+  if (area === 'tutor') {
+    if (resource === 'notifications') return request('notifications', read ? 'view' : 'edit');
+    return request('tutor-portal', read ? 'view' : 'approve');
+  }
+  if (area === 'workflow-settings') {
+    return { any: ['dashboard', 'my-outpass', 'my-leaves', 'my-reductions', 'outpass-approvals', 'leave-approvals', 'warden-reductions', 'parent-portal', 'tutor-portal', 'workflow-settings'].map(screen => ({ screen, action: 'view' })) };
   }
   if (area === 'student') {
     if (resource === 'dashboard-stats' || resource === 'chart-data') return request('dashboard', 'view');
@@ -58,8 +76,15 @@ export function apiPermission(url, method = 'GET', role = '') {
     return screens[resource] ? request(screens[resource], action) : { any: [] };
   }
   if (area === 'warden') {
-    if (resource === 'dashboard-stats' || resource === 'daily-rate') return request('dashboard', 'view');
+    if (resource === 'dashboard-stats' || resource === 'daily-rate' || resource === 'room-occupancy') return request('dashboard', 'view');
     if (resource === 'sessions') return { any: ['students', 'attendance', 'room-allotment', 'mess-fees'].map(screen => ({ screen, action: 'view' })) };
+    if (resource === 'allocation-policy') {
+      return read
+        ? { any: ['room-allotment', 'warden-rooms'].map(screen => ({ screen, action: 'view' })) }
+        : request('warden-rooms', action);
+    }
+    if (read && (resource === 'hostels' || (resource === 'batches' && parts[0] === 'transfer-preview'))) return request('students', 'view');
+    if (!read && ((resource === 'batches' && (parts[1] === 'transfer' || parts[1] === 'promote')) || (resource === 'students' && parts[0] === 'vacate'))) return request('students', 'edit');
     const screens = { students: 'students', 'erp-sync-status': 'students', 'erp-sync-now': 'students',
       'available-rooms': 'room-allotment', 'room-allotment': 'room-allotment', rooms: 'warden-rooms', 'room-types': 'warden-rooms',
       attendance: 'attendance', 'leave-requests': 'leave-approvals', complaints: 'complaint-management', suspensions: 'suspensions',
@@ -72,9 +97,15 @@ export function apiPermission(url, method = 'GET', role = '') {
     if (parts.includes('bulk-preview')) action = 'create';
     if (resource === 'attendance' && !read) action = 'edit';
     if (resource === 'layout' && !read) action = 'edit';
+    if (resource === 'rooms' && (parts[1] === 'availability' || parts[0] === 'bulk-category')) action = 'edit';
     return screens[resource] ? request(screens[resource], action) : { any: [] };
   }
   if (area === 'mess') {
+    if (resource === 'consumption' && parts[0] === 'monthly' && read) {
+      const entry = new URLSearchParams(String(url).split('?')[1] || '').get('entry');
+      if (entry === 'monthly') return request('consumption', 'view');
+      return { any: ['consumption', 'weekly-menu'].map(screen => ({ screen, action: 'view' })) };
+    }
     if (['dashboard-stats', 'chart-data', 'daily-rate'].includes(resource) && read) return request('dashboard', 'view');
     if (resource === 'students' && parts.includes('bed-fees')) return request('mess-fees', action);
     if (resource === 'sessions' || resource === 'students') return { any: ['mess-fees', 'staff-food-consumption', 'food-orders'].map(screen => ({ screen, action: 'view' })) };

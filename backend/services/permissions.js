@@ -12,6 +12,7 @@ export async function readPermissionPolicy(options = {}) {
   // The Student bucket is authoritative for legacy LAPC accounts; old LAPC overrides are ignored.
   const grants = defaultPermissions();
   for (const role of Object.keys(grants)) if (role !== 'admin') {
+    if (!policy.grants?.[role]) continue;
     for (const id of Object.keys(grants[role])) {
       const supported = grants[role][id];
       const stored = policy.grants?.[role]?.[id];

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installAdminWorkspace } from '../middleware/adminWorkspace.js';
 import { Hostel, User } from '../models/index.js';
+import { InventoryBillingPolicy } from '../models/inventoryBilling.js';
 
 test('visible hostel scope filters lists, supplies new entries, and never replaces existing record ownership', async t => {
   const hostels = [{ id: 1, name: 'A' }, { id: 2, name: 'B' }];
@@ -55,4 +56,40 @@ test('staff workspace keeps the administrator as actor and rejects a mismatched 
   assert.equal((await run(2, { hostel_id: 1 })).statusCode, 403);
   assert.equal((await run(2, {}, 10, 20)).statusCode, 403);
   assert.equal((await run(2, {}, null)).statusCode, 409);
+});
+
+test('an inventory-only Mess workspace scopes shared operations and requests a member hostel for hostel billing', async t => {
+  const hostels = [{ id: 1, name: 'A' }, { id: 2, name: 'B' }];
+  let mode = 'shared';
+  t.mock.method(InventoryBillingPolicy, 'findOne', async () => ({
+    mode, hostel_ids: [1, 2], effective_from: '2026-01-01',
+  }));
+  const routes = {};
+  const router = Object.fromEntries(['get', 'post', 'put', 'patch', 'delete'].map(method => [method,
+    (path, ...handlers) => { routes[path] = handlers.at(-1); }]));
+  installAdminWorkspace(router, 'mess');
+  const handler = (req, res) => res.json({
+    actor: req.user.userId, hostel: req.user.hostel_id, inventory: req.inventory_id, members: req.inventoryHostels,
+  });
+  router.get('/stock', handler);
+  router.post('/daily-expenses', handler);
+  const run = async (path, body = {}) => {
+    const req = {
+      user: { userId: 99, role: 'admin' }, staffWorkspace: { role: 'mess', hostels, inventory: { id: 10 } },
+      body, query: {}, params: {}, get: () => undefined,
+    };
+    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
+    await routes[path](req, res);
+    return res;
+  };
+  const expected = { actor: 99, hostel: null, inventory: 10, members: [1, 2] };
+  assert.deepEqual((await run('/stock')).body, expected);
+  assert.deepEqual((await run('/daily-expenses')).body, expected);
+  mode = 'hostel';
+  const prompt = await run('/daily-expenses');
+  assert.equal(prompt.statusCode, 409);
+  assert.equal(prompt.body.code, 'HOSTEL_REQUIRED');
+  assert.deepEqual(prompt.body.hostels, hostels);
+  assert.deepEqual((await run('/daily-expenses', { hostel_id: 2 })).body, { ...expected, hostel: 2 });
+  assert.equal((await run('/daily-expenses', { hostel_id: 3 })).statusCode, 403);
 });
