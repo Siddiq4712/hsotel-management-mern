@@ -1,0 +1,8 @@
+.workspace-month-selector { display: inline-flex; align-items: center; width: 232px; max-width: 100%; min-width: 0; min-height: 44px; border: 1px solid #dbe4f0; border-radius: var(--ui-radius-control, 12px); background: #fff; vertical-align: middle; }
+.workspace-month-selector > .ant-btn.ant-btn-text { flex: 0 0 38px; width: 38px; min-width: 0; padding-inline: 0; }
+.workspace-month-selector .workspace-month-center.ant-picker { flex: 1; min-width: 0; padding-inline: 3px; }
+.workspace-month-center .ant-picker-input > input { text-align: center; font-weight: 600; cursor: pointer; }
+.workspace-month-center .ant-picker-input > input:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.workspace-month-popup .ant-picker-month-panel { width: min(428px, calc(100vw - 24px)); }
+.workspace-month-popup .ant-picker-month-panel .ant-picker-cell-inner { min-width: 60px; padding: 5px 12px; }
+.workspace-month-popup .ant-picker-month-panel .ant-picker-cell { padding-block: clamp(6px, 3vh, 22px); }

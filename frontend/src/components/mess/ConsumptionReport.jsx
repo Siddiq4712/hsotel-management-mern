@@ -1,6 +1,6 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { exportWorkbook } from '../../utils/reportExport';
-import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect } from 'react';
 import { Card, Table, Space, Typography, ConfigProvider, Skeleton, Row, Col, Statistic, message, Divider, Tooltip } from 'antd';
 import { 
@@ -168,14 +168,12 @@ const ConsumptionReport = () => {
           <Space>
             <div className="bg-white p-2 rounded-control shadow-sm border border-slate-100 flex items-center gap-3 px-4 h-12">
               <Calendar size={16} className="text-blue-500" />
-              <DatePicker 
-                picker="month" 
-                bordered={false} 
+              <MomentMonthSelector
                 value={selectedDate} 
                 onChange={setSelectedDate} 
                 allowClear={false}
                 className="font-bold p-0"
-              />
+ />
             </div>
             <Button 
                 type="primary" 

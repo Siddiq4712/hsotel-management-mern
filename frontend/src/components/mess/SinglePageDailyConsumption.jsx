@@ -1,60 +1,36 @@
 import { cornerRadius } from '../../theme/cornerRadius';
-import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import workspaceTheme from '../../theme/workspaceTheme';
+import { MessMetric, MessPageHeader } from './MessPageDesign';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
 import { PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import { useScopeDraft } from '../common/WorkspaceScope';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Card, Table, Tag, Space, message, Form, Input, Select, InputNumber, Typography, Divider, ConfigProvider, Row, Col, Badge, Spin, Tooltip, Progress } from 'antd';
+import { Card, Tag, message, Select, InputNumber, Typography, Row, Col, Spin } from 'antd';
 import Alert from '../common/WorkspaceAlert';
-import {
-  Zap, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle,
-  Coffee, Sun, Sunset, Moon, Package, ArrowRight, RefreshCw,
-  Sparkles, ShieldAlert, Layers, Check, ShoppingBag
-} from 'lucide-react';
+import { CheckCircle2, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { adminAPI, messAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useInventoryWorkspace } from './InventoryWorkspace';
+import useConsumptionMonth from './useConsumptionMonth';
+import { Link } from 'react-router-dom';
 import moment from 'moment';
 
 const { Option } = Select;
 const { Title, Text, Paragraph } = Typography;
 
-/* ─── Modern Theme Tokens ─── */
-const T = {
-  bg: '#F8FAFC',
-  surface: '#FFFFFF',
-  border: '#E2E8F0',
-  borderHov: '#CBD5E1',
-  ink: '#0F172A',
-  inkMid: '#475569',
-  inkSoft: '#64748B',
-  accent: '#2563EB',
-  accentBg: '#EFF6FF',
-  danger: '#EF4444',
-  dangerBg: '#FEF2F2',
-  warning: '#F59E0B',
-  warningBg: '#FFFBEB',
-  success: '#10B981',
-  successBg: '#ECFDF5',
-  shadow: '0 4px 12px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03)',
-};
+const { colorBgContainer, colorBgLayout, colorBorder, colorPrimary, colorText } = workspaceTheme.token;
 
-const MEAL_TYPES = [
-  { key: 'breakfast', label: 'Breakfast', icon: Sun, color: '#F59E0B', bg: '#FEF3C7', border: '#FDE68A' },
-  { key: 'lunch', label: 'Lunch', icon: Sun, color: '#2563EB', bg: '#DBEAFE', border: '#BFDBFE' },
-  { key: 'snacks', label: 'Snacks', icon: Coffee, color: '#D97706', bg: '#FEF3C7', border: '#FDE68A' },
-  { key: 'dinner', label: 'Dinner', icon: Moon, color: '#4F46E5', bg: '#E0E7FF', border: '#C7D2FE' },
-];
+const newRow = id => ({ id, item_id: null, quantity: '' });
 
-const SinglePageDailyConsumption = () => {
+const SinglePageDailyConsumption = ({ showHeader = true, active = true, revision = 0 }) => {
   const { user } = useAuth();
   const inventory = useInventoryWorkspace();
   const staff = useStaffWorkspace();
   const isAdmin = user?.role === 'admin';
   const [hostels, setHostels] = useState([]);
-  const [selectedHostel, setSelectedHostel] = useState(staff?.hostel.id ?? null);
+  const [selectedHostel, setSelectedHostel] = useState(staff?.hostel?.id ?? null);
   const [hostelsLoading, setHostelsLoading] = useState(isAdmin);
   const [hostelsError, setHostelsError] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -70,17 +46,23 @@ const SinglePageDailyConsumption = () => {
     .sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0] || inventory?.billing_policy, [inventory, consumptionDate]);
   const sharedMode = activePolicy?.mode === 'shared';
   const needsHostel = isAdmin && !sharedMode;
-
-  // State for 4 meal entries: { breakfast: [{ id, item_id, quantity }], lunch: [...], ... }
-  const [mealEntries, setMealEntries] = useState({
-    breakfast: [{ id: Date.now() + 1, item_id: null, quantity: '' }],
-    lunch: [{ id: Date.now() + 2, item_id: null, quantity: '' }],
-    snacks: [{ id: Date.now() + 3, item_id: null, quantity: '' }],
-    dinner: [{ id: Date.now() + 4, item_id: null, quantity: '' }],
+  const billingHostels = hostels.filter(hostel => !activePolicy?.hostel_ids || activePolicy.hostel_ids.map(Number).includes(Number(hostel.id)));
+  const defaultHostelId = staff?.hostel?.id ?? (billingHostels.length === 1 ? billingHostels[0].id : null);
+  const validHostel = billingHostels.some(hostel => hostel.id === selectedHostel);
+  const date = consumptionDate.format('YYYY-MM-DD');
+  const month = date.slice(0, 7);
+  const [statusRevision, setStatusRevision] = useState(0);
+  const monthStatus = useConsumptionMonth(month, needsHostel ? selectedHostel : undefined, {
+    enabled: active && (!needsHostel || Boolean(selectedHostel)), date, revision: `${revision}:${statusRevision}`,
   });
+  const monthlyPosted = monthStatus.data?.method === 'monthly';
+  const dayPosted = Boolean(monthStatus.data?.daily_entry_type);
+
+  const [entries, setEntries] = useState(() => [newRow(0)]);
+  const nextRow = useRef(0);
 
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
-  useScopeDraft(Object.values(mealEntries).some(entries => entries.some(entry => entry.item_id || entry.quantity)), submitting);
+  useScopeDraft(entries.some(entry => entry.item_id || entry.quantity), submitting);
   const [resultModalData, setResultModalData] = useState(null);
 
   const fetchHostels = useCallback(async () => {
@@ -113,15 +95,18 @@ const SinglePageDailyConsumption = () => {
     setLoadError('');
     setConfirmModalVisible(false);
     setResultModalData(null);
-    setMealEntries(Object.fromEntries(MEAL_TYPES.map((meal, index) => [meal.key,
-      [{ id: Date.now() + index, item_id: null, quantity: '' }]])));
+    setEntries([newRow(0)]);
     setSelectedHostel(hostelId);
   };
 
   const previousMode = useRef(sharedMode);
   useEffect(() => {
-    if (previousMode.current !== sharedMode) { changeHostel(staff?.hostel.id ?? null); previousMode.current = sharedMode; }
-  }, [sharedMode, staff?.hostel.id]);
+    if (previousMode.current !== sharedMode || (needsHostel && !selectedHostel && defaultHostelId)
+      || (selectedHostel && selectedHostel !== defaultHostelId && hostels.length && !validHostel)) {
+      changeHostel(sharedMode ? null : defaultHostelId);
+      previousMode.current = sharedMode;
+    }
+  }, [sharedMode, needsHostel, selectedHostel, defaultHostelId, hostels.length, validHostel]);
 
   // Fetch items and stocks
   const fetchData = useCallback(async () => {
@@ -174,12 +159,14 @@ const SinglePageDailyConsumption = () => {
   }, [needsHostel, selectedHostel]);
 
   useEffect(() => {
+    if (!active) return;
     fetchData();
     return () => { stockRequest.current += 1; };
-  }, [fetchData]);
+  }, [active, fetchData, revision]);
 
-  const canEnterStock = !loading && !loadError && (!needsHostel || Boolean(selectedHostel));
-  const selectedHostelName = staff?.hostel.name || hostels.find(hostel => hostel.id === selectedHostel)?.name;
+  const canEnterStock = !loading && !loadError && !monthlyPosted && !dayPosted && (!needsHostel || Boolean(selectedHostel));
+  const canPost = canEnterStock && !monthStatus.loading && !monthStatus.error;
+  const selectedHostelName = staff?.hostel?.name || hostels.find(hostel => hostel.id === selectedHostel)?.name;
 
   // Create an item lookup map
   const itemMap = useMemo(() => {
@@ -195,95 +182,38 @@ const SinglePageDailyConsumption = () => {
     return map;
   }, [uoms]);
 
-  // Helper to add row to a meal
-  const addRow = (mealKey) => {
-    setMealEntries(prev => ({
-      ...prev,
-      [mealKey]: [
-        ...prev[mealKey],
-        { id: Date.now() + Math.random(), item_id: null, quantity: '' }
-      ]
-    }));
+  const addRow = () => {
+    const row = newRow(++nextRow.current);
+    setEntries(current => [...current, row]);
   };
 
-  // Helper to remove row
-  const removeRow = (mealKey, rowId) => {
-    setMealEntries(prev => {
-      const updated = prev[mealKey].filter(r => r.id !== rowId);
-      return {
-        ...prev,
-        [mealKey]: updated.length > 0 ? updated : [{ id: Date.now(), item_id: null, quantity: '' }]
-      };
-    });
+  const removeRow = (rowId) => {
+    setEntries(current => current.length > 1 ? current.filter(row => row.id !== rowId) : [newRow(0)]);
   };
 
-  // Helper to update field in row
-  const updateRowField = (mealKey, rowId, field, value) => {
-    setMealEntries(prev => ({
-      ...prev,
-      [mealKey]: prev[mealKey].map(r => r.id === rowId ? { ...r, [field]: value } : r)
-    }));
+  const updateRowField = (rowId, field, value) => {
+    setEntries(current => current.map(row => row.id === rowId ? { ...row, [field]: value } : row));
   };
 
-  // Calculate totals across all meals
-  const summaryStats = useMemo(() => {
-    let totalItemsLogged = 0;
-    let validRowsCount = 0;
-    const mealItemCounts = { breakfast: 0, lunch: 0, snacks: 0, dinner: 0 };
-
-    Object.keys(mealEntries).forEach(mKey => {
-      mealEntries[mKey].forEach(row => {
-        if (row.item_id && parseFloat(row.quantity) > 0) {
-          validRowsCount++;
-          mealItemCounts[mKey]++;
-          totalItemsLogged += parseFloat(row.quantity);
-        }
-      });
-    });
-
-    const lowStockCount = items.filter(i => i.current_stock <= i.minimum_stock).length;
-
+  const flattenedSubmissionData = entries.filter(row => row.item_id && Number(row.quantity) > 0).map(row => {
+    const item = itemMap.get(row.item_id);
     return {
-      totalItemsLogged,
-      validRowsCount,
-      mealItemCounts,
-      lowStockCount,
-      availableItemsCount: items.length
+      item_id: row.item_id,
+      item_name: item?.name || 'Unknown Item',
+      quantity_consumed: Number(row.quantity),
+      unit_id: item?.unit_id,
+      unit_name: item?.UOM?.abbreviation || uomMap.get(item?.unit_id)?.abbreviation || 'units',
+      current_stock: item?.current_stock || 0,
     };
-  }, [mealEntries, items]);
+  });
+  const lowStockCount = items.filter(item => item.current_stock <= item.minimum_stock).length;
+  const entryCount = flattenedSubmissionData.length;
+  const hasIncompleteEntry = entries.some(row => (row.item_id || row.quantity) && !(row.item_id && Number(row.quantity) > 0));
 
-  // Flatten valid rows for submission review
-  const flattenedSubmissionData = useMemo(() => {
-    const payloadItems = [];
-    Object.keys(mealEntries).forEach(mKey => {
-      mealEntries[mKey].forEach(row => {
-        if (row.item_id && parseFloat(row.quantity) > 0) {
-          const item = itemMap.get(row.item_id);
-          payloadItems.push({
-            item_id: row.item_id,
-            item_name: item?.name || 'Unknown Item',
-            meal_type: mKey,
-            quantity_consumed: parseFloat(row.quantity),
-            unit_id: item?.unit_id,
-            unit_name: item?.UOM?.abbreviation || uomMap.get(item?.unit_id)?.abbreviation || 'units',
-            current_stock: item?.current_stock || 0
-          });
-        }
-      });
-    });
-    return payloadItems;
-  }, [mealEntries, itemMap, uomMap]);
-
-  const stockImpact = useMemo(() => {
-    const totals = new Map();
-    flattenedSubmissionData.forEach(item => {
-      const existing = totals.get(item.item_id);
-      if (existing) existing.quantity += Number(item.quantity_consumed);
-      else totals.set(item.item_id, { id: item.item_id, name: item.item_name, unit: item.unit_name,
-        before: Number(item.current_stock), quantity: Number(item.quantity_consumed) });
-    });
-    return [...totals.values()];
-  }, [flattenedSubmissionData]);
+  const stockImpact = flattenedSubmissionData.map(item => ({
+    id: item.item_id, name: item.item_name, unit: item.unit_name,
+    before: item.current_stock, quantity: item.quantity_consumed,
+  }));
 
   const validateStockBeforeSubmit = () => {
     const shortage = stockImpact.find(item => item.quantity > item.before);
@@ -294,7 +224,7 @@ const SinglePageDailyConsumption = () => {
 
   // Handle final submission to backend
   const handleFinalSubmit = async () => {
-    if (!canEnterStock || submitting) return;
+    if (!canPost || submitting || hasIncompleteEntry) return;
 
     if (flattenedSubmissionData.length === 0) {
       return message.warning(
@@ -302,22 +232,7 @@ const SinglePageDailyConsumption = () => {
       );
     }
 
-    
-if (!validateStockBeforeSubmit()) {
-  return;
-}
-
-    // const insufficientItem = flattenedSubmissionData.find(
-    //   item => item.quantity_consumed > item.current_stock
-    // );
-
-    // if (insufficientItem) {
-    //   return message.error(
-    //     `${insufficientItem.item_name}: Requested ${insufficientItem.quantity_consumed} ${insufficientItem.unit_name}, but only ${insufficientItem.current_stock} ${insufficientItem.unit_name} is available.`
-    //   );
-    // }
-
-    
+    if (!validateStockBeforeSubmit()) return;
 
     setSubmitting(true);
     try {
@@ -325,19 +240,18 @@ if (!validateStockBeforeSubmit()) {
       
       const response = await messAPI.recordSinglePageDailyConsumption({
         ...(needsHostel ? { hostel_id: selectedHostel } : {}),
+        entry_type: 'daily_total',
         consumption_date: dateStr,
         items: flattenedSubmissionData.map(d => ({
           item_id: d.item_id,
           quantity_consumed: d.quantity_consumed,
           unit: d.unit_id,
-          meal_type: d.meal_type,
-          consumption_date: dateStr
         }))
       });
 
       const resData = response.data?.data || {};
 
-      message.success('Single-page daily meal stock consumption recorded!');
+      message.success('Daily consumption recorded.');
       
       // Set result data for summary popup
       setResultModalData({
@@ -350,66 +264,55 @@ if (!validateStockBeforeSubmit()) {
       setConfirmModalVisible(false);
 
       // Reset form entries to clean state
-      setMealEntries({
-        breakfast: [{ id: Date.now() + 1, item_id: null, quantity: '' }],
-        lunch: [{ id: Date.now() + 2, item_id: null, quantity: '' }],
-        snacks: [{ id: Date.now() + 3, item_id: null, quantity: '' }],
-        dinner: [{ id: Date.now() + 4, item_id: null, quantity: '' }],
-      });
+      setEntries([newRow(0)]);
+      setStatusRevision(value => value + 1);
 
       // Refetch latest stock levels
       fetchData();
     } catch (err) {
       console.error('Submission error:', err);
-      message.error(err.response?.data?.message || 'Failed to record single-page daily consumption.');
+      message.error(err.response?.data?.message || err.message || 'Failed to record daily consumption.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <ConfigProvider
-      theme={{
-        token: {
-          colorPrimary: '#2563EB',
-          fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
-        },
-      }}
-    >
-      <section className="module-page">
-        <WorkspacePageHeader title="Single-Page Daily Meal Stock Entry" icon={Zap}
-          description={[inventory?.name, !sharedMode && selectedHostelName].filter(Boolean).join(' · ') || 'Record ingredients used across all meals.'} />
-        <Card className="mb-6">
-          {sharedMode && <Alert className="mb-4" type="info" showIcon title="Shared inventory entry"
+    <section className="mess-design mess-meal-entry">
+        {showHeader && <MessPageHeader title="Daily Consumption"
+          description={!staff?.headerScope && !sharedMode && selectedHostelName ? selectedHostelName : 'Record each item’s total quantity used on the selected date.'} />}
+        <Card className="mess-meal-controls">
+          {sharedMode && <Alert className="mess-notice" type="info" showIcon title="Shared inventory entry"
             description={`Enter the total quantity used across ${(inventory?.hostels || []).map(hostel => hostel.name).join(', ')}. Stock is deducted once and the ingredient cost belongs to this inventory's shared billing group.`} />}
           {/* Date Selector & Action */}
           <WorkspaceToolbar className="workspace-toolbar-labeled">
-            {needsHostel && !staff && <div>
+            {needsHostel && !staff?.hostel && <div>
               <label htmlFor="consumption-hostel" style={{ display: 'block', fontWeight: 600 }}>Hostel</label>
               <Select id="consumption-hostel" aria-label="Hostel for daily stock entry"
                 placeholder="Select hostel" value={selectedHostel} onChange={changeHostel}
                 loading={hostelsLoading} disabled={submitting || hostelsLoading}
                 style={{ minWidth: 220 }}
-                options={hostels.map(hostel => ({ value: hostel.id, label: hostel.name }))} />
+                options={billingHostels.map(hostel => ({ value: hostel.id, label: hostel.name }))} />
             </div>}
             <div className="flex flex-col gap-1">
-              <label htmlFor="meal-entry-date">Consumption date</label>
+              <label htmlFor="daily-entry-date">Consumption date</label>
               <DatePicker
-                id="meal-entry-date"
+                id="daily-entry-date"
                 value={consumptionDate}
                 onChange={(date) => setConsumptionDate(date || moment())}
                 format="YYYY-MM-DD"
+                disabledDate={value => value.isAfter(moment(), 'day')}
                 allowClear={false}
               />
             </div>
 
             <div className="workspace-toolbar-actions">
-              <Button icon={<RefreshCw size={16} />} onClick={fetchData}
+              <Button onClick={fetchData}
                 disabled={loading || submitting || (needsHostel && !selectedHostel)}>Refresh Stock</Button>
-              <Button permissionAction="create" type="primary" icon={<CheckCircle2 size={16} />}
-                disabled={!canEnterStock || submitting || summaryStats.validRowsCount === 0}
+              <Button permissionAction="create" type="primary"
+                disabled={!canPost || submitting || !entryCount || hasIncompleteEntry}
                 onClick={() => setConfirmModalVisible(true)}>
-                Submit & Reduce Stock ({summaryStats.validRowsCount} items)
+                Submit & Reduce Stock ({entryCount} items)
               </Button>
             </div>
           </WorkspaceToolbar>
@@ -424,120 +327,25 @@ if (!validateStockBeforeSubmit()) {
           <Paragraph>Loading Mess Raw Material Inventory Stock...</Paragraph>
         </div>}
         {loadError && <Alert type="error" showIcon title={loadError} />}
+        {monthlyPosted && <Alert type="info" showIcon title="This month was recorded through Monthly Entry."
+          action={<Link to={`/consumption-report?workspace=mess&month=${month}${needsHostel && selectedHostel ? `&hostel_id=${selectedHostel}` : ''}`}>View Consumption Report</Link>} />}
+        {!monthlyPosted && dayPosted && <Alert type="info" showIcon title="Consumption is already recorded for this date."
+          action={<Link to={`/consumption-report?workspace=mess&month=${month}${needsHostel && selectedHostel ? `&hostel_id=${selectedHostel}` : ''}`}>View Consumption Report</Link>} />}
+        {monthStatus.error && <Alert type="error" showIcon title={monthStatus.error} />}
         {canEnterStock && <>
-        {/* ─── Metric Stat Cards ─── */}
-        <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
-          <Col xs={24} sm={12} md={6}>
-            <Card style={{ borderRadius: cornerRadius.surface, border: `1px solid ${T.border}`, boxShadow: T.shadow }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{ background: '#EFF6FF', padding: 12, borderRadius: cornerRadius.control, color: '#2563EB' }}>
-                  <Layers size={22} />
-                </div>
-                <div>
-                  <Text style={{ fontSize: 12, color: T.inkSoft, fontWeight: 600 }}>READY TO DEDUCT</Text>
-                  <Title level={4} style={{ margin: 0, color: T.ink, fontWeight: 800 }}>{summaryStats.validRowsCount} Items</Title>
-                </div>
-              </div>
-            </Card>
-          </Col>
+        <div className="mess-grid mess-grid-triple">
+          <MessMetric label="Ready to deduct" value={`${entryCount} items`} />
+          <MessMetric label="Available inventory" value={`${items.length} materials`} />
+          <MessMetric label="Low stock alerts" value={`${lowStockCount} items low`} warning={lowStockCount > 0} />
+        </div>
 
-          <Col xs={24} sm={12} md={6}>
-            <Card style={{ borderRadius: cornerRadius.surface, border: `1px solid ${T.border}`, boxShadow: T.shadow }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{ background: '#ECFDF5', padding: 12, borderRadius: cornerRadius.control, color: '#10B981' }}>
-                  <Package size={22} />
+              <section className="mess-panel mess-meal-card">
+                <div className="mess-meal-card-heading">
+                  <h2>Daily item quantities</h2>
                 </div>
-                <div>
-                  <Text style={{ fontSize: 12, color: T.inkSoft, fontWeight: 600 }}>AVAILABLE INVENTORY</Text>
-                  <Title level={4} style={{ margin: 0, color: T.ink, fontWeight: 800 }}>{summaryStats.availableItemsCount} Materials</Title>
-                </div>
-              </div>
-            </Card>
-          </Col>
 
-          <Col xs={24} sm={12} md={6}>
-            <Card style={{ borderRadius: cornerRadius.surface, border: `1px solid ${T.border}`, boxShadow: T.shadow }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{ background: '#FEF3C7', padding: 12, borderRadius: cornerRadius.control, color: '#D97706' }}>
-                  <Sparkles size={22} />
-                </div>
-                <div>
-                  <Text style={{ fontSize: 12, color: T.inkSoft, fontWeight: 600 }}>MEAL DISTRIBUTION</Text>
-                  <Text style={{ fontSize: 13, fontWeight: 700, color: T.ink, display: 'block' }}>
-                    B:{summaryStats.mealItemCounts.breakfast} | L:{summaryStats.mealItemCounts.lunch} | S:{summaryStats.mealItemCounts.snacks} | D:{summaryStats.mealItemCounts.dinner}
-                  </Text>
-                </div>
-              </div>
-            </Card>
-          </Col>
-
-          <Col xs={24} sm={12} md={6}>
-            <Card style={{ borderRadius: cornerRadius.surface, border: summaryStats.lowStockCount > 0 ? `1px solid #FCA5A5` : `1px solid ${T.border}`, boxShadow: T.shadow, background: summaryStats.lowStockCount > 0 ? '#FEF2F2' : T.surface }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                <div style={{ background: summaryStats.lowStockCount > 0 ? '#FEE2E2' : '#F1F5F9', padding: 12, borderRadius: cornerRadius.control, color: summaryStats.lowStockCount > 0 ? '#EF4444' : T.inkSoft }}>
-                  <AlertTriangle size={22} />
-                </div>
-                <div>
-                  <Text style={{ fontSize: 12, color: summaryStats.lowStockCount > 0 ? '#B91C1C' : T.inkSoft, fontWeight: 600 }}>LOW STOCK ALERTS</Text>
-                  <Title level={4} style={{ margin: 0, color: summaryStats.lowStockCount > 0 ? '#991B1B' : T.ink, fontWeight: 800 }}>{summaryStats.lowStockCount} Items Low</Title>
-                </div>
-              </div>
-            </Card>
-          </Col>
-        </Row>
-
-        {/* ─── 4 Meals Grid Section ─── */}
-        <Row gutter={[20, 20]}>
-          {MEAL_TYPES.map(meal => {
-            const MealIcon = meal.icon;
-            const rows = mealEntries[meal.key];
-
-            return (
-              <Col xs={24} lg={12} key={meal.key}>
-                <div style={{
-                  background: T.surface,
-                  border: `1px solid ${T.border}`,
-                  borderRadius: cornerRadius.surface,
-                  boxShadow: T.shadow,
-                  overflow: 'hidden',
-                  height: '100%',
-                  display: 'flex',
-                  flexDirection: 'column'
-                }}>
-                  {/* Meal Section Header */}
-                  <div style={{
-                    padding: '16px 20px',
-                    background: meal.bg,
-                    borderBottom: `1px solid ${meal.border}`,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <div style={{ background: '#FFFFFF', padding: 6, borderRadius: cornerRadius.control, boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
-                        <MealIcon size={18} color={meal.color} />
-                      </div>
-                      <Text style={{ fontSize: 16, fontWeight: 800, color: T.ink }}>
-                        {meal.label}
-                      </Text>
-                      <Tag color={meal.color} style={{ borderRadius: cornerRadius.tag, fontWeight: 700, margin: 0 }}>
-                        {summaryStats.mealItemCounts[meal.key]} Logged
-                      </Tag>
-                    </div>
-
-                    <Button
-                      type="link"
-                      icon={<Plus size={14} />}
-                      onClick={() => addRow(meal.key)}
-                      style={{ fontWeight: 700, color: meal.color, padding: 0 }}
-                    >
-                      Add Row
-                    </Button>
-                  </div>
-
-                  {/* Meal Item Rows Container */}
-                  <div style={{ padding: '16px 20px', flex: 1 }}>
-                    {rows.map((row, index) => {
+                <div className="mess-meal-fields">
+                  {entries.map((row, index) => {
                       const selectedItem = itemMap.get(row.item_id);
                       const unitName = selectedItem?.UOM?.abbreviation || uomMap.get(selectedItem?.unit_id)?.abbreviation || 'units';
                       const currentStock = selectedItem?.current_stock || 0;
@@ -545,27 +353,20 @@ if (!validateStockBeforeSubmit()) {
                       const isInsufficient = selectedItem && parseFloat(row.quantity || 0) > currentStock;
 
                       return (
-                        <div key={row.id} style={{
-                          background: isInsufficient ? '#FEF2F2' : T.bg,
-                          border: `1px solid ${isInsufficient ? '#FCA5A5' : T.border}`,
-                          borderRadius: cornerRadius.control,
-                          padding: '12px 14px',
-                          marginBottom: 12,
-                          transition: 'all 0.15s ease'
-                        }}>
-                          <Row gutter={[10, 10]} align="middle">
+                        <div key={row.id} className={`mess-meal-row${isInsufficient ? ' mess-meal-row-warning' : ''}`}>
+                          <Row gutter={[8, 8]} align="bottom">
                             {/* Item Selector */}
                             <Col xs={24} sm={13}>
-                              <Text style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft, display: 'block', marginBottom: 4 }}>
-                                SELECT INVENTORY MATERIAL #{index + 1}
-                              </Text>
+                              <label htmlFor={`daily-item-${row.id}`}>Item {index + 1}</label>
                               <Select
-                                aria-label={`${meal.label} material ${index + 1}`}
+                                id={`daily-item-${row.id}`}
+                                aria-label={`Item ${index + 1}`}
                                 showSearch
                                 placeholder="Search & select raw item..."
                                 value={row.item_id}
-                                onChange={(val) => updateRowField(meal.key, row.id, 'item_id', val)}
+                                onChange={(val) => updateRowField(row.id, 'item_id', val)}
                                 style={{ width: '100%' }}
+                                optionLabelProp="label"
                                 optionFilterProp="children"
                                 filterOption={(input, option) =>
                                   (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
@@ -576,6 +377,7 @@ if (!validateStockBeforeSubmit()) {
                                     key={item.id}
                                     value={item.id}
                                     label={item.name}
+                                    disabled={entries.some(entry => entry.id !== row.id && entry.item_id === item.id)}
                                   >
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                       <span style={{ fontWeight: 600 }}>{item.name}</span>
@@ -590,16 +392,16 @@ if (!validateStockBeforeSubmit()) {
 
                             {/* Quantity Input */}
                             <Col xs={16} sm={8}>
-                              <Text style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft, display: 'block', marginBottom: 4 }}>
-                                QUANTITY USED ({unitName})
-                              </Text>
+                              <label htmlFor={`daily-qty-${row.id}`}>Quantity used ({unitName})</label>
                               <InputNumber
-                                aria-label={`${meal.label} quantity ${index + 1}`}
+                                id={`daily-qty-${row.id}`}
+                                aria-label={`Quantity ${index + 1}`}
                                 min={0.01}
+                                precision={2}
                                 step={0.5}
                                 placeholder="Qty"
                                 value={row.quantity}
-                                onChange={(val) => updateRowField(meal.key, row.id, 'quantity', val)}
+                                onChange={(val) => updateRowField(row.id, 'quantity', val)}
                                 style={{ width: '100%', borderRadius: cornerRadius.control }}
                               />
                             </Col>
@@ -610,7 +412,7 @@ if (!validateStockBeforeSubmit()) {
                                 type="text"
                                 danger
                                 icon={<Trash2 size={16} />}
-                                onClick={() => removeRow(meal.key, row.id)}
+                                onClick={() => removeRow(row.id)}
                                 title="Remove row"
                               />
                             </Col>
@@ -618,14 +420,14 @@ if (!validateStockBeforeSubmit()) {
 
                           {/* Live Stock Status Indicator */}
                           {selectedItem && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 6, borderTop: `1px dashed ${T.border}` }}>
-                              <Text style={{ fontSize: 11, color: isInsufficient ? '#DC2626' : isLow ? '#D97706' : T.inkMid, fontWeight: 600 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 6, borderTop: `1px dashed ${colorBorder}` }}>
+                              <Text type={isInsufficient ? 'danger' : isLow ? 'warning' : 'secondary'} style={{ fontSize: 11, fontWeight: 600 }}>
                                 Available Stock: <strong>{currentStock} {unitName}</strong>
                                 {isInsufficient && ' (⚠️ Exceeds Available Stock!)'}
                                 {!isInsufficient && isLow && ' (⚠️ Low Stock Threshold)'}
                               </Text>
 
-                              <Tag color={isInsufficient ? 'red' : isLow ? 'warning' : 'green'} style={{ borderRadius: cornerRadius.tag, fontSize: 10 }}>
+                              <Tag color={isInsufficient ? 'error' : isLow ? 'warning' : 'default'} variant="filled" style={{ borderRadius: cornerRadius.tag, fontSize: 10 }}>
                                 {unitName}
                               </Tag>
                             </div>
@@ -634,57 +436,22 @@ if (!validateStockBeforeSubmit()) {
                       );
                     })}
 
-                    <Button
-                      type="dashed"
-                      block
-                      icon={<Plus size={14} />}
-                      onClick={() => addRow(meal.key)}
-                      style={{ borderRadius: cornerRadius.control, fontWeight: 600, color: meal.color, borderColor: meal.border }}
-                    >
-                      + Add Item to {meal.label}
+                    <Button icon={<Plus size={14} />} onClick={addRow}>
+                      Add item
                     </Button>
-                  </div>
                 </div>
-              </Col>
-            );
-          })}
-        </Row>
+              </section>
 
-        {/* ─── Bottom Submission Footer ─── */}
-        <div style={{
-          marginTop: 28,
-          background: T.surface,
-          border: `1px solid ${T.border}`,
-          borderRadius: cornerRadius.surface,
-          padding: '20px 28px',
-          display: 'flex',
-          justify: 'space-between',
-          alignItems: 'center',
-          boxShadow: T.shadow
-        }}>
+        <div className="mess-panel mess-meal-submit">
           <div>
-            <Title level={5} style={{ margin: 0, color: T.ink, fontWeight: 700 }}>
-              Ready to execute daily stock deduction?
-            </Title>
-            <Text style={{ fontSize: 12, color: T.inkSoft, fontWeight: 500 }}>
-              Submitting will automatically run FIFO batch depletion across all 4 meal types and update inventory logs.
-            </Text>
+            <h2>Ready to execute daily stock deduction?</h2>
+            <p>Submitting deducts the quantities entered and records their weighted-average stock cost.</p>
           </div>
-
-          <Button permissionAction="create"
-            type="primary"
-            size="large"
-            icon={<CheckCircle2 size={18} />}
-            disabled={submitting || summaryStats.validRowsCount === 0}
+          <Button permissionAction="create" type="primary"
+            disabled={!canPost || submitting || !entryCount || hasIncompleteEntry}
             onClick={() => setConfirmModalVisible(true)}
-            style={{
-              borderRadius: cornerRadius.surface,
-              fontWeight: 700,
-              padding: '0 32px',
-              background: '#2563EB'
-            }}
           >
-            Submit All Meals ({summaryStats.validRowsCount} items)
+            Review daily total
           </Button>
         </div>
 
@@ -692,7 +459,7 @@ if (!validateStockBeforeSubmit()) {
         <Modal permissionAction="create"
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <ShieldAlert color="#2563EB" size={22} />
+              <ShieldAlert color={colorPrimary} size={22} />
               <span style={{ fontWeight: 800, fontSize: 18 }}>Confirm Daily Stock Consumption</span>
             </div>
           }
@@ -701,6 +468,7 @@ if (!validateStockBeforeSubmit()) {
           onOk={handleFinalSubmit}
           confirmLoading={submitting}
           okText="Confirm & Deduct Stock Now"
+          okButtonProps={{ disabled: !canPost }}
           cancelText="Review Entries"
           closable={!submitting}
           mask={{ closable: !submitting }}
@@ -708,22 +476,19 @@ if (!validateStockBeforeSubmit()) {
           cancelButtonProps={{ disabled: submitting }}
           width={640}
         >
-          <Paragraph style={{ color: T.inkMid, fontSize: 13 }}>
+          <Paragraph type="secondary" style={{ fontSize: 13 }}>
             You are submitting the following daily raw material consumption for <strong>{consumptionDate.format('MMMM DD, YYYY')}</strong>:
           </Paragraph>
           {needsHostel && <Paragraph>Hostel: <strong>{selectedHostelName}</strong></Paragraph>}
           {inventory && <Paragraph>Stock inventory: <strong>{inventory.name}</strong></Paragraph>}
 
-          <div style={{ maxHeight: 320, overflowY: 'auto', border: `1px solid ${T.border}`, borderRadius: cornerRadius.surface, padding: 12, marginBottom: 16 }}>
+          <div style={{ maxHeight: 320, overflowY: 'auto', border: `1px solid ${colorBorder}`, borderRadius: cornerRadius.surface, padding: 12, marginBottom: 16 }}>
             {flattenedSubmissionData.map((d, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: i % 2 === 0 ? T.bg : T.surface, borderRadius: cornerRadius.compact, marginBottom: 4 }}>
+              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: i % 2 === 0 ? colorBgLayout : colorBgContainer, borderRadius: cornerRadius.compact, marginBottom: 4 }}>
                 <div>
-                  <Tag color={MEAL_TYPES.find(m => m.key === d.meal_type)?.color} style={{ borderRadius: cornerRadius.tag, textTransform: 'uppercase', fontSize: 10, fontWeight: 700 }}>
-                    {d.meal_type}
-                  </Tag>
-                  <span style={{ fontWeight: 700, color: T.ink }}>{d.item_name}</span>
+                  <span style={{ fontWeight: 700, color: colorText }}>{d.item_name}</span>
                 </div>
-                <span style={{ fontWeight: 800, color: '#2563EB' }}>
+                <span style={{ fontWeight: 800, color: colorPrimary }}>
                   {d.quantity_consumed} {d.unit_name}
                 </span>
               </div>
@@ -736,20 +501,15 @@ if (!validateStockBeforeSubmit()) {
               {item.name} · {item.before} → {Number((item.before - item.quantity).toFixed(4))} {item.unit}
             </li>)}
           </ul>
-          <Alert
-            type="info"
-            showIcon
-            message="Automatic FIFO Stock Reduction"
-            description="The system will deduct these quantities from active purchase batches in FIFO order and update your live stock balances."
-          />
         </Modal>
+        </>}
 
         {/* ─── Success & Result Summary Modal ─── */}
         <Modal
           title={
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <CheckCircle2 color="#10B981" size={24} />
-              <span style={{ fontWeight: 800, fontSize: 18, color: '#065F46' }}>Consumption Successfully Recorded!</span>
+              <CheckCircle2 color={colorPrimary} size={24} />
+              <span style={{ fontWeight: 800, fontSize: 18 }}>Consumption Successfully Recorded!</span>
             </div>
           }
           open={!!resultModalData}
@@ -760,37 +520,30 @@ if (!validateStockBeforeSubmit()) {
         >
           {resultModalData && (
             <div>
-              <div style={{ background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: cornerRadius.surface, padding: 16, marginBottom: 20, textAlign: 'center' }}>
-                <Text style={{ fontSize: 12, color: '#065F46', fontWeight: 600 }}>TOTAL CONSUMPTION COST CALCULATED</Text>
-                <Title level={2} style={{ margin: '4px 0 0 0', color: '#047857', fontWeight: 800 }}>
+              <div style={{ background: colorBgLayout, border: `1px solid ${colorBorder}`, borderRadius: cornerRadius.surface, padding: 16, marginBottom: 20, textAlign: 'center' }}>
+                <Text type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>TOTAL CONSUMPTION COST CALCULATED</Text>
+                <Title level={2} style={{ margin: '4px 0 0 0', color: colorPrimary, fontWeight: 800 }}>
                   ₹{parseFloat(resultModalData.totalCost || 0).toFixed(2)}
                 </Title>
-                <Text style={{ fontSize: 12, color: '#047857' }}>
+                <Text type="secondary" style={{ fontSize: 12 }}>
                   {resultModalData.itemCount} item(s) deducted for {resultModalData.date}
                 </Text>
               </div>
 
               {resultModalData.lowStockItems && resultModalData.lowStockItems.length > 0 && (
-                <div style={{ background: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: cornerRadius.surface, padding: 14 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#991B1B', fontWeight: 700, marginBottom: 8 }}>
-                    <AlertTriangle size={18} />
-                    <span>Low Stock Warning for Reordering:</span>
-                  </div>
-                  {resultModalData.lowStockItems.map((item, idx) => (
-                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#B91C1C', padding: '4px 0' }}>
+                <Alert type="warning" showIcon title="Low Stock Warning for Reordering"
+                  description={resultModalData.lowStockItems.map((item, idx) => (
+                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, padding: '4px 0' }}>
                       <span>• {item.name}</span>
                       <strong>Remaining: {item.current_stock} {item.unit}</strong>
                     </div>
-                  ))}
-                </div>
+                  ))} />
               )}
             </div>
           )}
         </Modal>
 
-        </>}
-      </section>
-    </ConfigProvider>
+    </section>
   );
 };
 

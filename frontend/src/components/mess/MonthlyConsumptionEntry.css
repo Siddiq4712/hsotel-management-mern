@@ -1,0 +1,60 @@
+.monthly-table-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--mess-border, #e2e8f0);
+  border-radius: var(--ui-radius-control, 8px);
+}
+
+.monthly-table .ant-table {
+  border-radius: 0;
+}
+
+.monthly-table .ant-table-tbody > tr > td {
+  vertical-align: middle;
+}
+
+.monthly-item-select.ant-select {
+  display: flex;
+  width: 100%;
+}
+
+.monthly-item-name {
+  overflow-wrap: anywhere;
+}
+
+.monthly-numeric,
+.monthly-quantity .ant-input-number-input,
+.monthly-totals-footer {
+  font-variant-numeric: tabular-nums;
+}
+
+.monthly-quantity.ant-input-number {
+  width: 100%;
+}
+
+.monthly-quantity .ant-input-number-input {
+  text-align: right;
+}
+
+.monthly-table-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  background: var(--mess-subtle, #f5f8fc);
+}
+
+.monthly-totals-footer {
+  justify-content: flex-end;
+}
+
+.monthly-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

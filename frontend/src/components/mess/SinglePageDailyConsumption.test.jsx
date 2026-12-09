@@ -11,7 +11,7 @@ vi.mock('../common/MomentPickers', () => ({ DatePicker: () => null }));
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('../../services/api', () => ({
   adminAPI: { getHostels: vi.fn() },
-  messAPI: { getItems: vi.fn(), getUOMs: vi.fn(), getItemStock: vi.fn(), recordSinglePageDailyConsumption: vi.fn() },
+  messAPI: { getItems: vi.fn(), getUOMs: vi.fn(), getItemStock: vi.fn(), getMonthlyConsumption: vi.fn(), recordSinglePageDailyConsumption: vi.fn() },
 }));
 // Keep these component tests focused on hostel state and request scope.
 vi.mock('antd', () => {
@@ -49,6 +49,7 @@ beforeEach(() => {
   adminAPI.getHostels.mockResolvedValue(response([{ id: 1, name: 'Hostel A' }, { id: 2, name: 'Hostel B' }]));
   messAPI.getItems.mockResolvedValue(response([{ id: 17, name: 'Rice', unit_id: 3, UOM: { abbreviation: 'kg' } }]));
   messAPI.getUOMs.mockResolvedValue(response([{ id: 3, abbreviation: 'kg' }]));
+  messAPI.getMonthlyConsumption.mockResolvedValue(response({ method: null }));
   messAPI.getItemStock.mockImplementation(params => Promise.resolve(response([
     { item_id: 17, current_stock: params?.hostel_id === 2 ? 8 : 40, minimum_stock: 2 },
   ])));
@@ -59,9 +60,15 @@ async function choose(label, option) {
   fireEvent.change(screen.getByRole('combobox', { name: label }), { target: { value: option === 'Hostel A' ? '1' : '2' } });
 }
 async function enterRice() {
-  await screen.findByRole('combobox', { name: 'Breakfast material 1' });
-  fireEvent.change(screen.getByRole('combobox', { name: 'Breakfast material 1' }), { target: { value: '17' } });
-  fireEvent.change(screen.getByRole('spinbutton', { name: 'Breakfast quantity 1' }), { target: { value: '3' } });
+  await screen.findByRole('combobox', { name: 'Item 1' });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Item 1' }), { target: { value: '17' } });
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Quantity 1' }), { target: { value: '3' } });
+}
+
+async function reviewDailyTotal() {
+  const review = screen.getByRole('button', { name: 'Review daily total' });
+  await waitFor(() => expect(review).toBeEnabled());
+  fireEvent.click(review);
 }
 
 it('requires a hostel before loading stock, clears entries on switching, and saves the selected hostel', async () => {
@@ -75,18 +82,18 @@ it('requires a hostel before loading stock, clears entries on switching, and sav
   expect(screen.getByText('40 kg')).toBeInTheDocument();
 
   await choose('Hostel for daily stock entry', 'Hostel B');
-  const quantity = await screen.findByRole('spinbutton', { name: 'Breakfast quantity 1' });
+  const quantity = await screen.findByRole('spinbutton', { name: 'Quantity 1' });
   expect(quantity.value).toBe('');
-  expect(screen.getByRole('combobox', { name: 'Breakfast material 1' }).value).toBe('');
+  expect(screen.getByRole('combobox', { name: 'Item 1' }).value).toBe('');
   expect(messAPI.getItemStock).toHaveBeenLastCalledWith({ hostel_id: 2 });
   await enterRice();
   expect(screen.getByText('8 kg')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Submit All Meals/ }));
+  await reviewDailyTotal();
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByText('Hostel B')).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm & Deduct Stock Now' }));
   await waitFor(() => expect(messAPI.recordSinglePageDailyConsumption).toHaveBeenCalledWith(expect.objectContaining({
-    hostel_id: 2, items: [expect.objectContaining({ item_id: 17, quantity_consumed: 3, meal_type: 'breakfast' })],
+    hostel_id: 2, entry_type: 'daily_total', items: [{ item_id: 17, quantity_consumed: 3, unit: 3 }],
   })));
 }, 30000);
 
@@ -113,7 +120,7 @@ it('blocks entry after a stock loading failure and allows a refresh', async () =
   expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Submit & Reduce Stock/ })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh Stock' }));
-  await screen.findByRole('spinbutton', { name: 'Breakfast quantity 1' });
+  await screen.findByRole('spinbutton', { name: 'Quantity 1' });
   expect(messAPI.getItemStock).toHaveBeenLastCalledWith({ hostel_id: 1 });
 }, 30000);
 
@@ -124,7 +131,7 @@ it('keeps mess staff on their assigned hostel without an admin selector', async 
   expect(adminAPI.getHostels).not.toHaveBeenCalled();
   expect(screen.queryByRole('combobox', { name: 'Hostel for daily stock entry' })).not.toBeInTheDocument();
   expect(messAPI.getItemStock).toHaveBeenCalledWith(undefined);
-  fireEvent.click(screen.getByRole('button', { name: /Submit All Meals/ }));
+  await reviewDailyTotal();
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm & Deduct Stock Now' }));
   await waitFor(() => expect(messAPI.recordSinglePageDailyConsumption).toHaveBeenCalled());
   expect(messAPI.recordSinglePageDailyConsumption.mock.calls[0][0]).not.toHaveProperty('hostel_id');
@@ -137,20 +144,21 @@ it('offers only the selected inventory hostels for consumption attribution', asy
   await enterRice();
   expect(adminAPI.getHostels).not.toHaveBeenCalled();
   expect(screen.queryByRole('option', { name: 'Hostel C' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Submit All Meals/ }));
+  await reviewDailyTotal();
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByText('Central inventory')).toBeInTheDocument();
   expect(within(dialog).getByText('Hostel B')).toBeInTheDocument();
 }, 30000);
 
-it('records a shared inventory meal once without requesting hostel attribution', async () => {
+it('records one daily total for a shared inventory without requesting hostel attribution', async () => {
   scope.inventory = { id: 10, name: 'Central inventory', billing_policy: { mode: 'shared' }, hostels: [{ id: 1, name: 'Hostel A' }, { id: 2, name: 'Hostel B' }] };
   render(<SinglePageDailyConsumption />);
   await enterRice();
   expect(screen.queryByRole('combobox', { name: 'Hostel for daily stock entry' })).not.toBeInTheDocument();
   expect(screen.getByText('Shared inventory entry')).toBeInTheDocument();
   expect(messAPI.getItemStock).toHaveBeenCalledWith(undefined);
-  fireEvent.click(screen.getByRole('button', { name: /Submit All Meals/ }));
+  expect(screen.queryByRole('heading', { name: /Breakfast|Lunch|Snacks|Dinner/ })).not.toBeInTheDocument();
+  await reviewDailyTotal();
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm & Deduct Stock Now' }));
   await waitFor(() => expect(messAPI.recordSinglePageDailyConsumption).toHaveBeenCalledOnce());
   const payload = messAPI.recordSinglePageDailyConsumption.mock.calls[0][0];
