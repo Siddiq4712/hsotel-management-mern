@@ -45,7 +45,11 @@ export async function previewAllocation(req, res) {
 export async function applyAllocation(req, res) {
   try {
     if (!Array.isArray(req.body.student_ids)) throw new Error('Student IDs are required.');
-    const count = await applyAllocations(req.body.student_ids, req.body.token);
+    const count = await applyAllocations(req.body.student_ids, req.body.token, undefined, {
+      autoAllocateRooms: Boolean(req.body.auto_allocate_rooms),
+      policyOverrides: req.body.policy_overrides || {},
+      actorId: req.user?.userId || null,
+    });
     res.json({ success: true, message: `Updated ${count} students. Historical bills were preserved.` });
   } catch (error) { res.status(400).json({ success: false, message: error.message }); }
 }

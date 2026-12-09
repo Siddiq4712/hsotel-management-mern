@@ -8,11 +8,12 @@ import { withBatchInventory } from '../services/batchInventory.js';
 test('college migration replaces the old unique key and reruns without changing enrollments', async () => {
   const columns = {
     tbl_Session: { gender: {}, erp_batch_year: {}, hostel_id: {} },
-    tbl_users: { gender: {} }, tbl_Enrollment: { erp_batch_year: {} }
+    tbl_Users: { gender: {} }, tbl_Enrollment: { erp_batch_year: {} }
   };
   let indexes = [{ name: 'batch_erp_year_gender_unique' }, { name: 'batch_erp_year_unique' }];
   const changes = [];
   const query = {
+    showAllTables: async () => Object.keys(columns),
     describeTable: async table => columns[table],
     addColumn: async (table, column, definition) => { columns[table][column] = definition; changes.push({ table, column, definition }); },
     showIndex: async () => indexes,

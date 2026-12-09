@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
 import { Session, Hostel, Enrollment, User, Role, RoomAllotment, HostelRoom } from '../models/index.js';
 import { normalizeCollege } from '../../shared/colleges.js';
+import { allocateStudentRoom } from './autoRoomAllocation.js';
 
 export function normalizeBatchYear(value) {
   const raw = String(value ?? '').trim();
@@ -37,7 +38,8 @@ export function validateBatch(input, batches, editingId = null) {
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 2000 || end > 2100 || end <= start) throw new Error('Enter valid start and end years. End year must be later than start year.');
   if (year !== start) throw new Error('ERP batch admission year must match the batch start year.');
   if (batches.some(batch => String(batch.id) !== String(editingId) && Number(batch.erp_batch_year) === year && batch.gender === gender && normalizeCollege(batch.college) === college)) throw new Error('This college, admission year and gender are already configured. Edit its existing batch.');
-  return { name: `${start}-${end}`, start_date: `${start}-06-01`, end_date: `${end}-05-31`, erp_batch_year: year, gender, college, hostel_id: Number(input.hostel_id), is_active: input.is_active !== false };
+  const defaultRoomTypeId = input.default_room_type_id != null && input.default_room_type_id !== '' ? Number(input.default_room_type_id) : null;
+  return { name: `${start}-${end}`, start_date: `${start}-06-01`, end_date: `${end}-05-31`, erp_batch_year: year, gender, college, hostel_id: Number(input.hostel_id), default_room_type_id: Number.isInteger(defaultRoomTypeId) && defaultRoomTypeId > 0 ? defaultRoomTypeId : null, is_active: input.is_active !== false };
 }
 
 // Lock hostel rows in a consistent order to serialize configuration changes.
@@ -112,7 +114,7 @@ export async function allocationPreview(transaction) {
   return { rows, token };
 }
 
-export async function applyAllocations(ids, token, parentTransaction) {
+export async function applyAllocations(ids, token, parentTransaction, options = {}) {
   return sequelize.transaction({ transaction: parentTransaction }, async transaction => {
     await lockBatchConfiguration(transaction);
     const preview = await allocationPreview(transaction);
@@ -121,10 +123,23 @@ export async function applyAllocations(ids, token, parentTransaction) {
     if (!selected.length) throw new Error('Select at least one student.');
     const rows = selected.map(id => preview.rows.find(row => row.student_id === id));
     if (rows.some(row => !row || row.status !== 'ready')) throw new Error('Only students without allocation conflicts can be updated.');
+    const { autoAllocateRooms = false, policyOverrides = {}, actorId = null } = options;
     for (const row of rows) {
       await assertCanMove(row.student_id, row.hostel_id, transaction);
       await User.update({ hostel_id: row.hostel_id }, { where: { userId: row.student_id }, transaction });
       await Enrollment.update({ session_id: row.batch_id, hostel_id: row.hostel_id }, { where: { student_id: row.student_id, status: 'active' }, transaction });
+      if (autoAllocateRooms) {
+        await allocateStudentRoom({
+          studentId: row.student_id,
+          hostelId: row.hostel_id,
+          sessionId: row.batch_id,
+          policyOverrides,
+          allocationSource: 'batch_transfer',
+          actorId,
+          capacityMode: 'best_effort',
+          transaction,
+        });
+      }
     }
     return rows.length;
   });
