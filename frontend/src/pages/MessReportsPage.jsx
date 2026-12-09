@@ -1,3 +1,4 @@
+import MomentMonthSelector from '../components/common/MomentMonthSelector';
 import { requestReportFormat } from '../services/reportFormat';
 import { requestPrint } from '../utils/reportExport';
 import { DatePicker } from '../components/common/MomentPickers';
@@ -691,7 +692,7 @@ const MessReportsPage = () => {
                     label="Month"
                     rules={[{ required: true, message: 'Please select month' }]}
                   >
-                    <DatePicker picker="month" style={{ width: 150 }} />
+                    <MomentMonthSelector />
                   </Form.Item>
                 ) : (
                   <Form.Item 

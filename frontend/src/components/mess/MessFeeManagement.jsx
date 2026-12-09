@@ -1,16 +1,13 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
-import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import { MessPageHeader } from './MessPageDesign';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import { useScopeDraft, useScopeForm, useWorkspaceScope } from '../common/WorkspaceScope';
 import { PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
-import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { App as AntdApp, Descriptions, Drawer, Tag, Card, Table, Space, Typography, Row, Col, Statistic, Form, Select, InputNumber, Input, Divider, ConfigProvider, Skeleton, Badge, Tooltip } from 'antd';
+import { App as AntdApp, Descriptions, Drawer, Tag, Card, Table, Space, Typography, Row, Col, Form, Select, InputNumber, Input, Divider, ConfigProvider, Skeleton, Badge, Tooltip } from 'antd';
 import Alert from '../common/WorkspaceAlert';
-import { 
-  ChevronLeft, ChevronRight, Calculator, FileDown, 
-  Plus, RefreshCw, User, Calendar, Users, 
-  Receipt, Wallet, Info, CheckCircle2, Mail, Search
-} from 'lucide-react';
+import { Plus, Mail, Search } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
 import { initialBillingDate } from '../../utils/billingDate';
@@ -59,6 +56,7 @@ const MessFeeManagement = () => {
   const [reportData, setReportData] = useState([]);
   const [summary, setSummary] = useState({});
   const [historicalImport, setHistoricalImport] = useState(false);
+  const [workbookStatement, setWorkbookStatement] = useState(false);
   const [loading, setLoading] = useState(true);
   const [generatingBills, setGeneratingBills] = useState(false);
   const [selectedDate, setSelectedDate] = useState(initialBillingDate);
@@ -84,8 +82,6 @@ const MessFeeManagement = () => {
   useEffect(() => { setCurrentPage(1); }, [searchText, selectedCollege, selectedDate]);
 
   // --- Navigation Controls ---
-  const changeMonth = (offset) => setSelectedDate(prev => prev.clone().add(offset, 'month'));
-  const changeYear = (offset) => setSelectedDate(prev => prev.clone().add(offset, 'year'));
   const handleToday = () => setSelectedDate(moment());
 
   useScopeForm(form, isModalVisible, manualSaving);
@@ -102,6 +98,7 @@ const MessFeeManagement = () => {
       if (sequence !== request.current) return;
       setReportData(data.data || []);
       setHistoricalImport(Boolean(data.historicalImport || data.legacyFinalized || data.data?.some(row => row.historicalImport || row.legacyFinalized)));
+      setWorkbookStatement(Boolean(data.workbookStatement));
       setFinalized(Boolean(data.finalized || data.legacyFinalized || data.historicalImport));
       setIssuedCount(data.issuedCount || 0);
       setRatesLocked(Boolean(data.ratesLocked || data.finalized));
@@ -114,6 +111,7 @@ const MessFeeManagement = () => {
       setRatesLocked(false);
       setIssuedCount(0);
       setHistoricalImport(false);
+      setWorkbookStatement(false);
       setError(failure.message || 'Could not load monthly bills.');
     } finally {
       if (sequence === request.current) setLoading(false);
@@ -143,7 +141,7 @@ const MessFeeManagement = () => {
    * Triggers the Finalize & Email process with a Confirmation Dialog
    */
   const handleFinalizeBills = () => {
-    if (loading || error || finalized || historicalImport || !unissued.length) return;
+    if (loading || error || finalized || historicalImport || workbookStatement || !unissued.length) return;
     const monthName = selectedDate.format('MMMM YYYY');
     
     Modal.confirm({
@@ -271,104 +269,60 @@ const MessFeeManagement = () => {
 
   return (
     <ConfigProvider>
-      <div className="module-page p-8 bg-slate-50 min-h-screen">
-        
-        {/* Header */}
-        <WorkspacePageHeader title="Mess Fee Management" icon={Calculator} description={scope?.name || 'Monthly student bills'} />
-        <Card className="mb-4">
-          <WorkspaceToolbar>
-            <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center rounded-control border border-slate-200">
-              <Button aria-label="Previous billing month" disabled={generatingBills} type="text" icon={<ChevronLeft size={16} />} onClick={() => changeMonth(-1)} />
-              <div className="px-6 text-center min-w-[140px]">
-                <Text strong>{selectedDate.format('MMMM YYYY')}</Text>
-              </div>
-              <Button aria-label="Next billing month" disabled={generatingBills} type="text" icon={<ChevronRight size={16} />} onClick={() => changeMonth(1)} />
-            </div>
-            <Button disabled={generatingBills} onClick={handleToday} className="rounded-control h-11 border-slate-200 text-slate-500 font-medium">Current Month</Button>
-          </div>
+      <section className="mess-design mess-fee-page">
+        <MessPageHeader title="Mess Fee Management" description="Monthly student bills" />
 
-          <div className="workspace-toolbar-actions">
-            <Button permissionAction="create" disabled={historicalImport || ratesLocked || loading || Boolean(error) || generatingBills} icon={<Plus size={18}/>} onClick={openManualFee} className="rounded-control h-12">Add Manual Fee</Button>
-            <Button permissionAction="generate" 
-              type="primary" 
-              icon={<CheckCircle2 size={18} />} 
-              onClick={handleFinalizeBills}
-              disabled={historicalImport || finalized || loading || Boolean(error) || !reportData.length}
-              loading={generatingBills}
-            >
-              {finalized || historicalImport ? 'Bills finalized' : 'Finalize & Send Emails'}
-            </Button>
-          </div>
+        <div className="workspace-data-panel inventory-table mess-fee-students">
+          <WorkspaceToolbar className="workspace-data-toolbar">
+            <div className="mess-fee-period">
+              <MomentMonthSelector aria-label="Billing month" value={selectedDate} onChange={setSelectedDate} disabled={generatingBills} />
+              <Button disabled={generatingBills} onClick={handleToday}>Current Month</Button>
+              {!loading && !error && <Tag variant="filled" color={finalized || historicalImport ? 'green' : 'default'}>
+                {workbookStatement ? 'Workbook preview' : finalized || historicalImport ? 'Finalized' : issuedCount ? `${issuedCount} of ${reportData.length} bills issued` : 'Provisional'}
+              </Tag>}
+            </div>
+
+            {!workbookStatement && <div className="workspace-toolbar-actions">
+              <Button permissionAction="create" disabled={historicalImport || ratesLocked || loading || Boolean(error) || generatingBills} icon={<Plus size={15} />} onClick={openManualFee}>Add Manual Fee</Button>
+              <Button permissionAction="generate"
+                type="primary"
+                onClick={handleFinalizeBills}
+                disabled={historicalImport || finalized || loading || Boolean(error) || !reportData.length}
+                loading={generatingBills}
+              >
+                {finalized || historicalImport ? 'Bills finalized' : 'Finalize & Send Emails'}
+              </Button>
+            </div>}
           </WorkspaceToolbar>
-        </Card>
 
-        {error && <Alert className="mb-6" type="error" showIcon title="Could not load monthly bills"
-          description={error} action={<Button onClick={fetchReportData}>Retry</Button>} />}
-        {!loading && !error && <div className="mb-4">
-          <Tag color={finalized || historicalImport ? 'green' : 'gold'}>
-            {finalized || historicalImport ? 'Finalized' : issuedCount ? `${issuedCount} of ${reportData.length} bills issued` : 'Provisional'}
-          </Tag>
-          {ratesLocked && !finalized && <Text type="secondary">Remaining bills use the saved rates.</Text>}
-        </div>}
+          {error && <Alert className="mb-4" type="error" showIcon title="Could not load monthly bills"
+            description={error} action={<Button onClick={fetchReportData}>Retry</Button>} />}
+          {!loading && !error && <>
+            <WorkspaceTableSummary entries={[
+              ['Daily rate', summary.dailyRate == null ? 'Unavailable' : `${money(summary.dailyRate)} / day`],
+              ['Net mess cost', money(summary.foodExpenses)],
+              ['Total students', reportData.length.toLocaleString('en-IN')],
+              ['Total man-days', summary.messDays == null ? 'Unavailable' : Number(summary.messDays).toLocaleString('en-IN')],
+            ]} />
+            {ratesLocked && !finalized && <p className="workspace-data-note">Remaining bills use the saved rates.</p>}
+          </>}
 
-        {!loading && !error && (
-        <Row gutter={[24, 24]} className="mb-8">
-          {[
-            { label: 'Daily rate', value: summary.dailyRate, color: '#059669', icon: <Receipt size={18}/>, suffix: '/ day' },
-            { label: 'Net Mess Cost', value: summary.foodExpenses, color: '#0f172a', icon: <Wallet size={18}/> },
-            { label: 'Total Students', value: reportData.length, color: '#0f172a', icon: <Users size={18}/> },
-            { label: 'Total Man-Days', value: summary.messDays, color: '#0f172a', icon: <Calendar size={18}/> },
-          ].map((stat, idx) => (
-            <Col xs={24} sm={12} lg={6} key={idx}>
-              <Card className="border-none shadow-sm rounded-surface">
-                <Statistic 
-                  title={<span className="text-[10px] uppercase font-bold text-slate-400 tracking-widest">{stat.label}</span>}
-                  value={stat.value ?? 'Unavailable'}
-                  prefix={<div style={{ color: stat.color }} className="mr-2 opacity-70">{stat.icon}</div>}
-                  suffix={stat.suffix && <Text className="text-xs text-slate-400 ml-1">{stat.suffix}</Text>}
-                  precision={idx < 2 ? 2 : 0}
-                  valueStyle={{ color: stat.color, fontWeight: 800 }}
-                />
-              </Card>
-            </Col>
-          ))}
-        </Row>
-
-        )}
-        {/* Filter Toolbar */}
-        <Card className="border-none shadow-sm rounded-surface mb-6">
-          <div className="flex flex-wrap justify-between items-center gap-4">
-            <Space size="large" wrap>
-              <Input
-                aria-label="Search students by name or roll number"
-                placeholder="Search name or roll number"
-                prefix={<Search size={16} className="text-slate-400" />}
-                allowClear
-                value={searchText}
-                onChange={event => setSearchText(event.target.value)}
-                style={{ width: 280, maxWidth: '100%' }}
-                className="h-10"
-              />
-              <Select aria-label="Institution" disabled={generatingBills} value={selectedCollege} className="w-56 h-10" onChange={setSelectedCollege}>
-                <Option value="all">All Institutions</Option>
-                <Option value="nec">National Engineering College</Option>
-                <Option value="lapc">Lakshmi Ammal Polytech</Option>
-              </Select>
-              <Button type="primary" ghost icon={<RefreshCw size={16}/>} onClick={fetchReportData} className="rounded-control h-10">Refresh Data</Button>
-              <Text type="secondary">Showing {filteredReportData.length} of {reportData.length} students</Text>
-            </Space>
-            <div className="flex items-center gap-2 text-slate-400">
-              <Info size={14} />
-              <Text style={{ fontSize: '12px' }}>{historicalImport ? 'Recorded amounts and rounding are preserved. Legacy breakdowns are not reconstructed.' : 'Review a student’s bill to see the recorded amounts and rounding.'}</Text>
-            </div>
-          </div>
-        </Card>
-
-        {/* Table Section */}
-        {loading ? <FeeSkeleton /> : !error && (
-          <Card className="border-none shadow-sm rounded-surface overflow-hidden" bodyStyle={{ padding: 0 }}>
-            <Table 
+          <WorkspaceToolbar className="mess-fee-search">
+            <Input aria-label="Search students by name or roll number" placeholder="Search name or roll number" allowClear
+              value={searchText} onChange={event => setSearchText(event.target.value)} className="mess-filter-search" />
+            <Select aria-label="Institution" disabled={generatingBills} value={selectedCollege} className="mess-fee-college" onChange={setSelectedCollege}>
+              <Option value="all">All Institutions</Option>
+              <Option value="nec">National Engineering College</Option>
+              <Option value="lapc">Lakshmi Ammal Polytech</Option>
+            </Select>
+            <Button onClick={fetchReportData}>Refresh Data</Button>
+            <Text type="secondary" className="ssm-student-count">Showing {filteredReportData.length} of {reportData.length} students</Text>
+          </WorkspaceToolbar>
+          <p className="mess-fee-table-note">
+            {workbookStatement ? 'Amounts and rounding come from the September mess bill workbook.' : historicalImport ? 'Recorded amounts and rounding are preserved. Legacy breakdowns are not reconstructed.' : 'Review a student’s bill to see the recorded amounts and rounding.'}
+          </p>
+          {loading ? <FeeSkeleton /> : !error && (
+            <Table
               columns={columns.map(column => ({ ...column,
                 onHeaderCell: () => ({ style: { whiteSpace: 'normal', overflowWrap: 'break-word' } }),
                 ...(column.dataIndex ? { sorter: (a, b) => {
@@ -396,11 +350,10 @@ const MessFeeManagement = () => {
                 onChange: (p, s) => { setCurrentPage(p); setPageSize(s); },
                 showSizeChanger: true,
                 showTotal: total => `${total} students`,
-                className: "p-6"
               }}
             />
-          </Card>
-        )}
+          )}
+        </div>
 
         <Drawer title={selectedBill && studentName(selectedBill)} open={Boolean(selectedBill)} onClose={() => setSelectedBill(null)}>
           {selectedBill && <>
@@ -412,9 +365,14 @@ const MessFeeManagement = () => {
                 ['Eligible days before reductions', selectedBill.baseDays ?? 'Unavailable'],
                 ['Approved reduction days', selectedBill.approvedReductionDays ?? 'Unavailable'],
                 ['Billable days', selectedBill.messDays ?? 'Unavailable'],
-                ['Daily food rate', money(selectedBill.dailyRate)],
-                ['Food charge', money(selectedBill.messAmount)],
-                ['Water charge', money(selectedBill.waterCharges)],
+                ...(workbookStatement ? [
+                  ['Daily mess rate (includes water)', money(selectedBill.dailyRate)],
+                  ['Mess charge', money(selectedBill.messAmount)],
+                ] : [
+                  ['Daily food rate', money(selectedBill.dailyRate)],
+                  ['Food charge', money(selectedBill.messAmount)],
+                  ['Water charge', money(selectedBill.waterCharges)],
+                ]),
                 ['Other charges', selectedBill.additionalAmount == null || selectedBill.waterCharges == null ? 'Unavailable' : money(Number(selectedBill.additionalAmount) - Number(selectedBill.waterCharges))],
                 ['Bed charge', money(selectedBill.bedCharges)],
                 ['Newspaper charge', money(selectedBill.hinduIndianExpress)],
@@ -462,14 +420,14 @@ const MessFeeManagement = () => {
               </Col>
             </Row>
             <Form.Item name="month_year" label="Target Month" rules={[{ required: true }]} initialValue={selectedDate}>
-              <DatePicker picker="month" className="w-full rounded-control h-11" />
+              <MomentMonthSelector className="w-full rounded-control h-11" />
             </Form.Item>
             <Form.Item name="description" label="Remarks / Description">
               <Input.TextArea rows={2} placeholder="Brief reason for this charge..." className="rounded-control" />
             </Form.Item>
           </Form>
         </Modal>
-      </div>
+      </section>
     </ConfigProvider>
   );
 };

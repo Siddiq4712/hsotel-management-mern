@@ -1,5 +1,5 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
-import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect } from 'react';
 import { Card, Table, Tag, Spin, Empty, Typography, Statistic, Row, Col, message, Tooltip } from 'antd';
 import { 
@@ -218,12 +218,11 @@ const ViewBills = () => {
     <div className="space-y-6">
       <div className="module-page-header flex justify-between items-center">
         <Title level={2}>My Mess Bills</Title>
-        <DatePicker 
-          picker="month" 
+        <MomentMonthSelector
           value={selectedMonth}
           onChange={handleMonthChange}
           allowClear={false}
-        />
+ />
       </div>
 
       <Row gutter={16}>

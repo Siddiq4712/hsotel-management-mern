@@ -1,13 +1,14 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionNativeButton, PermissionPopconfirm as Popconfirm, PermissionButton as Button } from '../common/PermissionControls';
-import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect } from 'react';
 import { Card, message, Table, Row, Col, Typography, Tooltip, Spin, Collapse, Badge, Empty } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import { useWardenHostelName } from './WardenWorkspace';
 import {
-  DollarSign, Calendar, CheckCircle, XCircle, AlertTriangle,
-  RefreshCw, FileText, Coffee, Calculator, Clock, ChevronDown
+  CheckCircle, XCircle, AlertTriangle,
+  RefreshCw, Coffee, Calculator, Clock, ChevronDown
 } from 'lucide-react';
 import { wardenAPI, messAPI } from '../../services/api';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
@@ -404,12 +405,11 @@ const MessBillManagement = () => {
           <Card title={<div className="flex items-center"><Calculator className="mr-2" size={18} /> Create Monthly Bills</div>} className="h-full">
             <div className="mb-4">
               <div className="text-gray-700 mb-2">Select Month</div>
-              <DatePicker
-                picker="month"
+              <MomentMonthSelector
                 value={selectedMonth}
                 onChange={handleMonthChange}
                 className="w-full"
-              />
+ />
             </div>
            
             <div className="mb-6 p-4 bg-blue-50 rounded-control">
@@ -470,69 +470,30 @@ const MessBillManagement = () => {
         </Col>
        
         <Col xs={24} lg={16}>
-          <Card title={<div className="flex items-center"><FileText className="mr-2" size={18} /> Payment Collection Status</div>} className="h-full">
-            <Row gutter={16} className="mb-4">
-              <Col span={8}>
-                <div className="p-4 bg-blue-50 rounded-control">
-                  <div className="text-sm text-blue-700 mb-1">Total Registered</div>
-                  <div className="text-2xl font-semibold text-blue-900">{summary.totalBills}</div>
-                  <div className="text-lg font-medium text-blue-800">₹{summary.totalAmount.toFixed(2)}</div>
-                </div>
-              </Col>
-              <Col span={8}>
-                <div className="p-4 bg-yellow-50 rounded-control">
-                  <div className="text-sm text-yellow-700 mb-1">Unpaid Bills</div>
-                  <div className="text-2xl font-semibold text-yellow-900">{summary.pendingBills}</div>
-                  <div className="text-lg font-medium text-yellow-800">₹{summary.pendingAmount.toFixed(2)}</div>
-                </div>
-              </Col>
-              <Col span={8}>
-                <div className="p-4 bg-green-50 rounded-control">
-                  <div className="text-sm text-green-700 mb-1">Collected</div>
-                  <div className="text-2xl font-semibold text-green-900">{summary.paidBills}</div>
-                  <div className="text-lg font-medium text-green-800">₹{summary.paidAmount.toFixed(2)}</div>
-                </div>
-              </Col>
-            </Row>
-            <Card
-              title={<div className="text-gray-700 font-medium">Daily Rate Details</div>}
-              className="mb-4"
-              size="small"
-              bodyStyle={{ maxHeight: "350px", overflow: "auto" }}
-            >
-              {calculatingCosts ? (
-                <div className="flex justify-center items-center py-8">
-                  <Spin />
-                </div>
-              ) : dailyCosts.filter(day => day.total_cost > 0).length > 0 ? (
-                <Table
-                  columns={dailyCostColumns}
-                  dataSource={dailyCosts}
-                  rowKey="date"
-                  pagination={false}
-                  size="small"
-                />
-              ) : (
-                <Empty
-                  description="No served menus found for this month"
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                />
-              )}
-            </Card>
+          <Card title="Daily Rate Details">
+            {calculatingCosts ? <Spin /> : dailyCosts.some(day => day.total_cost > 0) ? (
+              <Table columns={dailyCostColumns} dataSource={dailyCosts} rowKey="date" size="small" scroll={{ x: 560, y: 350 }} pagination={false} />
+            ) : <Empty description="No served menus found for this month" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
           </Card>
         </Col>
       </Row>
-      <Card title={<div className="flex items-center"><DollarSign className="mr-2" size={18} /> Mess Bills for {selectedMonth.format('MMMM YYYY')}</div>}>
+      <section className="workspace-data-panel" aria-label="Monthly mess bills">
+        <h2 className="workspace-data-toolbar font-semibold">Mess bills for {selectedMonth.format('MMMM YYYY')}</h2>
+        <WorkspaceTableSummary entries={[
+          ['Total registered', summary.totalBills, `₹${summary.totalAmount.toFixed(2)}`],
+          ['Unpaid bills', summary.pendingBills, `₹${summary.pendingAmount.toFixed(2)}`],
+          ['Collected', summary.paidBills, `₹${summary.paidAmount.toFixed(2)}`],
+        ]} />
         <Table
           columns={columns}
           dataSource={messBills}
           rowKey="id"
           loading={billsLoading}
           pagination={{ pageSize: 10 }}
-          className="mt-4"
+          scroll={{ x: 840 }}
           locale={{ emptyText: "No bills found for the selected month" }}
         />
-      </Card>
+      </section>
     </div>
   );
 };

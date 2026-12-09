@@ -61,19 +61,17 @@ const TransactionHistoryScreen = () => {
         {/* Filter dropdown */}
         <View className="mb-6">
           <Text className="text-sm font-medium text-gray-700 mb-2">Filter by Status:</Text>
-          <View className="relative border border-gray-300 rounded-xl">
-            <Picker
-              selectedValue={filter}
-              onValueChange={(itemValue) => setFilter(itemValue)}
-              className="w-full h-12"
-            >
-              <Picker.Item label="All Transactions" value="all" />
-              <Picker.Item label="Completed" value="completed" />
-              <Picker.Item label="Pending" value="pending" />
-              <Picker.Item label="Failed" value="failed" />
-              <Picker.Item label="Cancelled" value="cancelled" />
-            </Picker>
-          </View>
+          <Picker
+            selectedValue={filter}
+            onValueChange={(itemValue) => setFilter(itemValue)}
+            className="w-full"
+          >
+            <Picker.Item label="All Transactions" value="all" />
+            <Picker.Item label="Completed" value="completed" />
+            <Picker.Item label="Pending" value="pending" />
+            <Picker.Item label="Failed" value="failed" />
+            <Picker.Item label="Cancelled" value="cancelled" />
+          </Picker>
         </View>
 
         {/* Statistics */}

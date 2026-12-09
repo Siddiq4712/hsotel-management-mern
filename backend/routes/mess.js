@@ -1,7 +1,9 @@
 import express from 'express';
+import { monthlyConsumptionStatus, previewMonthlyConsumption, postMonthlyConsumption } from '../controllers/monthlyConsumptionController.js';
 import { createScopedExpense, listScopedExpenses, getScopedExpense, updateScopedExpense, deleteScopedExpense } from '../controllers/inventoryExpenseController.js';
 import { receivePurchaseOrder, listReceivedPurchaseOrders } from '../controllers/receivedPurchaseOrderController.js';
 import { installAdminWorkspace } from '../middleware/adminWorkspace.js';
+import { requireMessWorkspaceInventory } from '../middleware/workspaceScope.js';
 import { body } from 'express-validator';
 import { getAdditionalFoodStudentReport } from '../controllers/additionalFoodReportController.js';
 import rateLimit from 'express-rate-limit';
@@ -42,6 +44,7 @@ import {
 
   // Stock Management
   updateItemStock,
+  editItemStockDetails,
   getItemStock,
   getDailyConsumption,
   recordBulkConsumption,
@@ -227,9 +230,12 @@ const validateMenuSchedule = [
 ];
 
 // Apply authentication middleware to all routes
-router.use(auth);
+router.use(auth, requireMessWorkspaceInventory);
 // This report resolves workspace scope itself, so register it before the legacy wrapper.
 router.get('/reports/daily-rate-calculation', authorize(['mess', 'admin']), generateDailyRateReport);
+router.get('/consumption/monthly', authorize(['mess', 'admin']), monthlyConsumptionStatus);
+router.post('/consumption/monthly/preview', authorize(['mess', 'admin']), previewMonthlyConsumption);
+router.post('/consumption/monthly', authorize(['mess', 'admin']), postMonthlyConsumption);
 installAdminWorkspace(router, 'mess');
 
 /* ---------- DASHBOARD & CHARTS ---------- */
@@ -282,6 +288,7 @@ router.delete('/uoms/:id', authorize(['mess', 'admin', 'warden']), deleteUOM);
 
 /* ---------- STOCK & CONSUMPTION ---------- */
 router.post('/stock', authorize(['mess', 'admin']), updateItemStock);
+router.put('/stock/:item_id', authorize(['mess', 'admin']), editItemStockDetails);
 router.post('/stock/bulk', authorize(['mess', 'admin']), createBulkStock);
 router.get('/stock', authorize(['mess', 'warden', 'admin']), getItemStock);
 router.get('/stock/export-excel', authorize(['mess', 'admin']), exportStockToExcel);

@@ -1,16 +1,15 @@
-import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import { MessEmpty, MessPageHeader } from './MessPageDesign';
+import Alert from '../common/WorkspaceAlert';
 import { PermissionButton as Button, PermissionPopconfirm as Popconfirm } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Card, Form, Select, Input, InputNumber, message, Table, Row, Col, Typography, ConfigProvider, Skeleton, Space, Divider, Tag, Tooltip } from 'antd';
-import { 
-  Newspaper, Plus, RefreshCw, ChevronLeft, ChevronRight, 
-  History, GraduationCap, Receipt, Calendar, User, Save, Trash2, Info, AlertTriangle
-} from 'lucide-react';
+import { Form, Select, Input, InputNumber, message, Table, Typography, Space, Tag } from 'antd';
+import { Newspaper, RefreshCw, Save, Trash2, AlertTriangle } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
 
 const { Option } = Select;
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 const PaperBillGenerator = () => {
   const [form] = Form.useForm();
@@ -20,9 +19,6 @@ const PaperBillGenerator = () => {
   const [rawFees, setRawFees] = useState([]); // Store individual records
   const [selectedDate, setSelectedDate] = useState(moment());
 
-  const changeMonth = (offset) => setSelectedDate(prev => prev.clone().add(offset, 'month'));
-  const changeYear = (offset) => setSelectedDate(prev => prev.clone().add(offset, 'year'));
-  const handleToday = () => setSelectedDate(moment());
 
   const fetchInitialData = useCallback(async () => {
     setLoading(true);
@@ -122,13 +118,8 @@ const handleDeleteBatch = async (batch) => {
       key: 'batch',
       render: (_, r) => (
         <Space direction="vertical" size={0}>
-          <Text strong className="text-slate-700">{r.description}</Text>
-          <div className="flex items-center gap-2">
-            <Calendar size={12} className="text-slate-400" />
-            <Text className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
-              {moment(r.createdAt).format('DD MMM, HH:mm')}
-            </Text>
-          </div>
+          <Text strong>{r.description}</Text>
+          <Text type="secondary">{moment(r.createdAt).format('DD MMM, HH:mm')}</Text>
         </Space>
       )
     },
@@ -137,29 +128,22 @@ const handleDeleteBatch = async (batch) => {
       key: 'impact',
       render: (_, r) => (
         <Space direction="vertical" size={0}>
-          <Text className="text-xs text-slate-600">
-            <User size={12} className="inline mr-1 mb-1" />
-            {r.studentCount} Students
-          </Text>
-          <Text className="text-blue-600 font-bold">₹{r.totalValue.toFixed(2)} total</Text>
+          <Text>{r.studentCount} Students</Text>
+          <span className="mess-billing-amount">₹{r.totalValue.toFixed(2)} total</span>
         </Space>
       )
     },
     {
       title: 'Rate',
       dataIndex: 'amount',
-      render: (amt) => <Tag color="blue" className="rounded-full">₹{amt}/head</Tag>
+      render: (amt) => <Tag color="processing" variant="filled">₹{amt} / student</Tag>
     },
     {
       title: 'Action',
       key: 'action',
       align: 'right',
       render: (_, r) => (
-        <Space>
-          {/* <Tooltip title="View full logs for this action">
-             <Button icon={<Info size={14}/>} type="text" shape="circle" />
-          </Tooltip> */}
-          <Popconfirm permissionAction="delete"
+        <Popconfirm permissionAction="delete"
             title="Undo this action?"
             description={`This will delete all ${r.studentCount} individual fee records created in this batch. This cannot be undone.`}
             onConfirm={() => handleDeleteBatch(r)}
@@ -168,114 +152,58 @@ const handleDeleteBatch = async (batch) => {
             okButtonProps={{ danger: true, icon: <RefreshCw size={14} /> }}
             icon={<AlertTriangle className="text-red-500" size={20} />}
           >
-            <Button 
-              danger 
-              type="text" 
-              icon={<Trash2 size={16} />} 
-              className="hover:bg-red-50"
-            >
-              Revert
-            </Button>
-          </Popconfirm>
-        </Space>
+          <Button danger type="text" icon={<Trash2 size={16} />}>Revert</Button>
+        </Popconfirm>
       )
     }
   ];
 
   return (
-    <ConfigProvider>
-      <div className="module-page p-8 bg-slate-50 min-h-screen">
-        
-        {/* Header */}
-        <WorkspacePageHeader title="Paper Bill Center" icon={Newspaper} description="Review and correct paper bill charges by month.">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="bg-white p-1 rounded-control shadow-sm border border-slate-200 flex items-center">
-              <Button type="text" icon={<ChevronLeft size={16} />} onClick={() => changeYear(-1)} />
-              <div className="px-4 text-center min-w-[70px]"><Text strong>{selectedDate.format('YYYY')}</Text></div>
-              <Button type="text" icon={<ChevronRight size={16} />} onClick={() => changeYear(1)} />
-            </div>
-            <div className="bg-white p-1 rounded-control shadow-sm border border-slate-200 flex items-center">
-              <Button type="text" icon={<ChevronLeft size={16} />} onClick={() => changeMonth(-1)} />
-              <div className="px-6 text-center min-w-[120px]"><Text strong className="text-blue-600 uppercase">{selectedDate.format('MMMM')}</Text></div>
-              <Button type="text" icon={<ChevronRight size={16} />} onClick={() => changeMonth(1)} />
-            </div>
+    <section className="mess-design">
+      <MessPageHeader title="Paper Bill Center" description="Review and correct paper bill charges by month." hideScope
+        actions={<>
+          <MomentMonthSelector aria-label="Billing month" value={selectedDate} onChange={setSelectedDate} />
+        </>}
+      />
+
+      <div className="mess-billing-grid">
+        <section className="mess-panel mess-form-panel">
+          <div className="mess-panel-heading"><h2>New Applied Step</h2></div>
+          <Form form={form} layout="vertical" onFinish={onFinish} className="mess-billing-form">
+            <Form.Item name="session_id" label="Target Batch" rules={[{ required: true }]}>
+              <Select placeholder="Choose batch">
+                {sessions.map(session => <Option key={session.id} value={session.id}>{session.name}</Option>)}
+              </Select>
+            </Form.Item>
+            <Form.Item name="description" label="Step Label" rules={[{ required: true }]}>
+              <Input placeholder="e.g. December newspaper charge" />
+            </Form.Item>
+            <Form.Item name="amount" label="Amount per Student" rules={[{ required: true }]}>
+              <InputNumber min={0.01} precision={2} prefix="₹" />
+            </Form.Item>
+            <Alert type="info" showIcon title="Use Revert in the log to undo an entire billing batch." />
+            <Button permissionAction="create" type="primary" htmlType="submit" block loading={submitting} icon={<Save size={16} />}>
+              Apply Billing Step
+            </Button>
+          </Form>
+        </section>
+
+        <section className="mess-panel inventory-table mess-billing-log">
+          <div className="mess-panel-heading">
+            <h2>Applied Steps Log</h2>
+            <Button icon={<RefreshCw size={16} />} onClick={fetchInitialData} loading={loading}>Refresh</Button>
           </div>
-        </WorkspacePageHeader>
-
-        <Row gutter={24}>
-          <Col xs={24} lg={8}>
-            <Card className="border-none shadow-sm rounded-surface p-2">
-              <Title level={4} className="mb-6 flex items-center gap-2">
-                <Plus size={20} className="text-blue-600" /> New Applied Step
-              </Title>
-              
-              <Form form={form} layout="vertical" onFinish={onFinish}>
-                <Form.Item name="session_id" label="Target Batch" rules={[{ required: true }]}>
-                  <Select placeholder="Choose batch" className="h-11 rounded-control">
-                    {sessions.map((s) => (
-                      <Option key={s.id} value={s.id}>{s.name}</Option>
-                    ))}
-                  </Select>
-                </Form.Item>
-
-                <Form.Item name="description" label="Step Label (e.g. Hindu News)" rules={[{ required: true }]}>
-                  <Input placeholder="This helps you identify the batch later" className="h-11 rounded-control" />
-                </Form.Item>
-
-                <Form.Item name="amount" label="Amount per Student" rules={[{ required: true }]}>
-                  <InputNumber min={0.01} className="w-full h-11 flex items-center rounded-control" precision={2} prefix="₹" />
-                </Form.Item>
-
-                <div className="bg-amber-50 p-4 rounded-surface border border-amber-100 mb-6">
-                  <Text className="text-[11px] text-amber-700 leading-relaxed block">
-                    <AlertTriangle size={12} className="inline mr-1 mb-1" />
-                    <strong>Note:</strong> If you make a mistake, you can use the <strong>"Revert"</strong> button in the history table to undo the entire bulk operation.
-                  </Text>
-                </div>
-
-                <Button permissionAction="create" 
-                  type="primary" 
-                  htmlType="submit" 
-                  block 
-                  size="large" 
-                  loading={submitting} 
-                  icon={<Save size={18} />}
-                  className="h-14 rounded-control font-bold"
-                >
-                  Apply Billing Step
-                </Button>
-              </Form>
-            </Card>
-          </Col>
-
-          <Col xs={24} lg={16}>
-            <Card className="border-none shadow-sm rounded-surface overflow-hidden" bodyStyle={{ padding: 0 }}>
-              <div className="p-6 pb-2 flex justify-between items-center">
-                <div>
-                    <Title level={4} className="m-0">Applied Steps Log</Title>
-                    <Text className="text-slate-400 text-xs">Manage groups of transactions as single actions</Text>
-                </div>
-                <Button 
-                    icon={<RefreshCw size={14} className={loading ? 'animate-spin' : ''}/>} 
-                    onClick={fetchInitialData} 
-                    type="text"
-                >
-                    Refresh
-                </Button>
-              </div>
-              <Divider className="my-4" />
-              <Table 
-                columns={columns} 
-                dataSource={feeBatches} 
-                loading={loading}
-                pagination={{ pageSize: 8 }}
-                locale={{ emptyText: "No billing batches found for this month." }}
-              />
-            </Card>
-          </Col>
-        </Row>
+          <Table
+            columns={columns}
+            dataSource={feeBatches}
+            loading={loading}
+            pagination={{ pageSize: 8 }}
+            scroll={{ x: 520 }}
+            locale={{ emptyText: <MessEmpty icon={Newspaper} title="No billing batches found for this month." /> }}
+          />
+        </section>
       </div>
-    </ConfigProvider>
+    </section>
   );
 };
 

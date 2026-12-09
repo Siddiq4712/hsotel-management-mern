@@ -18,7 +18,7 @@ export async function historicalDailyReport(hostelId, month, year, transaction) 
     where: { id: { [Op.in]: policy.hostel_ids } }, attributes: ['id', 'name'], order: [['id', 'ASC']], transaction
   });
   const payload = sources[0].payload;
-  return { ...payload, daily: { ...payload.daily, historicalImport: true,
+  return { ...payload, sourceHostelId: sources[0].hostel_id, daily: { ...payload.daily, historicalImport: true,
     billingMode: 'shared', coveredHostelIds: policy.hostel_ids,
     scopeLabel: hostels.map(hostel => hostel.name).join(' + ') } };
 }

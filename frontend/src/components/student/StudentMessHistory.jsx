@@ -1,4 +1,4 @@
-import { DatePicker } from '../common/MomentPickers';
+import MomentMonthSelector from '../common/MomentMonthSelector';
 import React, { useState, useEffect } from 'react';
 import { Card, Table, message, Spin, Typography, Tag, Select, Row, Col, Statistic } from 'antd';
 import { CheckCircle, XCircle, Clock, Calendar } from 'lucide-react';
@@ -6,7 +6,6 @@ import { studentAPI } from '../../services/api';
 import moment from 'moment';
 
 const { Title, Text } = Typography;
-const { MonthPicker } = DatePicker;
 
 const StudentMessHistory = () => {
   const [charges, setCharges] = useState([]);
@@ -122,12 +121,11 @@ const StudentMessHistory = () => {
       <Row justify="space-between" align="middle" style={{ marginBottom: 24 }}>
         <Col>
           <Text>Select Month: </Text>
-          <MonthPicker 
+          <MomentMonthSelector
             onChange={handleMonthChange} 
-            defaultValue={selectedMonth}
-            picker="month"
+            value={selectedMonth}
             allowClear={false}
-          />
+ />
         </Col>
         <Col>
           <Statistic

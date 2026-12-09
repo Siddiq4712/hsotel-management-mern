@@ -1,21 +1,21 @@
 import { withScreenPermission } from '../../auth/PermissionContext';
-import { Segments, ServiceLink } from '../../components/common/ReferenceDesign';
-import { Text } from "../../components/common/ReferenceDesign";
+import { Segments, ServiceLink, Text } from '../../components/common/ReferenceDesign';
 import HighlightCard, { highlightStyles } from '../../components/common/HighlightCard';
 import Screen from '../../components/common/Screen';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
+import Dropdown from '../../components/common/Dropdown';
 import colors from '../../theme/colors';
 import React, { useMemo, useState, useEffect } from 'react';
-import { View, ScrollView, FlatList, ActivityIndicator, Alert, TouchableOpacity, Modal } from 'react-native';
+import { View, ScrollView, ActivityIndicator } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
-import { Receipt, Calendar, CheckCircle, XCircle, ChevronDown, ChevronUp, Clock, DollarSign, BookOpen, Droplet, ExternalLink, Bed, Utensils, History, ChevronRight } from 'lucide-react-native';
+import { Receipt, DollarSign, BookOpen, Droplet, Bed, Utensils, History } from 'lucide-react-native';
 import moment from 'moment';
 import Header from '../../components/student/StudentHeader';
 
 const MyMessChargesScreen = ({ navigation }) => {
   const [mode, setMode] = useState('statement');
-  const [dailyCharges, setDailyCharges] = useState([]);
   const [monthlyFlatFees, setMonthlyFlatFees] = useState([]);
   const [monthlyCalculatedDailyRate, setMonthlyCalculatedDailyRate] = useState(0);
   const [studentTotalManDaysForMonth, setStudentTotalManDaysForMonth] = useState(0);
@@ -25,7 +25,6 @@ const MyMessChargesScreen = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [currentMonth, setCurrentMonth] = useState(moment().month() + 1);
   const [currentYear, setCurrentYear] = useState(moment().year());
-  const [expandedRow, setExpandedRow] = useState(null);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
   useEffect(() => {
@@ -38,7 +37,6 @@ const MyMessChargesScreen = ({ navigation }) => {
       const response = await studentAPI.getMyDailyMessCharges({ month: currentMonth, year: currentYear });
       const data = response.data.data;
       
-      setDailyCharges(data.dailyCharges || []);
       setReductionSummary(data.monthlySummary || {});
       setMonthlyFlatFees(data.monthlySummary.flatFees || []);
       setMonthlyCalculatedDailyRate(data.monthlySummary.monthlyCalculatedDailyRate || 0);
@@ -47,7 +45,7 @@ const MyMessChargesScreen = ({ navigation }) => {
 
     } catch (error) {
       console.error('Error fetching mess charges and summary:', error);
-      Alert.alert('Error', error.message || 'Failed to load mess charges.');
+      AppAlert.alert('Error', error.message || 'Failed to load mess charges.');
     } finally {
       setLoading(false);
     }
@@ -65,18 +63,8 @@ const MyMessChargesScreen = ({ navigation }) => {
     const [year, month] = value.split('-');
     setCurrentYear(parseInt(year));
     setCurrentMonth(parseInt(month));
-    setExpandedRow(null); // Collapse any expanded rows on month change
   };
 
-  const getStatusInfo = (status) => {
-    switch (status) {
-      case 'P': return { icon: <CheckCircle className="text-green-500" size={16} />, text: 'Present', color: 'text-green-700' };
-      case 'A': return { icon: <XCircle className="text-red-500" size={16} />, text: 'Absent', color: 'text-red-700' };
-      case 'OD': return { icon: <Clock className="text-blue-500" size={16} />, text: 'On Duty', color: 'text-blue-700' };
-      default: return { icon: <XCircle className="text-gray-500" size={16} />, text: 'Not Marked', color: 'text-gray-700' };
-    }
-  };
-  
   const getFeeIcon = (feeType) => {
     switch (feeType) {
       case 'bed_charge': return <Bed className="w-5 h-5 text-purple-600 mr-2" />;
@@ -87,12 +75,7 @@ const MyMessChargesScreen = ({ navigation }) => {
     }
   };
 
-  const toggleRow = (id) => {
-    setExpandedRow(expandedRow === id ? null : id);
-  };
-
   const monthOptions = Array.from({ length: 12 }, (_, i) => {
-    const monthVal = i + 1;
     const date = moment().month(i).year(currentYear);
     return {
       label: date.format('MMMM YYYY'),
@@ -102,13 +85,16 @@ const MyMessChargesScreen = ({ navigation }) => {
 
   const money = value => Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const statement = useMemo(() => <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <Text style={{ color: colors.mutedText, fontSize: 12, fontWeight: '600', flexShrink: 1 }}>Billing period</Text>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Billing month: ${moment(new Date(currentYear, currentMonth - 1)).format('MMMM YYYY')}`}
-          accessibilityState={{ expanded: monthPickerOpen }} onPress={() => setMonthPickerOpen(true)}
-          style={{ minHeight: 40, maxWidth: '60%', paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: colors.card }}>
-          <Text style={{ color: colors.text, fontSize: 12, flexShrink: 1 }}>{moment(new Date(currentYear, currentMonth - 1)).format('MMMM YYYY')}</Text><ChevronDown size={18} color={colors.text} />
-        </TouchableOpacity>
+      <View style={{ gap: 6 }}>
+        <Text style={{ color: colors.mutedText, fontSize: 12, fontWeight: '600' }}>Billing period</Text>
+        <Dropdown
+          accessibilityLabel={`Billing month: ${moment(new Date(currentYear, currentMonth - 1)).format('MMMM YYYY')}`}
+          value={`${currentYear}-${String(currentMonth).padStart(2, '0')}`}
+          options={monthOptions}
+          onChange={handleMonthChange}
+          open={monthPickerOpen}
+          onOpenChange={setMonthPickerOpen}
+        />
       </View>
       <HighlightCard style={{ padding: 22 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
@@ -140,48 +126,17 @@ const MyMessChargesScreen = ({ navigation }) => {
         </View>)}
         <View className="border-t border-gray-200 pt-4 flex-row justify-between" style={{ gap: 12 }}><Text className="text-sm font-bold text-gray-900">Total charges</Text><Text className="text-lg font-bold text-indigo-600">₹{money(totalMonthlyBill)}</Text></View>
       </Card>
-      <View className="bg-teal-50 border border-teal-100 rounded-xl p-4">
-        <Text className="text-sm text-teal-800 leading-5">Base days: {reductionSummary.baseDays ?? 'Legacy'} · Approved reductions: {reductionSummary.approvedReductionDays ?? 'Legacy'}. Only approved operational days reduce food charges. Water and other charges stay unchanged.</Text>
+      <View className="bg-blue-50 border border-blue-200 rounded-xl p-4">
+        <Text className="text-sm text-gray-900 leading-5">Base days: {reductionSummary.baseDays ?? 'Legacy'} · Approved reductions: {reductionSummary.approvedReductionDays ?? 'Legacy'}. Only approved operational days reduce food charges. Water and other charges stay unchanged.</Text>
         <Text className="text-xs text-gray-600 mt-2">Recorded P / OD man-days: {studentTotalManDaysForMonth}</Text>
       </View>
-      <Text className="text-base font-bold text-gray-900">Daily charges</Text>
+      {loading && <ActivityIndicator color={colors.primary} />}
       </>, [loading, currentMonth, currentYear, monthPickerOpen, reductionSummary, monthlyFlatFees,
         monthlyCalculatedDailyRate, studentTotalManDaysForMonth, totalMonthlySpecialFoodCost]);
 
-  const renderCharge = ({ item: charge }) => {
-        const statusInfo = getStatusInfo(charge.attendance_status);
-        const isExpanded = expandedRow === charge.id;
-        return <Card className="bg-white border border-gray-200 rounded-2xl p-4">
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: isExpanded }} accessibilityLabel={`Charges for ${moment(charge.date).format('DD MMM YYYY')}`} onPress={() => toggleRow(charge.id)}>
-            <View className="flex-row items-center justify-between" style={{ gap: 12 }}>
-              <View className="flex-1"><Text className="text-sm font-semibold text-gray-900">{moment(charge.date).format('ddd, DD MMM')}</Text>
-                <View className="flex-row items-center mt-2">{statusInfo.icon}<Text className={`text-xs ml-2 ${statusInfo.color}`}>{statusInfo.text}</Text></View>
-              </View>
-              <Text className="text-base font-bold text-indigo-600">₹{money(charge.dailyTotalCharge)}</Text>
-              {isExpanded ? <ChevronUp size={18} color={colors.mutedText}/> : <ChevronDown size={18} color={colors.mutedText}/>}
-            </View>
-          </TouchableOpacity>
-          {isExpanded&&<View className="mt-4 pt-4 border-t border-gray-100" style={{ gap: 12 }}>
-            {[
-              ['Daily food share', charge.baseMessCharge],
-              ['Additional food', charge.specialFoodCost],
-              ['Monthly daily rate', monthlyCalculatedDailyRate],
-              ['Total for this day', charge.dailyTotalCharge],
-            ].map(([label, value])=><View key={label} className="flex-row justify-between" style={{ gap: 12 }}><Text className="text-sm text-gray-600 flex-1">{label}</Text><Text className="text-sm font-semibold text-gray-900">₹{money(value)}</Text></View>)}
-          </View>}
-        </Card>;
-  };
-
   return <Screen className="flex-1 bg-background">
     <Header title="Mess & fees" />
-    <FlatList keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
-      data={mode === 'statement' && !loading ? dailyCharges : []}
-      keyExtractor={charge => String(charge.id)} renderItem={renderCharge} extraData={expandedRow}
-      initialNumToRender={5} maxToRenderPerBatch={5} windowSize={5}
-      ItemSeparatorComponent={() => <View style={{ height: 16 }} />}
-      ListEmptyComponent={mode !== 'statement' ? null : loading ? <ActivityIndicator color={colors.primary} /> :
-        <Card><Text className="text-sm text-gray-600 text-center">No charges found for this month.</Text></Card>}
-      ListHeaderComponent={<View style={{ gap: 16, paddingBottom: mode === 'statement' ? 16 : 0 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 16, padding: 16, paddingBottom: 32 }}>
       <Segments items={[['statement', 'Monthly statement'], ['services', 'Mess services']]} value={mode} onChange={setMode} />
       {mode === 'statement' && statement}
       {mode === 'services' && <>
@@ -200,26 +155,7 @@ const MyMessChargesScreen = ({ navigation }) => {
         <ServiceLink icon={History} title="Transaction history" tone="warning" onPress={() => navigation.navigate('Transactions')} />
         <ServiceLink icon={Receipt} title="Mess reduction history" onPress={() => navigation.navigate('Attendance', { workflow: 'reduction', view: 'history', request: Date.now() })} />
       </>}
-      </View>}
-    />
-    <Modal visible={monthPickerOpen} transparent animationType="fade" onRequestClose={() => setMonthPickerOpen(false)}>
-      <View style={{ flex: 1, backgroundColor: '#00000066', justifyContent: 'center', padding: 24 }}>
-        <Card accessibilityViewIsModal style={{ width: '100%', maxWidth: 360, maxHeight: '75%', alignSelf: 'center', gap: 12 }}>
-          <Text accessibilityRole="header" style={{ color: colors.text, fontSize: 18, fontWeight: '700' }}>Billing period</Text>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            {monthOptions.map(option => {
-              const selected = option.value === `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
-              return <TouchableOpacity key={option.value} accessibilityRole="button" accessibilityState={{ selected }}
-                onPress={() => { handleMonthChange(option.value); setMonthPickerOpen(false); }}
-                style={{ minHeight: 48, padding: 12, borderRadius: 10, backgroundColor: selected ? colors.primarySoft : colors.card }}>
-                <Text style={{ color: selected ? colors.primary : colors.text, fontSize: 14, fontWeight: selected ? '700' : '400' }}>{option.label}</Text>
-              </TouchableOpacity>;
-            })}
-          </ScrollView>
-          <Button variant="ghost" onPress={() => setMonthPickerOpen(false)}>Close</Button>
-        </Card>
-      </View>
-    </Modal>
+    </ScrollView>
   </Screen>;
 };
 export default withScreenPermission(MyMessChargesScreen, 'my-fees');

@@ -3,10 +3,22 @@ import sequelize from '../config/database.js';
 import { Op } from 'sequelize';
 import { Inventory, InventoryHostel } from '../models/inventory.js';
 import { Hostel, Item, UOM, ItemCategory, DailyConsumption, MessDailyExpense, MessBill, ExpenseType, InventoryTransaction, Store, ItemStock, InventoryBatch } from '../models/index.js';
-import { inventoryPolicy, policyError } from '../services/inventoryBilling.js';
+import { inventoryFinancialWhere, inventoryPolicy, policyError } from '../services/inventoryBilling.js';
 import { billingMonth } from '../services/billingDays.js';
-import { buildMonthlyMessReport } from '../services/monthlyMessReport.js';
+import { buildMonthlyMessReport, loadWorkbookMonthlyMessReport } from '../services/monthlyMessReport.js';
 import { loadDailyRateCalculation } from '../services/dailyRateReport.js';
+import { DAILY_TOTAL, findMonthlyConsumption, importedMonthlyConsumption } from '../services/monthlyConsumptionPeriod.js';
+
+function billingRow(row, hostel, status) {
+  const value = amount => row.breakdownUnavailable ? null : amount;
+  return {
+    Hostel: hostel, Student: row.name, RegisterNumber: row.regNo, BillStatus: status,
+    BaseDays: row.baseDays, ApprovedReductions: row.approvedReductionDays, MessDays: value(row.messDays),
+    DailyRate: value(row.dailyRate), MessAmount: value(row.messAmount), Water: value(row.waterCharges),
+    Additional: value(row.additionalAmount - row.waterCharges), Bed: value(row.bedCharges),
+    Newspaper: value(row.hinduIndianExpress), Total: row.finalAmount
+  };
+}
 
 async function authorizedInventory(req, transaction) {
   const id = Number(req.params.id);
@@ -45,7 +57,7 @@ export async function inventoryReport(req, res) {
     const physical = ['stock', 'purchases'].includes(kind);
     const shared = policy.mode === 'shared' || physical;
     const requestedHostel = req.query.hostel_id;
-    const assignedHostel = req.staffWorkspace?.hostel.id;
+    const assignedHostel = req.staffWorkspace?.hostel?.id;
     if (!shared && assignedHostel && requestedHostel && Number(requestedHostel) !== Number(assignedHostel)) {
       throw policyError('You can only report on the hostel assigned to this workspace.', 403);
     }
@@ -54,31 +66,24 @@ export async function inventoryReport(req, res) {
     if (shared && req.query.hostel_id) throw policyError('Inventory-wide reports cover the complete group; remove the hostel filter.', 400);
     const ids = shared ? [...policy.hostel_ids] : [chosen];
     const hostName = id => hosts.find(hostel => hostel.id === id)?.name || 'Shared inventory';
-    const financialWhere = shared ? { [Op.or]: [{ hostel_id: { [Op.in]: ids } }, { inventory_id: inventory.id, hostel_id: null }] } : { hostel_id: chosen };
+    const financialWhere = inventoryFinancialWhere(inventory.id, ids, shared);
     const range = { [Op.between]: [period.start, period.end] };
     let rows = [], summary = {};
     if (kind === 'consumption') {
       const data = await DailyConsumption.findAll({ where: { ...financialWhere, consumption_date: range }, include: [{ model: Item, as: 'tbl_Item' }, { model: UOM, as: 'UOM' }], order: [['consumption_date', 'ASC'], ['id', 'ASC']], transaction });
-      const monthly = shared ? await InventoryTransaction.findAll({
-        where: { inventory_id: inventory.id, transaction_type: 'consumption', transaction_date: range,
-          notes: { [Op.like]: '%monthly_consumption_summary%' } },
-        include: [{ model: Item }], order: [['id', 'ASC']], transaction
-      }) : [];
-      const summaries = monthly.filter(row => {
-        try {
-          return JSON.parse(row.notes)?.kind === 'monthly_consumption_summary';
-        } catch {
-          return false;
-        }
-      });
-      if (summaries.length) {
+      const posted = await findMonthlyConsumption(policy, chosen, period, transaction);
+      const summaries = shared ? await importedMonthlyConsumption(inventory.id, period, transaction, [{ model: Item }]) : [];
+      if (posted || summaries.length) {
         if (data.length) throw policyError('Monthly summaries and daily consumption both exist for this inventory and month. Reconcile them before reporting a combined cost.');
         const month = period.start.slice(0, 7);
-        rows = summaries.map(row => ({ Date: month, Hostel: inventory.name, Meal: 'Monthly summary', Item: row.Item?.name,
-          Quantity: Number(row.quantity), Unit: row.unit, Cost: Number(row.quantity) * Number(row.unit_price) }));
+        if (posted && summaries.length) throw policyError('Two monthly consumption sources exist. Reconcile them before reporting a combined cost.');
+        rows = posted ? posted.items.map(item => ({ Date: month, Hostel: shared ? inventory.name : hostName(chosen),
+          Meal: 'Monthly Total', Item: item.name, Quantity: item.quantity, Unit: item.unit, Cost: item.cost }))
+          : summaries.map(row => ({ Date: month, Hostel: inventory.name, Meal: 'Monthly Total', Item: row.Item?.name,
+            Quantity: Number(row.quantity), Unit: row.unit, Cost: Number(row.quantity) * Number(row.unit_price) }));
         summary.consumptionBasis = 'Monthly stock ledger totals. Individual dates and meals are unavailable.';
       } else {
-        rows = data.map(row => ({ Date: row.consumption_date, Hostel: hostName(row.hostel_id), Meal: row.meal_type, Item: row.tbl_Item?.name,
+        rows = data.map(row => ({ Date: row.consumption_date, Hostel: hostName(row.hostel_id), Meal: row.meal_type === DAILY_TOTAL ? 'Daily Total' : row.meal_type, Item: row.tbl_Item?.name,
           Quantity: Number(row.quantity_consumed), Unit: row.UOM?.abbreviation, Cost: Number(row.total_cost) }));
       }
       summary.totalCost = rows.reduce((sum, row) => sum + row.Cost, 0);
@@ -89,6 +94,7 @@ export async function inventoryReport(req, res) {
     } else if (kind === 'rate' || kind === 'billing') {
       const reports = [];
       let c;
+      let workbook;
       if (kind === 'rate' && ids.length) {
         // A rate belongs to the inventory, not to a fresh calculation of each student's bill.
         const { statement, calculation } = await loadDailyRateCalculation(ids[0], period.month, period.year, transaction);
@@ -96,18 +102,25 @@ export async function inventoryReport(req, res) {
           foodExpenses: statement.daily.totalExpenses, billing: { totalManDays: statement.daily.totalManDays } }
           : calculation;
       } else if (kind === 'billing') {
-        for (const id of ids) reports.push({ id, report: await buildMonthlyMessReport(id, period.month, period.year, null, transaction) });
+        if (ids.length) workbook = await loadWorkbookMonthlyMessReport(ids[0], period.month, period.year, { group: shared, transaction });
+        if (workbook) reports.push({ id: ids[0], report: workbook });
+        else for (const id of ids) reports.push({ id, report: await buildMonthlyMessReport(id, period.month, period.year, null, transaction) });
         c = reports[0]?.report.calculation;
       }
-      summary = c ? { billingMode: policy.mode, dailyRate: c.dailyRate, totalManDays: shared ? c.sharedSummary?.totalManDays ?? c.totalManDays : c.billing.totalManDays,
-        grossExpenses: c.subTotal, deductions: c.totalDeductions, foodExpenses: c.foodExpenses, finalized: Boolean(c.finalized || c.legacyFinalized), waterIsSeparate: !c.historicalImport, historicalImport: Boolean(c.historicalImport), rateOnly: Boolean(c.rateOnly), coveredHostelIds: c.coveredHostelIds || c.sharedSummary?.hostelIds } : {};
-      if (c?.historicalMonthlySummary) {
+      const effectiveShared = shared || (kind === 'rate' && Boolean(c?.historicalMonthlySummary));
+      summary = c ? { billingMode: policy.mode, dailyRate: c.dailyRate, totalManDays: effectiveShared ? c.sharedSummary?.totalManDays ?? c.totalManDays : c.billing.totalManDays,
+        grossExpenses: c.subTotal, deductions: c.totalDeductions, foodExpenses: c.foodExpenses, waterTotal: c.waterTotal ?? 0, finalized: Boolean(c.finalized || c.legacyFinalized), waterIsSeparate: !c.historicalImport, historicalImport: Boolean(c.historicalImport), rateOnly: Boolean(c.rateOnly && !workbook), coveredHostelIds: c.coveredHostelIds || c.sharedSummary?.hostelIds } : {};
+      if (c?.historicalMonthlySummary && (kind === 'rate' || shared)) {
         const covered = await Hostel.findAll({ where: { id: { [Op.in]: c.coveredHostelIds } }, attributes: ['id', 'name'], raw: true, transaction });
         hosts.splice(0, hosts.length, ...covered);
         ids.splice(0, ids.length, ...c.coveredHostelIds);
       }
       if (kind === 'rate') rows = c?.expenses.map(row => ({ Particulars: row.name, Amount: row.amount })) || [];
-      else {
+      else if (workbook) {
+        rows = workbook.data.map(row => billingRow(row, hostName(row.hostelId), 'Workbook'));
+        summary.workbookStatement = true;
+        summary.issuedCount = 0;
+      } else {
         const hasLockedRates = reports.some(({ report }) =>
           report.calculation.finalized || report.calculation.legacyFinalized || report.calculation.historicalImport);
         const bills = hasLockedRates ? await MessBill.findAll({
@@ -115,14 +128,8 @@ export async function inventoryReport(req, res) {
           attributes: ['hostel_id', 'student_id'], raw: true, transaction,
         }) : [];
         const issued = new Set(bills.map(bill => `${bill.hostel_id}:${bill.student_id}`));
-        rows = reports.flatMap(({ id, report }) => report.data.map(row => ({
-          Hostel: hostName(id), Student: row.name, RegisterNumber: row.regNo,
-          BillStatus: report.calculation.historicalImport || issued.has(`${id}:${row.studentId}`) ? 'Issued' : 'Unissued',
-          BaseDays: row.baseDays, ApprovedReductions: row.approvedReductionDays, MessDays: row.breakdownUnavailable ? null : row.messDays,
-          DailyRate: row.breakdownUnavailable ? null : row.dailyRate, MessAmount: row.breakdownUnavailable ? null : row.messAmount,
-          Water: row.breakdownUnavailable ? null : row.waterCharges, Additional: row.breakdownUnavailable ? null : row.additionalAmount - row.waterCharges,
-          Bed: row.breakdownUnavailable ? null : row.bedCharges, Newspaper: row.breakdownUnavailable ? null : row.hinduIndianExpress, Total: row.finalAmount,
-        })));
+        rows = reports.flatMap(({ id, report }) => report.data.map(row => billingRow(row, hostName(id),
+          report.calculation.historicalImport || issued.has(`${id}:${row.studentId}`) ? 'Issued' : 'Unissued')));
         summary.issuedCount = rows.filter(row => row.BillStatus === 'Issued').length;
         summary.finalized = rows.length > 0 && summary.issuedCount === rows.length;
       }

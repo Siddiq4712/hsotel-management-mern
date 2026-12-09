@@ -47,3 +47,20 @@ it('keeps issuing available for students whose saved-rate bills have yet to be i
   expect(screen.getByRole('button', { name: 'Finalize & Send Emails' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Add Manual Fee' })).toBeDisabled();
 });
+
+it('shows the workbook amount and identifies the historical preview', async () => {
+  messAPI.generateMonthlyMessReport.mockResolvedValue({
+    data: { workbookStatement: true, finalized: false, summary: { dailyRate: 95.25 }, data: [{
+      studentId: 1, name: 'Workbook Resident', regNo: '123', messDays: 29, dailyRate: 95.25,
+      messAmount: 2762.25, waterCharges: 0, additionalAmount: 450, bedCharges: 0, hinduIndianExpress: 39.88,
+      total: 3252.13, roundingUp: 0.87, finalAmount: 3253,
+    }] },
+  });
+  render(<App><MessFeeManagement /></App>);
+  expect(await screen.findByText('Workbook preview')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Finalize & Send Emails' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'View bill for Workbook Resident' }));
+  const details = await screen.findByRole('dialog');
+  expect(within(details).getByText('Daily mess rate (includes water)')).toBeInTheDocument();
+  expect(within(details).getByText('Payable amount · ₹3,253.00')).toBeInTheDocument();
+});

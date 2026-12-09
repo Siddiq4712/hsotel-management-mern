@@ -12,25 +12,31 @@ const periodWhere = (field, period) => ({ [Op.and]: [
   sqlWhere(fn('YEAR', col(field)), period.year), sqlWhere(fn('MONTH', col(field)), period.month)
 ] });
 
-// These three imported months have a different basis from live calendar billing.
-// This reader never saves rates, creates bills, or invents individual attendance dates.
-export async function historicalMonthlyRate(hostelId, month, year, transaction) {
-  if (Number(year) !== 2026 || ![7, 8, 9].includes(Number(month))) return null;
-  const period = billingMonth(month, year);
-  const policy = await hostelPolicy(hostelId, period.start, transaction);
-  if (!policy.inventory_id) return null;
-  let archives;
+export async function loadHistoricalMessInput(inventoryId, month, year, transaction) {
+  if (!inventoryId || Number(year) !== 2026 || ![7, 8, 9].includes(Number(month))) return null;
   try {
-    [archives] = await sequelize.query('SELECT * FROM tbl_HistoricalMessInputs WHERE inventory_id=:inventory AND month=:month AND year=:year', {
-      replacements: { inventory: policy.inventory_id, month: period.month, year: period.year }, transaction
+    const [archives] = await sequelize.query('SELECT * FROM tbl_HistoricalMessInputs WHERE inventory_id=:inventory AND month=:month AND year=:year', {
+      replacements: { inventory: inventoryId, month, year }, transaction
     });
+    if (!archives.length) return null;
+    check(archives.length === 1, 'multiple source records require review.');
+    const archive = archives[0];
+    return { ...archive, payload: typeof archive.payload === 'string' ? JSON.parse(archive.payload) : archive.payload };
   } catch (error) {
     if (error.original?.code === 'ER_NO_SUCH_TABLE') return null;
     throw error;
   }
-  if (!archives.length) return null;
-  check(archives.length === 1, 'multiple source records require review.');
-  const archive = archives[0], payload = typeof archive.payload === 'string' ? JSON.parse(archive.payload) : archive.payload;
+}
+
+// These three imported months have a different basis from live calendar billing.
+// This reader never saves rates, creates bills, or invents individual attendance dates.
+export async function historicalMonthlyRate(hostelId, month, year, transaction, { includeSourceStudents = false } = {}) {
+  if (Number(year) !== 2026 || ![7, 8, 9].includes(Number(month))) return null;
+  const period = billingMonth(month, year);
+  const policy = await hostelPolicy(hostelId, period.start, transaction);
+  const archive = await loadHistoricalMessInput(policy.inventory_id, period.month, period.year, transaction);
+  if (!archive) return null;
+  const { payload } = archive;
   check(Array.isArray(payload.students) && payload.students.length > 0, 'source resident rows are missing.');
   const ids = [...new Set(payload.students.filter(row => row.hostel_id).map(row => Number(row.hostel_id)))].sort((a, b) => a - b);
   if (!ids.includes(Number(hostelId))) return null;
@@ -104,6 +110,7 @@ export async function historicalMonthlyRate(hostelId, month, year, transaction) 
     historicalImport: true, historicalMonthlySummary: true, rateOnly: true, billingMode: 'shared', inventoryId: Number(archive.inventory_id),
     coveredHostelIds: ids, scopeLabel: hostels.map(hostel => hostel.name).join(' + '), month: period.month, year: period.year,
     studentManDaysMap: Object.fromEntries([...ownStudents].map(([id, row]) => [id, row.billableDays])),
+    ...(includeSourceStudents ? { sourceStudents: payload.students } : {}),
     sharedSummary: { inventoryId: Number(archive.inventory_id), hostelIds: ids, totalManDays, totalBaseDays: null,
       grossExpenses: subTotal, deductions: totalDeductions, foodExpenses: totalExpenses, waterTotal: 0, dailyRate: totalExpenses / totalManDays } };
 }

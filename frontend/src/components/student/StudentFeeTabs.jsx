@@ -1,6 +1,7 @@
 import React from 'react';
 import { Tabs, ConfigProvider, theme, App as AntdApp } from 'antd';
 import { Utensils, Building2 } from 'lucide-react';
+import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import MyMessCharges from './MyMessCharges';
 import MyHostelFee from './MyHostelFee';
 // import MyFeeHistory from './MyFeeHistory';
@@ -38,6 +39,7 @@ const StudentFeeTabs = () => {
     >
       <AntdApp>
         <div className="module-page bg-slate-50 min-h-screen">
+          <WorkspaceContextHeader headingAs="h1" title="Fees and Payments" />
           <Tabs 
             defaultActiveKey="mess" 
             items={items} 
@@ -46,7 +48,6 @@ const StudentFeeTabs = () => {
             size="large"
           />
         </div>
-        {/* Standard style tag to avoid React boolean attribute warnings */}
       </AntdApp>
     </ConfigProvider>
   );

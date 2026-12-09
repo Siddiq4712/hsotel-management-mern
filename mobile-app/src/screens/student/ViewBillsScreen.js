@@ -7,7 +7,8 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, ActivityIndicator, Alert, TouchableOpacity } from 'react-native';
+import { View, FlatList, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
 import { DollarSign, AlertTriangle, CheckCircle, Calendar, FileText, Download, CreditCard, Clock, XCircle, ExternalLink } from 'lucide-react-native';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
@@ -43,7 +44,7 @@ const ViewBillsScreen = () => {
       setTodayAttendance(records.length > 0 ? records[0] : null);
     } catch (error) {
       console.error('Error fetching attendance:', error);
-      Alert.alert('Error', 'Failed to load attendance');
+      AppAlert.alert('Error', 'Failed to load attendance');
       setTodayAttendance(null);
     } finally {
       setAttendanceLoading(false);
@@ -53,13 +54,13 @@ const ViewBillsScreen = () => {
   const getAttendanceStatusDisplay = (status) => {
     switch (status) {
       case 'P':
-        return { icon: <CheckCircle className="text-green-600" size={48} />, text: 'Present', color: 'bg-green-50 border-green-200 text-green-800' };
+        return { icon: <CheckCircle color={colors.success} size={48} />, text: 'Present', bg: colors.successSoft, border: colors.border, textColor: colors.success };
       case 'A':
-        return { icon: <XCircle className="text-red-600" size={48} />, text: 'Absent', color: 'bg-red-50 border-red-200 text-red-800' };
+        return { icon: <XCircle color={colors.danger} size={48} />, text: 'Absent', bg: colors.dangerSoft, border: colors.border, textColor: colors.danger };
       case 'OD':
-        return { icon: <Clock className="text-blue-600" size={48} />, text: 'On Duty', color: 'bg-blue-50 border-blue-200 text-blue-800' };
+        return { icon: <Clock color={colors.primary} size={48} />, text: 'On Duty', bg: colors.primarySoft, border: colors.border, textColor: colors.primary };
       default:
-        return { icon: null, text: 'Not Marked', color: 'bg-gray-50 border-gray-200 text-gray-500' };
+        return { icon: <Clock color={colors.offline} size={48} />, text: 'Not Marked', bg: colors.offlineSoft, border: colors.border, textColor: colors.offline };
     }
   };
 
@@ -71,11 +72,11 @@ const ViewBillsScreen = () => {
   };
 
   const handlePayNow = (bill) => {
-    Alert.alert('Payment Gateway', `Initiate payment for Bill ID ${bill.id}. (Integration Required)`);
+    AppAlert.alert('Payment Gateway', `Initiate payment for Bill ID ${bill.id}. (Integration Required)`);
   };
 
   const handleDownloadReceipt = (bill) => {
-    Alert.alert('Download Receipt', `Generate and download receipt for Bill ID ${bill.id}. (Functionality Required)`);
+    AppAlert.alert('Download Receipt', `Generate and download receipt for Bill ID ${bill.id}. (Functionality Required)`);
   };
 
   const renderBill = ({ item: bill }) => (
@@ -106,7 +107,7 @@ const ViewBillsScreen = () => {
         {bill.status === 'paid' && (
           <PermissionTouchable permissionAction="export"
             onPress={() => handleDownloadReceipt(bill)}
-            className="bg-gray-300 py-2 px-3 rounded-xl flex-row items-center"
+            className="bg-white border border-gray-200 py-2 px-3 rounded-xl flex-row items-center"
           >
             <Download size={16} color={colors.mutedText} className="mr-1" />
             <Text className="text-gray-700 text-sm font-semibold">Receipt</Text>
@@ -166,9 +167,9 @@ const ViewBillsScreen = () => {
               <ActivityIndicator size="small" color={colors.primary} />
             </View>
           ) : (
-            <View className={`flex-col items-center p-6 border-b border-gray-200 rounded-b-lg ${attendanceStatusInfo.color}`}>
+            <View className="flex-col items-center p-6 border-b rounded-b-lg" style={{ backgroundColor: attendanceStatusInfo.bg, borderColor: attendanceStatusInfo.border }}>
               {attendanceStatusInfo.icon}
-              <Text className="mt-2 mb-1 text-2xl font-bold">{attendanceStatusInfo.text}</Text>
+              <Text className="mt-2 mb-1 text-2xl font-bold" style={{ color: attendanceStatusInfo.textColor }}>{attendanceStatusInfo.text}</Text>
               {todayAttendance && (
                 <Text className="text-sm text-gray-600 mb-2">
                   Reason: {todayAttendance.reason || 'N/A'}

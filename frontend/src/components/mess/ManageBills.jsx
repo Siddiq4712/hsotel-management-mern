@@ -1,3 +1,4 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { requestReportFormat } from '../../services/reportFormat';
 import { DatePicker } from '../common/MomentPickers';
@@ -237,13 +238,11 @@ const ManageBills = () => {
         <TabPane tab="Mess Bills" key="1">
           <div style={{ marginBottom: 16 }}>
             <Space wrap>
-              <DatePicker
-                picker="month"
+              <MomentMonthSelector
                 value={moment(`${year}-${month}`, 'YYYY-M')}
                 onChange={handleDateChange}
-                format="MMMM YYYY"
                 style={{ marginRight: 16 }}
-              />
+ />
               <Select
                 placeholder="Filter by status"
                 style={{ width: 150, marginRight: 16 }}
@@ -295,13 +294,11 @@ const ManageBills = () => {
         <TabPane tab="Fees Allocation" key="2">
           <div style={{ marginBottom: 16 }}>
             <Space wrap>
-              <DatePicker
-                picker="month"
+              <MomentMonthSelector
                 value={moment(`${year}-${month}`, 'YYYY-M')}
                 onChange={handleDateChange}
-                format="MMMM YYYY"
                 style={{ marginRight: 16 }}
-              />
+ />
               <Button 
                 type="primary" 
                 onClick={handleAllocateFees}

@@ -8,7 +8,7 @@ import { exportWorkbook, printTables } from '../../utils/reportExport';
 vi.mock('../../utils/reportExport', () => ({ exportWorkbook: vi.fn(), printTables: vi.fn() }));
 vi.mock('antd', () => {
   const Wrap = ({ children }) => <div>{children}</div>;
-  return { Space: Wrap, Typography: { Text: Wrap, Paragraph: Wrap },
+  return { Space: Wrap, Modal: Wrap, Typography: { Text: Wrap, Paragraph: Wrap },
     Input: ({ value, onChange, 'aria-label': label }) => <input aria-label={label} value={value} onChange={onChange} />,
     Select: ({ mode, options, value, onChange, 'aria-label': label }) => <select aria-label={label} multiple={mode === 'multiple'} value={value ?? ''}
       onChange={event => onChange(mode === 'multiple' ? [...event.target.selectedOptions].map(option => option.value) : event.target.value)}>

@@ -5,7 +5,7 @@ import {Attendance,GPSAttendance,User,Hostel,Inventory,MessDailyExpense,Addition
 import {InventoryBillingPolicy} from '../models/inventoryBilling.js';
 import {historicalMonthlyRate} from '../services/historicalMonthlyRate.js';
 import {getMessCalculation} from '../services/messCalculation.js';
-import {buildMonthlyMessReport} from '../services/monthlyMessReport.js';
+import {buildMonthlyMessReport,loadAdminMonthlyMessReport,loadMonthlyMessReport,loadWorkbookMonthlyMessReport} from '../services/monthlyMessReport.js';
 import {generateMessBills,saveDailyRate} from '../controllers/messController.js';
 import {studentMessCharges} from '../services/studentMessCharges.js';
 
@@ -74,6 +74,38 @@ test('report-only monthly rate cannot generate student bills or save a billing r
  await saveDailyRate({user:{hostel_id:1,userId:1},body:{month:7,year:2026}},res);
  assert.equal(res.code,409);assert.match(res.body.message,/report-only/);
  assert.equal(DailyRateLog.findOrCreate.mock.callCount(),0);
+});
+test('September reports preserve workbook charges and final amounts by hostel', async t => {
+ const { archive } = fixtures(t);
+ archive.month = 9;
+ for (const [index, source] of archive.payload.students.entries()) {
+   const mess = Number((source.days * 28.57).toFixed(2));
+   Object.assign(source, { name: `Student ${index + 1}`, college: index === 2 ? 'lapc' : 'nec',
+     mess, additional: 0, bed: 0, guest: 0, newspaper: 0, fine: 0, total: mess, final: Math.ceil(mess) });
+ }
+ Object.assign(archive.payload.students[0], { additional: 0.13, bed: 4, guest: 0.2, newspaper: 6, fine: 0.4, total: 582.13, final: 583 });
+
+ const own = await loadMonthlyMessReport(1, '9', '2026');
+ assert.equal(own.workbookStatement, true);
+ assert.equal(own.data.length, 1);
+ assert.equal(own.data[0].finalAmount, 583);
+ assert.equal(own.data[0].roundingUp, 0.87);
+ assert.equal(own.summary.messDays, 20);
+ assert.deepEqual((await loadMonthlyMessReport(1, 9, 2026, 'lapc')).data, []);
+
+ const admin = await loadAdminMonthlyMessReport(1, 9, 2026);
+ assert.deepEqual(admin.rows[0], { name: 'Student 1', messDays: 20, dailyRate: 28.57, messAmount: 571.4,
+   additionalAmount: 0.13, bedCharges: 4, guestIncome: 0.2, hinduIndianExpress: 6, aprilFine: 0.4, total: 582.13, netAmount: 583 });
+
+ const group = await loadWorkbookMonthlyMessReport(1, 9, 2026, { group: true });
+ assert.deepEqual(group.data.map(row => row.hostelId), [1, 2, 156]);
+ assert.equal(group.summary.messDays, 35);
+ assert.equal(group.summary.grandTotal, 1012);
+ assert.equal((await getMessCalculation(1, 9, 2026)).sourceStudents, undefined);
+ await assert.rejects(buildMonthlyMessReport(1, 9, 2026), /student charges and legacy identity/);
+
+ delete archive.payload.students[0].additional;
+ await assert.rejects(loadMonthlyMessReport(1, 9, 2026), /workbook charge is missing/);
 });
 test('bill generation rolls back a report-only shared month before any snapshots or bills are created', async t => {
  fixtures(t);

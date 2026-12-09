@@ -20,7 +20,7 @@ export default function ReportPreview({ rows, title, metadata = [], label = key 
   const updateFilter = (key, changes) => { setFilters(current => ({ ...current, [key]: { ...current[key], ...changes } })); setPage(1); };
   const scope = [...metadata, ...reportViewDescription({ search, filters, sort }, label), ['Matching rows', visible.length]];
   const tables = () => [{ name: 'Scope and selected filters', rows: [['Setting', 'Value'], ...scope] },
-    { name: title, rows: [keys.map(label), ...visible.map(row => keys.map(key => formatValue(row[key], key)))] }];
+    { name: title, rows: [keys.map(label), ...visible.map(row => keys.map(key => formatValue(row[key], key, row)))] }];
   const exportRows = async () => {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Setting', 'Value'], ...scope]), 'Scope and filters');
@@ -67,7 +67,7 @@ export default function ReportPreview({ rows, title, metadata = [], label = key 
     </details>
     {!compact && <Typography.Paragraph className="report-preview-note" type="secondary">{`${visible.length} of ${rows.length} rows. Print and export include every matching row in the selected order, across all pages.`}</Typography.Paragraph>}
     <Table size="middle" rowKey={row => rowKeys.get(row)} dataSource={visible} scroll={{ x: 'max-content' }}
-      columns={keys.map(key => ({ title: label(key), key, dataIndex: key, align: compact && reportFieldType(rows, key) === 'number' ? 'right' : undefined, render: value => formatValue(value, key), sorter: true, sortOrder: sort.field === key ? sort.order : null }))}
+      columns={keys.map(key => ({ title: label(key), key, dataIndex: key, align: compact && reportFieldType(rows, key) === 'number' ? 'right' : undefined, render: (value, row) => formatValue(value, key, row), sorter: true, sortOrder: sort.field === key ? sort.order : null }))}
       pagination={{ current: page, pageSize, showSizeChanger: true }}
       onChange={(pagination, _, sorter) => { setPage(pagination.current); setPageSize(pagination.pageSize); setSort({ field: sorter.columnKey, order: sorter.order }); }} />
   </div>;

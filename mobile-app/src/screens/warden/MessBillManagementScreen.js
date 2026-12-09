@@ -7,7 +7,8 @@ import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Modal, Alert, ActivityIndicator } from 'react-native';
+import { View, FlatList, TouchableOpacity, Modal, ActivityIndicator } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -34,25 +35,25 @@ const MessBillManagementScreen = () => {
       setBills(res.data.data.bills || []);
       setSummary(res.data.data);
     } catch (error) {
-      Alert.alert('Error', 'Failed to fetch bills');
+      AppAlert.alert('Error', 'Failed to fetch bills');
     } finally {
       setLoading(false);
     }
   };
 
   const generateBills = async () => {
-    if (!amountPerDay) return Alert.alert('Error', 'Amount per day required');
+    if (!amountPerDay) return AppAlert.alert('Error', 'Amount per day required');
     try {
       await wardenAPI.generateMessBills({
         month: selectedMonth.month() + 1,
         year: selectedMonth.year(),
         amount_per_day: parseFloat(amountPerDay)
       });
-      Alert.alert('Success', 'Bills generated');
+      AppAlert.alert('Success', 'Bills generated');
       setGenerateModal(false);
       fetchBills();
     } catch (error) {
-      Alert.alert('Error', error.message);
+      AppAlert.alert('Error', error.message);
     }
   };
 
@@ -61,7 +62,7 @@ const MessBillManagementScreen = () => {
       await wardenAPI.updateMessBillStatus(id, { status });
       fetchBills();
     } catch (error) {
-      Alert.alert('Error', error.message);
+      AppAlert.alert('Error', error.message);
     }
   };
 

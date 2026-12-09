@@ -1,10 +1,12 @@
+import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Row, Col, Table, message, Typography, Space, Divider, ConfigProvider, Skeleton, Tooltip, Modal, Radio, Statistic } from 'antd';
+import { Card, Row, Col, Table, message, Typography, Space, Divider, ConfigProvider, Skeleton, Tooltip, Modal, Statistic } from 'antd';
 import Alert from '../common/WorkspaceAlert';
+import SelectionOptions from '../common/SelectionOptions';
 import {
-  Calculator, FileDown, ChevronLeft, ChevronRight,
-  Send, Monitor, Save, ArrowRight, MinusCircle, UserCheck, Receipt, Info
+  Calculator, FileDown,
+  Send, Save, ArrowRight, MinusCircle, UserCheck, Receipt, Info
 } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
@@ -123,11 +125,7 @@ const DailyRateReport = ({ sharedData = null, isReadOnly = false }) => {
 
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-3">
-              <div className="bg-white p-1 rounded-control shadow-sm border flex items-center">
-                <Button type="text" icon={<ChevronLeft size={16} />} onClick={() => setSelectedDate(prev => prev.clone().subtract(1, 'month'))} />
-                <Text strong className="px-4 min-w-[140px] text-center">{selectedDate.format('MMMM YYYY')}</Text>
-                <Button type="text" icon={<ChevronRight size={16} />} onClick={() => setSelectedDate(prev => prev.clone().add(1, 'month'))} />
-              </div>
+              <MomentMonthSelector aria-label="Billing month" value={selectedDate} onChange={setSelectedDate} />
 
               <Space>
                 <Button permissionAction="generate"
@@ -265,7 +263,6 @@ const DailyRateReport = ({ sharedData = null, isReadOnly = false }) => {
           </>
         )}
 
-        {/* NOTIFY MODAL (Unchanged) */}
         <Modal
           title="Share Report with Administrator"
           open={isNotifyModalVisible}
@@ -275,23 +272,12 @@ const DailyRateReport = ({ sharedData = null, isReadOnly = false }) => {
           okText="Send Notification"
           centered
         >
-          <div className="py-4">
-            <Radio.Group onChange={(e) => setNotifyMethod(e.target.value)} value={notifyMethod} className="w-full flex flex-col gap-3">
-              <Radio.Button value="share" className="h-20 flex items-center rounded-control px-4">
-                <Monitor className="mr-4 text-blue-500" />
-                <div className="text-left">
-                  <div className="font-bold text-slate-700">Share Screen (Live)</div>
-                  <div className="text-xs text-slate-400">Admin gets a popup to view this live screen instantly.</div>
-                </div>
-              </Radio.Button>
-              <Radio.Button value="email" className="h-20 flex items-center rounded-control px-4">
-                <Send className="mr-4 text-emerald-500" />
-                <div className="text-left">
-                  <div className="font-bold text-slate-700">Send Email</div>
-                  <div className="text-xs text-slate-400">Sends a detailed summary report to Admin's inbox.</div>
-                </div>
-              </Radio.Button>
-            </Radio.Group>
+          <div className="py-4 space-y-3">
+            <SelectionOptions aria-label="Notification method" value={notifyMethod} onChange={setNotifyMethod}
+              disabled={notifying} options={[{ value: 'share', label: 'Share' }, { value: 'email', label: 'Email' }]} />
+            <p>
+              {notifyMethod === 'share' ? 'The administrator gets a popup to view the live report.' : 'The administrator receives a detailed report by email.'}
+            </p>
           </div>
         </Modal>
       </div>

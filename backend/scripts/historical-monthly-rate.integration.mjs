@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import express from 'express';
-import jwt from 'jsonwebtoken';
+import { issueSessionToken } from '../services/sessionTokens.js';
 import ExcelJS from 'exceljs';
 import {sequelize,initAssociations,User,Attendance,MessBill,MessBillingSnapshot,DailyRateLog} from '../models/index.js';
 import {HistoricalBilling} from '../utils/historicalBilling.js';
@@ -19,8 +19,8 @@ async function fingerprint() {
 }
 try {
  const before=await fingerprint();
- const admin=await User.findOne({where:{userName:'admin'},attributes:['userId']});assert(admin);
- const token=jwt.sign({userId:admin.userId,role:'admin'},process.env.JWT_SECRET,{expiresIn:'5m'});
+ const admin=await User.findOne({where:{userName:'admin'},attributes:['userId','password']});assert(admin);
+ const token=issueSessionToken(admin,'admin','5m');
  const app=express();app.use(express.json());app.use('/api/mess',messRoutes);app.use('/api/inventories',inventoryRoutes);
  server=await new Promise(resolve=>{const running=app.listen(0,'127.0.0.1',()=>resolve(running));});
  const base=`http://127.0.0.1:${server.address().port}`;
