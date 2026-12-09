@@ -1,10 +1,10 @@
 import ScreenPermissions from './components/admin/ScreenPermissions';
-import { PermissionProvider, ScreenPermission } from './context/PermissionContext';
+import { PermissionProvider, ScreenPermission, usePermissions } from './context/PermissionContext';
 import { screenForView } from '../../shared/permissions.js';
 import SecurityDashboard from './components/security/SecurityDashboard';
-import React, { useState, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { adminAPI } from './services/api';
+import { adminAPI, inventoryAPI } from './services/api';
 import { resolveWorkspace } from './utils/adminWorkspace';
 import { StaffWorkspaceContext, StaffWorkspaceGuardContext } from './context/StaffWorkspaceContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -17,6 +17,7 @@ import WeeklyMenuWorkspace from './components/mess/WeeklyMenuWorkspace';
 import EntryHostelDialog from './components/common/EntryHostelDialog';
 import ManageInventories from './components/admin/ManageInventories';
 import InventoryWorkspace from './components/mess/InventoryWorkspace';
+import WorkspaceScope from './components/common/WorkspaceScope';
 import WardenWorkspace from './components/warden/WardenWorkspace';
 import ReportFormatDialog from './components/common/ReportFormatDialog';
 import InventoryReports from './components/mess/InventoryReports';
@@ -24,9 +25,11 @@ import { ChatbotProvider } from './providers/ChatbotProvider';
 import ChatWidget from './components/chatbot/ChatWidget';
 import Login from './components/auth/Login';
 import OAuthCallback from './components/auth/OAuthCallback';
+import MobileAppDownload from './pages/MobileAppDownload';
 
 // Admin Components
 import AdminDashboard from './components/admin/AdminDashboard';
+import AdminMessReports from './components/admin/AdminMessReports';
 import CreateHostel from './components/admin/CreateHostel';
 import CreateUser from './components/admin/CreateUser';
 import ManageHostels from './components/admin/ManageHostels';
@@ -47,6 +50,7 @@ import RoomManagementTabs from './components/admin/RoomManagementTabs';
 import WardenDashboard from './components/warden/WardenDashboard';
 import EnrollStudent from './components/warden/EnrollStudent';
 import ManageStudents from './components/warden/ManageStudents';
+import BatchTransferVacate from './components/warden/BatchTransferVacate';
 import RoomAllotment from './components/warden/RoomAllotment';
 import AttendanceManagement from './components/warden/AttendanceManagement';
 import LeaveRequests from './components/warden/LeaveRequests';
@@ -85,7 +89,6 @@ import InventoryTransactions from './components/mess/InventoryTransactions';
 import MenuScheduleManagement from './components/mess/MenuScheduleManagement';
 import DailyOperations from './components/mess/DailyOperations';
 import UOMManagement from './components/mess/UOMManagement';
-import PurchaseByStore from './components/mess/PurchaseByStore';
 import StoreManagement from './components/mess/StoreManagement';
 import MessOrderDashboard from './components/mess/MessOrderDashboard';
 import SpecialFoodItemsManagement from './components/mess/SpecialFoodItemsManagement';
@@ -104,25 +107,22 @@ import SisterBillConcern from './components/mess/CreditTokenManager';
 import IncomeEntryManager from './components/mess/IncomeEntryManager';
 import DailyRateReport from './components/mess/DailyRateReport';
 import BedFeeManagement from './components/mess/BedFeeManagement';
-import PurchaseOrder from './components/mess/PurchaseOrder';
+import Purchases from './components/mess/PurchaseOrder';
 import RecipeManagement from './components/mess/RecipeManagement';
 import RecordStudentSpecialMeal from './components/mess/RecordStudentSpecialMeal';
-import SinglePageDailyConsumption from './components/mess/SinglePageDailyConsumption';
+import ConsumptionEntry from './components/mess/ConsumptionEntry';
 import MyHostelFee from './components/student/MyHostelFee';
 
 // Outpass & Parent Modules
 import OutpassLogs from './components/admin/OutpassLogs';
+import WorkflowSettings from './components/admin/WorkflowSettings';
 import OutpassApproval from './components/warden/OutpassApproval';
 import ParentDashboard from './components/parent/ParentDashboard';
+import TutorDashboard from './components/tutor/TutorDashboard';
 import StudentOutpass from './components/student/StudentOutpass';
 
 // Lazy load CreateRoom
 const LazyCreateRoom = React.lazy(() => import('./components/warden/CreateRoom'));
-const wardenViewsWithoutScopeCard = new Set([
-  'dashboard', 'students', 'enroll-student', 'attendance', 'suspensions', 'create-room', 'room-allotment',
-  'leave-requests', 'warden-day-red', 'outpass-approval', 'approve-room-requests', 'complaints',
-]);
-
 const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user, loading } = useAuth();
 
@@ -145,65 +145,125 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
 const DashboardRouter = () => {
   const { user } = useAuth();
+  const { can } = usePermissions();
   const location = useLocation();
   const navigate = useNavigate();
   const isAdmin = user?.role === 'admin';
-  const [staffChoices, setStaffChoices] = useState([]);
-  const [staffId, setStaffId] = useState(() => sessionStorage.getItem('rememberedAdminStaffId'));
-  const [staffLoading, setStaffLoading] = useState(isAdmin);
-  const [staffError, setStaffError] = useState(false);
-  const [staffRevision, setStaffRevision] = useState(0);
-  const retryStaff = () => setStaffRevision(value => value + 1);
+  const userId = user?.userId ?? user?.id;
+  const [hostels, setHostels] = useState([]);
+  const [messInventories, setMessInventories] = useState([]);
+  const [selection, setSelection] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('adminMessInventory'));
+      if (isAdmin && userId != null && saved?.userId === userId) return { mess: saved.inventoryId };
+    } catch {
+      // Start with an empty selection if the stored value is invalid.
+    }
+    return {};
+  });
+  const [scopeLoading, setScopeLoading] = useState(isAdmin);
+  const [scopeError, setScopeError] = useState(false);
+  const [scopeRevision, setScopeRevision] = useState(0);
+  const retryScope = () => {
+    setScopeLoading(true);
+    setScopeRevision(value => value + 1);
+  };
   useEffect(() => {
     if (!isAdmin) return;
     let active = true;
-    setStaffLoading(true);
-    setStaffError(false);
-    adminAPI.getStaffWorkspaces().then(({ data }) => {
-      if (active) setStaffChoices(data.data || []);
-    }).catch(() => {
-      if (active) { setStaffChoices([]); setStaffError(true); }
-    }).finally(() => { if (active) setStaffLoading(false); });
+    setScopeLoading(true);
+    setScopeError(false);
+    Promise.all([adminAPI.getHostels(), inventoryAPI.list({ workspaceCatalogue: true })])
+      .then(([hostelResponse, inventoryResponse]) => {
+        if (!active) return;
+        const activeHostels = [...(hostelResponse.data.data || [])].sort((a, b) => a.id - b.id);
+        const activeIds = new Set(activeHostels.map(hostel => Number(hostel.id)));
+        setHostels(activeHostels);
+        setMessInventories((inventoryResponse.data.data || [])
+          .map(inventory => ({
+            ...inventory,
+            hostels: (inventory.hostels || []).filter(hostel => activeIds.has(Number(hostel.id))),
+          }))
+          .filter(inventory => inventory.hostels.length));
+      })
+      .catch(() => { if (active) setScopeError(true); })
+      .finally(() => { if (active) setScopeLoading(false); });
     return () => { active = false; };
-  }, [isAdmin, user?.userId, staffRevision]);
+  }, [isAdmin, userId, scopeRevision]);
   useEffect(() => {
-    window.addEventListener('staff-workspaces-changed', retryStaff);
-    return () => window.removeEventListener('staff-workspaces-changed', retryStaff);
+    window.addEventListener('staff-workspaces-changed', retryScope);
+    return () => window.removeEventListener('staff-workspaces-changed', retryScope);
   }, []);
 
   const requested = new URLSearchParams(location.search).get('workspace');
-  const selectedStaff = staffChoices.find(staff => String(staff.id) === staffId);
-  const workspace = resolveWorkspace(user?.role, requested, selectedStaff?.role);
-  const needsStaff = isAdmin && ['warden', 'mess'].includes(workspace);
-  const staff = needsStaff && !staffLoading && selectedStaff?.role === workspace ? selectedStaff : null;
+  const workspace = resolveWorkspace(user?.role, requested);
+  const needsScope = isAdmin && ['warden', 'mess'].includes(workspace);
+  const scopeChoices = workspace === 'warden' ? hostels : messInventories;
+  const selectedWardenHostel = hostels.find(hostel => hostel.id === selection.warden) || null;
+  const selectedInventory = messInventories.find(inventory => Number(inventory.id) === Number(selection.mess)) || null;
+  useEffect(() => {
+    if (!isAdmin || scopeLoading || scopeError || selection.mess == null || selectedInventory) return;
+    sessionStorage.removeItem('adminMessInventory');
+    setSelection(previous => ({ ...previous, mess: undefined }));
+  }, [isAdmin, scopeLoading, scopeError, selection.mess, selectedInventory]);
+  const staff = useMemo(() => {
+    if (!needsScope || scopeLoading || scopeError) return null;
+    if (workspace === 'warden') {
+      return selectedWardenHostel
+        ? { id: selectedWardenHostel.id, headerScope: true, role: 'warden', hostel: selectedWardenHostel, inventory: null }
+        : null;
+    }
+    if (workspace === 'mess') {
+      if (!selectedInventory) return null;
+      return {
+        id: selectedInventory.id, headerScope: true, role: 'mess',
+        inventory: selectedInventory, hostels: selectedInventory.hostels,
+      };
+    }
+    return null;
+  }, [needsScope, scopeLoading, scopeError, workspace, selectedWardenHostel, selectedInventory]);
   useLayoutEffect(() => {
     if (isAdmin) sessionStorage.setItem('adminWorkspace', workspace);
     else sessionStorage.removeItem('adminWorkspace');
+    sessionStorage.removeItem('activeAdminStaffId');
+    sessionStorage.removeItem('activeAdminStaffScope');
     if (staff) {
-      sessionStorage.setItem('activeAdminStaffId', String(staff.id));
-      sessionStorage.setItem('activeAdminStaffScope', `${staff.hostel.id}:${staff.inventory?.id ?? ''}`);
+      sessionStorage.setItem('adminWorkspaceScope', JSON.stringify({
+        hostel: staff.hostel && { id: staff.hostel.id, name: staff.hostel.name },
+        hostels: staff.hostels,
+        inventory: staff.inventory && { id: staff.inventory.id, name: staff.inventory.name },
+      }));
     } else {
-      sessionStorage.removeItem('activeAdminStaffId');
-      sessionStorage.removeItem('activeAdminStaffScope');
+      sessionStorage.removeItem('adminWorkspaceScope');
     }
   }, [isAdmin, workspace, staff]);
 
   const workspaceGuard = useRef(null);
-  const changeWorkspace = key => {
-    const switchTo = () => applyWorkspace(key);
-    if (workspaceGuard.current) workspaceGuard.current(switchTo);
-    else switchTo();
+  const guardedChange = apply => {
+    if (workspaceGuard.current) workspaceGuard.current(apply);
+    else apply();
   };
-  const applyWorkspace = key => {
-    const next = staffChoices.find(choice => String(choice.id) === key);
-    if (next) sessionStorage.setItem('rememberedAdminStaffId', key);
-    else sessionStorage.removeItem('rememberedAdminStaffId');
-    setStaffId(next ? key : null);
-    const role = next?.role || 'admin';
-    const target = needsStaff && !staff && role === workspace ? location.pathname : '/dashboard';
-    setCurrentView(target.replace(/^\/+/, '') || 'dashboard');
-    navigate(`${target}?workspace=${role}`);
-  };
+  const changeWorkspace = next => guardedChange(() => {
+    const nextWorkspace = typeof next === 'string' ? next : next.workspace;
+    const nextScopeId = typeof next === 'string' ? undefined : nextWorkspace === 'mess' ? next.inventoryId : next.hostelId;
+    if (workspace === 'admin' && nextWorkspace !== 'admin') retryScope();
+    if (nextScopeId !== undefined && ['warden', 'mess'].includes(nextWorkspace)) {
+      setSelection(previous => ({ ...previous, [nextWorkspace]: nextScopeId }));
+      if (nextWorkspace === 'mess') {
+        sessionStorage.setItem('adminMessInventory', JSON.stringify({ userId, inventoryId: nextScopeId }));
+      }
+    }
+    if (workspace === 'mess' && nextWorkspace === 'mess') {
+      if (Number(nextScopeId) !== Number(selectedInventory?.id)) {
+        const params = new URLSearchParams(location.search);
+        params.delete('hostel_id');
+        navigate({ pathname: location.pathname, search: params.toString() }, { replace: true });
+      }
+      return;
+    }
+    setCurrentView('dashboard');
+    navigate(`/dashboard?workspace=${nextWorkspace}`);
+  });
   const [currentView, setCurrentView] = useState(() => {
     const path = location.pathname.replace(/^\/+/, '');
     return path || 'dashboard';
@@ -213,6 +273,8 @@ const DashboardRouter = () => {
     const path = location.pathname.replace(/^\/+/, '');
     setCurrentView(path || 'dashboard');
   }, [location.pathname]);
+
+  const openMessPage = view => navigate(`/${view}${isAdmin ? '?workspace=mess' : ''}`);
 
   const renderComponent = () => {
     if (currentView === 'manage-inventories' && user?.role === 'admin') return <ManageInventories />;
@@ -225,6 +287,8 @@ const DashboardRouter = () => {
             return <AdminDashboard />;
           case 'hostels':
             return <ManageHostels />;
+          case 'students':
+            return <ManageStudents />;
           case 'create-hostel':
             return <CreateHostel initialTab="create" />;
 
@@ -242,6 +306,14 @@ const DashboardRouter = () => {
             return <ManageSessions />;
           case 'monthly-attendance-import':
             return <MonthlyAttendanceImport />;
+          case 'admin-reports':
+            return <AdminMessReports />;
+          case 'admin-reports/daily-rate':
+            return <AdminMessReports initialKind="daily-rate" />;
+          case 'admin-reports/expenses':
+            return <AdminMessReports initialKind="mess-expenses" />;
+          case 'admin-reports/additional':
+            return <AdminMessReports initialKind="additional-food" />;
           case 'activity-logs':
             return <ActivityLogs />;
           case 'consumption':
@@ -262,6 +334,8 @@ const DashboardRouter = () => {
             return <UOMManagement />;
           case 'outpass-logs':
             return <OutpassLogs />;
+          case 'workflow-settings':
+            return <WorkflowSettings />;
           default:
             return <AdminDashboard />;
         }
@@ -281,10 +355,12 @@ const DashboardRouter = () => {
             return <ManageStudents />;
           case 'enroll-student':
             return <EnrollStudent />;
+          case 'batch-transfer-vacate':
+            return <BatchTransferVacate />;
           case 'create-room':
             return (
               <Suspense fallback={<div className="min-h-screen flex items-center justify-center">Loading Manage Rooms...</div>}>
-                <LazyCreateRoom hostelId={staff?.hostel.id ?? user?.hostel_id} />
+                <LazyCreateRoom hostelId={staff?.hostel?.id ?? user?.hostel_id} />
               </Suspense>
             );
           case 'room-allotment':
@@ -306,9 +382,9 @@ const DashboardRouter = () => {
           case 'mess-bills':
             return <MessBillManagement />;
           case 'approve-room-requests':
-            return <RoomRequests hostelId={staff?.hostel.id ?? user?.hostel_id} />;
+            return <RoomRequests hostelId={staff?.hostel?.id ?? user?.hostel_id} />;
           case 'view-layout':
-            return <ViewLayout hostelId={staff?.hostel.id ?? user?.hostel_id} />;
+            return <ViewLayout hostelId={staff?.hostel?.id ?? user?.hostel_id} />;
           case 'outpass-approval':
             return <OutpassApproval />;
           default:
@@ -320,7 +396,7 @@ const DashboardRouter = () => {
       case 'lapc':
         switch (currentView) {
           case 'dashboard':
-            return <StudentDashboard setCurrentView={setCurrentView} />;
+            return <StudentDashboard />;
           case 'view-rooms':
             return <ViewRooms hostelId={user?.hostel_id} />;
           case 'apply-leave':
@@ -364,7 +440,7 @@ const DashboardRouter = () => {
       case 'mess':
         switch (currentView) {
           case 'dashboard':
-            return <MessDashboard setCurrentView={setCurrentView} />;
+            return <MessDashboard setCurrentView={openMessPage} />;
           case 'menus':
             return <WeeklyMenuWorkspace />;
           case 'weekly-menu':
@@ -384,7 +460,8 @@ const DashboardRouter = () => {
           case 'stock':
             return <InventoryHub initialTab="stock" />;
           case 'purchase-orders':
-            return <PurchaseOrder />;
+          case 'purchase-by-store':
+            return <Purchases />;
           case 'consumption':
             return <RecordStudentSpecialMeal />;
           case 'daily-operations':
@@ -397,12 +474,10 @@ const DashboardRouter = () => {
             return <CreateMenu />;
           case 'uoms':
             return <UOMManagement />;
-          case 'purchase-by-store':
-            return <PurchaseByStore />;
           case 'food-orders-dashboard':
             return <MessOrderDashboard />;
           case 'single-page-daily-entry':
-            return <SinglePageDailyConsumption />;
+            return <ConsumptionEntry />;
           case 'record-consumption':
             return <RecordAdhocConsumption />;
           case 'inventory':
@@ -437,7 +512,7 @@ const DashboardRouter = () => {
           case 'bed-fee-management':
             return <BedFeeManagement />;
           default:
-            return <MessDashboard setCurrentView={setCurrentView} />;
+            return <MessDashboard setCurrentView={openMessPage} />;
         }
 
       case 'security':
@@ -447,6 +522,10 @@ const DashboardRouter = () => {
       case 'parent':
         return <ParentDashboard />;
 
+      // ================= TUTOR =================
+      case 'tutor':
+        return <TutorDashboard />;
+
       default:
         return <div>Unknown role</div>;
     }
@@ -455,24 +534,42 @@ const DashboardRouter = () => {
   const inventoryPage = workspace === 'mess' && ['stock', 'inventory', 'inventory-transactions', 'items',
     'purchase-by-store', 'purchase-orders', 'inventory-reports', 'consumption-report', 'daily-rate-report',
     'Daily-expenses', 'single-page-daily-entry', 'record-consumption', 'daily-consumption'].includes(currentView);
+  const purchasesPage = workspace === 'mess' && ['purchase-orders', 'purchase-by-store'].includes(currentView);
+  const permissionScreen = purchasesPage
+    ? (can('purchase-orders', 'create') || (!can('inventory', 'create') && can('purchase-orders')) ? 'purchase-orders' : 'inventory')
+    : screenForView(workspace === 'security' ? 'dashboard' : currentView, workspace);
   let page;
-  if (needsStaff && !staff) {
-    page = staffLoading ? <Skeleton active /> : <Alert
-      type={staffError ? 'error' : 'info'} showIcon
-      title={staffError ? 'Could not load staff workspaces' : `Choose a ${workspace === 'warden' ? 'Warden' : 'Mess'} account from Workspace`}
-      action={staffError ? <Button onClick={retryStaff}>Retry</Button> : undefined}
+  if (isAdmin && workspace !== 'admin' && currentView === 'manage-inventories') {
+    page = <Navigate to="/manage-inventories?workspace=admin" replace />;
+  } else if (currentView === 'download-mobile-app') {
+    page = <MobileAppDownload />;
+  } else if (needsScope && !staff) {
+    page = scopeLoading ? <Skeleton active /> : <Alert
+      type={scopeError ? 'error' : 'info'} showIcon
+      title={scopeError
+        ? 'Could not load workspace options'
+        : scopeChoices.length === 0
+          ? (workspace === 'warden' ? 'No active hostels are available' : 'No inventories have active hostels')
+          : workspace === 'warden' ? 'Select a hostel to continue' : 'Select an inventory to continue'}
+      description={!scopeError && scopeChoices.length > 0
+        ? `Open Workspace in the header and choose ${workspace === 'warden' ? 'a hostel' : 'an inventory'}.`
+        : undefined}
+      action={scopeError ? <Button onClick={retryScope}>Retry</Button> : undefined}
     />;
   } else {
     const content = renderComponent();
     page = (
-      <ScreenPermission key={staff?.id ?? workspace} screen={screenForView(workspace === 'security' ? 'dashboard' : currentView, workspace)}>
+      <ScreenPermission key={`${workspace}:${staff?.id ?? ""}:${staff?.hostel?.id ?? ""}`} screen={permissionScreen}>
         {inventoryPage ? (
           <InventoryWorkspace pageName={currentView === 'Daily-expenses' ? 'daily expenses' : currentView.includes('report') ? 'this report' : 'inventory records'}>
             {content}
           </InventoryWorkspace>
-        ) : staff ? (
-          <WardenWorkspace batchRouted={workspace === 'warden' && currentView === 'enroll-student'}
-            showHostelCard={workspace !== 'warden' || !wardenViewsWithoutScopeCard.has(currentView)}>
+        ) : staff?.inventory ? (
+          <WorkspaceScope scope={{ kind: 'inventory', id: staff.inventory.id, name: staff.inventory.name, headerScope: true }} label="Inventory" showBar={false}>
+            {content}
+          </WorkspaceScope>
+        ) : staff?.role === 'warden' ? (
+          <WardenWorkspace showHostelCard={false}>
             {content}
           </WardenWorkspace>
         ) : content}
@@ -482,7 +579,10 @@ const DashboardRouter = () => {
 
   return (
     <Layout currentView={currentView} setCurrentView={setCurrentView} workspace={workspace} onWorkspaceChange={changeWorkspace}
-      workspaceChoices={staffChoices} workspaceSelection={staff ? String(staff.id) : 'admin'} workspaceError={staffError} onWorkspaceRetry={retryStaff}>
+      workspaceSelection={workspace} workspaceLoading={scopeLoading} workspaceError={scopeError} onWorkspaceRetry={retryScope}
+      workspaceHostelOptions={hostels}
+      workspaceMessInventoryOptions={messInventories}
+      workspaceScope={staff?.inventory || staff?.hostel || null}>
       <StaffWorkspaceContext.Provider value={staff}>
         <StaffWorkspaceGuardContext.Provider value={staff ? workspaceGuard : null}>
           {page}

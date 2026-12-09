@@ -38,3 +38,6 @@ coverage/
 # Private historical imports and database backups
 import-work/
 
+# Signed Android release binaries hosted by the update endpoint
+/android-updates/*.apk
+
