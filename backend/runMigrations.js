@@ -11,6 +11,7 @@ async function runMigrations() {
 
   console.log(`\n📦 Running ${files.length} migration(s)...\n`);
 
+  let failures = 0;
   for (const file of files) {
     try {
       const migration = await import(`./migrations/${file}`);
@@ -19,11 +20,17 @@ async function runMigrations() {
         await migration.up();
       }
     } catch (error) {
+      failures++;
       console.error(`✗ Failed to run ${file}:`, error.message);
     }
   }
 
-  console.log('\n✓ Migrations completed!\n');
+  if (failures) {
+    process.exitCode = 1;
+    console.error(`\n${failures} migration(s) failed.\n`);
+  } else {
+    console.log('\n✓ Migrations completed!\n');
+  }
 }
 
 runMigrations().catch(error => {
