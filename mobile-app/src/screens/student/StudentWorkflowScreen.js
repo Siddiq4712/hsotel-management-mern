@@ -1,6 +1,6 @@
 import { usePermissions } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
 import TouchableOpacity from '../../components/common/Touchable';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
@@ -16,8 +16,15 @@ import GPSAttendanceScreen from './GPSAttendanceScreen';
 import MyLeavesScreen from './MyLeavesScreen';
 import OutpassStatusScreen from './OutpassStatusScreen';
 import MessReductionsScreen from '../MessReductionsScreen';
+import MyComplaintsScreen from './MyComplaintsScreen';
 
-const sections = [['attendance', 'Attendance'], ['leave', 'Leave'], ['reduction', 'Reduction'], ['gatepass', 'Gate Pass']];
+const sections = [
+  ['attendance', 'Attendance'],
+  ['leave', 'Leave'],
+  ['reduction', 'Reduction'],
+  ['gatepass', 'Gate Pass'],
+  ['complaint', 'Complaint'],
+];
 const statuses = {
   P: ['Present', colors.success, colors.successSoft],
   A: ['Absent', colors.danger, colors.dangerSoft],
@@ -89,13 +96,25 @@ function AttendanceSection() {
 
 export default function StudentWorkflowScreen({ navigation, route }) {
   const { can } = usePermissions();
-  const allowedSections = sections.filter(([key]) => can(({ attendance: 'gps-attendance', leave: 'my-leaves', reduction: 'my-reductions', gatepass: 'my-outpass' })[key]));
+  const allowedSections = sections.filter(([key]) => can(({
+    attendance: 'gps-attendance',
+    leave: 'my-leaves',
+    reduction: 'my-reductions',
+    gatepass: 'my-outpass',
+    complaint: 'my-complaints',
+  })[key]));
   const initial = sections.some(([key]) => key === route.params?.workflow) ? route.params.workflow : 'attendance';
   const [section, setSection] = useState(initial);
   const [visited, setVisited] = useState({ [initial]: true });
+  const segmentScroll = useRef(null);
+  const segmentPositions = useRef({});
   const choose = useCallback(key => {
     setVisited(current => current[key] ? current : { ...current, [key]: true }); setSection(key);
   }, []);
+  useEffect(() => {
+    const x = segmentPositions.current[section];
+    if (x !== undefined) segmentScroll.current?.scrollTo({ x: Math.max(0, x - 16), animated: true });
+  }, [section]);
   useEffect(() => {
     const key = route.params?.workflow;
     if (sections.some(([value]) => value === key)) choose(key);
@@ -108,27 +127,44 @@ export default function StudentWorkflowScreen({ navigation, route }) {
   useEffect(() => { if (!allowedSections.some(([key]) => key === section) && allowedSections.length) choose(allowedSections[0][0]); }, [section, allowedSections.map(([key]) => key).join(','), choose]);
   return <View style={styles.page}>
     <Header title="Student services" />
-    <View style={styles.segmentBar}>
+    <ScrollView
+      ref={segmentScroll}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      accessibilityRole="tablist"
+      style={styles.segmentScroll}
+      contentContainerStyle={styles.segmentBar}
+    >
       {allowedSections.map(([key, label]) => <TouchableOpacity key={key} accessibilityRole="tab"
         accessibilityState={{ selected: section === key }} onPress={() => choose(key)}
+        onLayout={({ nativeEvent }) => {
+          const previous = segmentPositions.current[key];
+          segmentPositions.current[key] = nativeEvent.layout.x;
+          if (section === key && previous !== nativeEvent.layout.x) {
+            segmentScroll.current?.scrollTo({ x: Math.max(0, nativeEvent.layout.x - 16), animated: false });
+          }
+        }}
         style={[styles.segment, section === key && styles.selectedSegment]}>
-        <Text style={[styles.segmentText, section === key && { color: colors.primary }]}>{label}</Text>
+        <Text numberOfLines={1} style={[styles.segmentText, section === key && { color: colors.primary }]}>{label}</Text>
       </TouchableOpacity>)}
-    </View>
+    </ScrollView>
     <View style={styles.panel}>
       {can('gps-attendance') && visited.attendance && <WorkflowPanel active={section === 'attendance'}><AttendanceSection /></WorkflowPanel>}
       {can('my-leaves') && visited.leave && <WorkflowPanel active={section === 'leave'}><MyLeavesScreen navigation={navigation} /></WorkflowPanel>}
       {can('my-reductions') && visited.reduction && <WorkflowPanel active={section === 'reduction'}><MessReductionsScreen studentLayout embedded view="history" navigation={navigation} /></WorkflowPanel>}
       {can('my-outpass') && visited.gatepass && <WorkflowPanel active={section === 'gatepass'}><OutpassStatusScreen navigation={navigation} /></WorkflowPanel>}
+      {can('my-complaints') && visited.complaint && <WorkflowPanel active={section === 'complaint'}><MyComplaintsScreen navigation={navigation} /></WorkflowPanel>}
     </View>
   </View>;
 }
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.background }, panel: { flex: 1 }, hidden: { display: 'none' },
-  segmentBar: { flexDirection: 'row', margin: 16, padding: 4, backgroundColor: colors.surface, borderRadius: 14 },
-  segment: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 11, paddingHorizontal: 2 },
-  selectedSegment: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-  segmentText: { fontSize: 11, fontWeight: '700', color: colors.mutedText, textAlign: 'center' },
+  segmentScroll: { flexGrow: 0, margin: 16 },
+  segmentBar: { flexDirection: 'row', minWidth: '100%', padding: 4, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 14, gap: 4 },
+  segment: { flexGrow: 1, minWidth: 88, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 11, paddingHorizontal: 12 },
+  selectedSegment: { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryTint },
+  segmentText: { fontSize: 12, fontWeight: '700', color: colors.mutedText, textAlign: 'center' },
   sectionTitle: { fontSize: 16, color: colors.text, fontWeight: '700', flexShrink: 1 },
   monthRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
