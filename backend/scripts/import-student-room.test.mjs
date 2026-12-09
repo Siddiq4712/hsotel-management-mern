@@ -12,7 +12,7 @@ function setup({ existing = null, capacity = 2, occupants = 0, missing = false }
       assert.equal(query.lock, 'UPDATE');
       return missing ? null : room;
     } },
-    RoomAllotment: { findOne: async () => existing, count: async () => occupants, create: async data => writes.push(data) }
+    RoomAllotment: { findAll: async () => [], findOne: async () => existing, count: async () => occupants, create: async data => writes.push(data) }
   };
   return { input, writes };
 }

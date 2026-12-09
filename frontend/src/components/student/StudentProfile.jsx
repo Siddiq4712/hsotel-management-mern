@@ -1,18 +1,33 @@
 import { cornerRadius } from '../../theme/cornerRadius';
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  Card, Typography, Row, Col, Button, Space, Divider,message,Modal, Badge,
-  Input, Form, Tag, Skeleton, ConfigProvider, Tooltip
+  Alert, Avatar, Card, Typography, Row, Col, Button, Space, Divider, message, Modal, Badge,
+  Input, Form, Skeleton, ConfigProvider
 } from 'antd';
 import { 
-  User, Mail, Lock, Eye, EyeOff, Key, Users, Home,Info,XCircle,
-  ShieldCheck, ArrowRight, ShieldAlert, CheckCircle2, 
-  UserCircle, Bed, MapPin, Hash, Phone 
+  User, Lock, Key, Users, Home, ShieldCheck, CheckCircle2, Bed
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import moment from 'moment';
 import { studentAPI, authAPI } from '../../services/api';
+import { imsProfileSections } from '../../../../shared/imsProfile.js';
 
 const { Title, Text } = Typography;
+const feeFormat = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const hasValue = value => value != null && String(value).trim() !== '';
+const profileDate = value => value && moment(value).isValid() ? moment(value).format('DD MMM YYYY') : null;
+const profileImage = person => person?.profileImage || (
+  person?.profile_picture !== '/uploads/default.jpg' ? person?.profile_picture : undefined
+) || person?.ims?.photo;
+
+function ProfileFields({ entries }) {
+  const available = entries.filter(([, value]) => hasValue(value));
+  if (!available.length) return <Text type="secondary">No details are recorded.</Text>;
+  return (
+    <dl className="student-profile-fields">
+      {available.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+  );
+}
 
 // --- 1. High-Fidelity Skeleton for Profile ---
 const ProfileSkeleton = () => (
@@ -34,25 +49,39 @@ const StudentProfile = () => {
   const [profile, setProfile] = useState(null);
   const [roomMates, setRoomMates] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [profileError, setProfileError] = useState('');
+  const [roommatesError, setRoommatesError] = useState(false);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [passwordForm] = Form.useForm();
   const [submittingPassword, setSubmittingPassword] = useState(false);
 
   const fetchProfileData = useCallback(async () => {
     setLoading(true);
+    setProfileError('');
+    setRoommatesError(false);
+    setRoomMates([]);
     try {
-      const response = await studentAPI.getProfile();
+      const response = await studentAPI.getProfile({ include: 'ims' });
       const profileData = response.data.data;
       setProfile(profileData);
+      if (!profileData) {
+        setProfileError('Your profile could not be found.');
+        return;
+      }
 
-      if (profileData?.tbl_RoomAllotments?.length > 0) {
-        const mateRes = await studentAPI.getRoommates();
-        setRoomMates(mateRes.data.data || []);
+      if (profileData.tbl_RoomAllotments?.some(allotment => allotment.HostelRoom)) {
+        try {
+          const mateRes = await studentAPI.getRoommates();
+          setRoomMates((mateRes.data.data || []).filter(mate =>
+            mate && (profileData.userId == null || String(mate.userId ?? mate.id) !== String(profileData.userId))));
+        } catch {
+          setRoommatesError(true);
+        }
       }
     } catch (error) {
-      console.error(error);
+      setProfileError(error.message || 'Could not load your profile.');
     } finally {
-      setTimeout(() => setLoading(false), 800);
+      setLoading(false);
     }
   }, []);
 
@@ -77,116 +106,115 @@ const StudentProfile = () => {
   };
 
   if (loading) return <ProfileSkeleton />;
+  if (profileError) return <Alert type="error" showIcon title="Could not load your profile" description={profileError}
+    action={<Button onClick={fetchProfileData}>Retry</Button>} />;
 
-  const roomInfo = profile?.tbl_RoomAllotments?.[0]?.HostelRoom;
+  const allotment = profile?.tbl_RoomAllotments?.find(row => row.HostelRoom);
+  const roomInfo = allotment?.HostelRoom;
+  const roomType = roomInfo?.RoomType || roomInfo?.tbl_RoomType;
   const hostel = profile?.Hostel;
+  const name = profile?.userName || profile?.username;
+  const active = profile?.status ?? profile?.is_active;
+  const reminder = hostel?.show_fee_reminder;
+  const annualFee = hostel?.annual_fee_amount;
+  const residentType = { staff: 'Staff resident', student: 'Student resident' }[profile?.resident_type];
+  const accountFields = [
+    ['Email', profile?.userMail || profile?.email],
+    ['Roll number', profile?.roll_number],
+    ['Resident type', residentType],
+    ['Gender', profile?.gender],
+    ['Account created', profileDate(profile?.createdAt)],
+    ['Account status', [true, 1, '1'].includes(active) ? 'Active' : [false, 0, '0'].includes(active) ? 'Inactive' : null],
+  ];
+  const hostelFields = [
+    ['Hostel', hostel?.name],
+    ['Address', hostel?.address],
+    ['Contact number', hostel?.contact_number],
+    ['Hostel annual fee', hasValue(annualFee) && Number.isFinite(Number(annualFee)) ? feeFormat.format(Number(annualFee)) : null],
+    ['Annual fee reminder', [true, 1, '1'].includes(reminder) ? 'Enabled' : [false, 0, '0'].includes(reminder) ? 'Disabled' : null],
+  ];
+  const roomFields = [
+    ['Room number', roomInfo?.room_number],
+    ['Room type', roomType?.name],
+    ['Floor', roomInfo?.floor],
+    ['Allotted on', profileDate(allotment?.allotment_date)],
+    ['Bed capacity', roomType?.capacity],
+    ['Current occupants', roomInfo?.occupancy_count],
+    ['Room type description', roomType?.description],
+  ];
 
   return (
     <ConfigProvider>
       <div className="module-page p-8 bg-slate-50 min-h-screen space-y-6">
         
-        {/* Header Section */}
-        <div className="module-page-header flex justify-between items-end">
-          <div className="flex items-center gap-6">
-            <div className="relative group">
-              <div className="w-24 h-24 rounded-full bg-blue-600 flex items-center justify-center text-white text-4xl font-bold shadow-xl shadow-blue-100 border-4 border-white overflow-hidden">
-                {profile?.profileImage ? (
-                  <img src={profile.profileImage} className="w-full h-full object-cover" alt="Avatar" />
-                ) : (
-                  profile?.userName?.charAt(0).toUpperCase()
-                )}
-              </div>
-              <div className="absolute -bottom-1 -right-1 bg-emerald-500 w-6 h-6 rounded-full border-4 border-white" />
-            </div>
-            <div>
-              <Title level={2} style={{ margin: 0 }}>{profile?.userName}</Title>
-              <Space split={<Divider type="vertical" />}>
-                <Text className="text-slate-400 font-medium">#{profile?.roll_number || 'STU-ID'}</Text>
-                <Tag bordered={false} color="blue" className="rounded-full px-4 font-bold uppercase text-[10px]">Student Member</Tag>
-              </Space>
+        <header className="module-page-header">
+          <div className="flex min-w-0 items-center gap-4">
+            <Avatar size={64} src={profileImage(profile)} icon={<User size={25} />} />
+            <div className="min-w-0">
+              <Title level={2}>{name || 'My Profile'}</Title>
+              {name && <Text type="secondary">My Profile</Text>}
             </div>
           </div>
-          <Button icon={<Key size={16}/>} onClick={() => setIsChangingPassword(true)} className="rounded-control h-12 px-6 font-bold shadow-sm">Password Settings</Button>
-        </div>
+          <Button icon={<Key size={16} />} onClick={() => setIsChangingPassword(true)}>Password Settings</Button>
+        </header>
 
-        <Row gutter={[24, 24]}>
-          {/* Account Details */}
-          <Col lg={12} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface h-full" title={<div className="flex items-center gap-2"><User size={18} className="text-blue-600" /><Text strong>Account Information</Text></div>}>
-              <div className="space-y-6">
-                <div className="bg-slate-50 p-4 rounded-surface border border-slate-100 flex items-center gap-4">
-                  <div className="p-3 bg-white rounded-control text-blue-500 shadow-sm"><Mail size={20} /></div>
-                  <div>
-                    <Text className="text-[10px] uppercase font-bold text-slate-400 block">Primary Email</Text>
-                    <Text strong className="text-slate-700">{profile?.email}</Text>
-                  </div>
-                </div>
-                <div className="bg-slate-50 p-4 rounded-surface border border-slate-100 flex items-center gap-4">
-                  <div className="p-3 bg-white rounded-control text-blue-500 shadow-sm"><Home size={20} /></div>
-                  <div>
-                    <Text className="text-[10px] uppercase font-bold text-slate-400 block">Assigned Hostel</Text>
-                    <Text strong className="text-slate-700">{hostel?.name || 'N/A'}</Text>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 p-2 px-4 bg-blue-50 rounded-control border border-blue-100 text-blue-700 text-xs">
-                   <Info size={14} /> To update official details, contact the Hostel Administration Office.
-                </div>
-              </div>
+        <Row gutter={[18, 18]}>
+          <Col xs={24} md={12} xl={8}>
+            <Card className="h-full" title={<span className="inline-flex items-center gap-2"><User size={17} aria-hidden="true" /> Account information</span>}>
+              <ProfileFields entries={accountFields} />
             </Card>
           </Col>
-
-          {/* Room Allocation */}
-          <Col lg={12} xs={24}>
-            <Card className="border-none shadow-sm rounded-surface h-full" title={<div className="flex items-center gap-2"><Bed size={18} className="text-purple-600" /><Text strong>Housing Status</Text></div>}>
-              {roomInfo ? (
-                <div className="space-y-4">
-                  <Row gutter={16}>
-                    <Col span={12}>
-                      <div className="bg-slate-50 p-6 rounded-surface text-center border border-slate-100">
-                        <Text className="text-[10px] uppercase font-bold text-slate-400 block mb-1">Room Number</Text>
-                        <Title level={2} style={{ margin: 0, color: '#1e293b' }}>{roomInfo.room_number}</Title>
-                      </div>
-                    </Col>
-                    <Col span={12}>
-                      <div className="bg-slate-50 p-6 rounded-surface text-center border border-slate-100">
-                        <Text className="text-[10px] uppercase font-bold text-slate-400 block mb-1">Room Type</Text>
-                        <Title level={3} style={{ margin: 0, color: '#1e293b' }}>{roomInfo.tbl_RoomType?.name || 'Standard'}</Title>
-                      </div>
-                    </Col>
-                  </Row>
-                  <div className="p-4 bg-slate-50 rounded-surface border border-slate-100 flex justify-between items-center">
-                    <Space><MapPin size={16} className="text-slate-400" /><Text className="text-xs text-slate-500">{hostel?.address || 'Main Campus'}</Text></Space>
-                    <Tag color="success" className="rounded-full border-none px-3 font-bold uppercase text-[9px]">Verified Allocation</Tag>
-                  </div>
-                </div>
-              ) : (
-                <div className="h-full flex flex-col items-center justify-center py-8">
-                  <XCircle size={48} className="text-slate-200 mb-4" />
-                  <Text className="text-slate-400 italic">No room currently allotted</Text>
-                </div>
-              )}
+          {hostel && (
+            <Col xs={24} md={12} xl={8}>
+              <Card className="h-full" title={<span className="inline-flex items-center gap-2"><Home size={17} aria-hidden="true" /> Hostel information</span>}>
+                <ProfileFields entries={hostelFields} />
+              </Card>
+            </Col>
+          )}
+          <Col xs={24} md={12} xl={8}>
+            <Card className="h-full" title={<span className="inline-flex items-center gap-2"><Bed size={17} aria-hidden="true" /> Room allocation</span>}>
+              {roomInfo ? <ProfileFields entries={roomFields} /> : <Text type="secondary">No room currently allotted.</Text>}
             </Card>
           </Col>
         </Row>
+
+        {profile?.ims && <Row gutter={[18, 18]}>
+          {imsProfileSections(profile.ims, profileDate).map(([title, entries]) => (
+            <Col key={title} xs={24} md={12} xl={8}>
+              <Card className="h-full" title={title}><ProfileFields entries={entries} /></Card>
+            </Col>
+          ))}
+          {Boolean(profile.ims.relatives?.length) && <Col xs={24} md={12} xl={8}>
+            <Card className="h-full" title="Family contacts">
+              <ul className="space-y-3">
+                {profile.ims.relatives.map(relative => <li key={relative.id}>
+                  <Text strong>{[relative.name, relative.relationship].filter(Boolean).join(' · ')}</Text>
+                  <ProfileFields entries={[
+                    ['Phone', relative.phone], ['Email', relative.email],
+                    ['Verification', relative.approved ? 'Approved by tutor' : 'Unverified']
+                  ]} />
+                </li>)}
+              </ul>
+            </Card>
+          </Col>}
+        </Row>}
 
         {/* Roommates Grid */}
         {roomInfo && (
           <Card className="border-none shadow-sm rounded-surface overflow-hidden" bodyStyle={{ padding: '24px' }} title={
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2"><Users size={18} className="text-emerald-600" /><Text strong>Shared Occupants</Text></div>
-              <Badge count={roomMates.length} color="#10b981" />
+              {!roommatesError && <Badge count={roomMates.length} color="#10b981" />}
             </div>
           }>
             <Row gutter={[20, 20]}>
-              {roomMates.length > 0 ? roomMates.map((mate) => (
-                <Col lg={8} md={12} xs={24} key={mate.id}>
+              {roommatesError ? <Col span={24}><Text type="secondary">Could not load roommates.</Text></Col> : roomMates.length > 0 ? roomMates.map((mate) => (
+                <Col lg={8} md={12} xs={24} key={mate.userId ?? mate.id}>
                   <div className="p-5 rounded-surface bg-white border border-slate-100 shadow-sm hover:border-blue-200 transition-all group flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 font-bold group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                      {mate.userName?.charAt(0)}
-                    </div>
+                    <Avatar size={44} src={profileImage(mate)} icon={<User size={18} />} />
                     <div className="flex-1 min-w-0">
                       <Text strong className="block truncate text-slate-700">{mate.userName}</Text>
-                      <Text className="text-[10px] font-bold text-blue-500 uppercase">{mate.roll_number || 'STU'}</Text>
+                      {mate.roll_number && <Text type="secondary">{mate.roll_number}</Text>}
                     </div>
                   </div>
                 </Col>

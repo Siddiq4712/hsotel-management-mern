@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Avatar, Skeleton, Tag } from 'antd';
-import { User } from 'lucide-react';
+import { Avatar, Button, Popconfirm, Skeleton, Tag } from 'antd';
+import { Mail, Phone, User } from 'lucide-react';
 import moment from 'moment';
 import { wardenAPI } from '../../services/api';
 import StudentAttendanceChart, { StudentAttendanceSummary, useStudentAttendance } from './StudentAttendanceChart';
 import './StudentProfileContent.css';
+import { imsProfileSections } from '../../../../shared/imsProfile.js';
 
 const hasValue = value => typeof value === 'number' || (typeof value === 'string' && Boolean(value.trim()) && !/^(N\/?A|Not Set|Unknown|—|-)$/i.test(value.trim()));
 const formatDate = value => value && moment(value).isValid() ? moment(value).format('DD MMM YYYY') : null;
@@ -25,7 +26,7 @@ function daysSince(value) {
 
 const recordGroups = [
   ['leaves', 'Recent leaves', row => [labelWord(row.leave_type), dateRange(row.from_date, row.to_date)]],
-  ['outpasses', 'Recent gate passes', row => [row.destination, dateRange(row.from_date, row.to_date),
+  ['outpasses', 'Recent gate passes', row => [row.purpose?.trim() ? `Purpose of visit · ${row.purpose}` : null, row.destination, dateRange(row.from_date, row.to_date),
     row.return_time ? `Returned ${moment(row.return_time).format('DD MMM, h:mm A')}`
       : row.exit_time ? `Exited ${moment(row.exit_time).format('DD MMM, h:mm A')}` : null]],
   ['suspensions', 'Recent suspensions', row => [dateRange(row.start_date, row.end_date)]],
@@ -105,6 +106,8 @@ export default function StudentProfileContent({ student, hostelName }) {
   const attendanceState = useStudentAttendance(studentId);
   const [activity, setActivity] = useState(null);
   const [activityError, setActivityError] = useState(false);
+  const [savingGuardian, setSavingGuardian] = useState(null);
+  const [guardianError, setGuardianError] = useState('');
   useEffect(() => {
     if (studentId == null) return;
     const controller = new AbortController();
@@ -121,7 +124,8 @@ export default function StudentProfileContent({ student, hostelName }) {
   const roomId = room?.id ?? allotment?.room_id;
   const roomNumber = room?.room_number ?? student.room_number;
   const email = [student.email, student.userMail].find(hasValue);
-  const photo = student.profile_picture && student.profile_picture !== '/uploads/default.jpg' ? student.profile_picture : undefined;
+  const ims = activity?.ims;
+  const photo = student.profile_picture && student.profile_picture !== '/uploads/default.jpg' ? student.profile_picture : ims?.photo;
   const accountStatus = typeof student.status === 'boolean' ? (student.status ? 'Active' : 'Inactive') : null;
   const unassigned = Array.isArray(student.tbl_RoomAllotments) && !allotment && !hasValue(roomNumber);
   const metrics = activity?.metrics;
@@ -129,6 +133,24 @@ export default function StudentProfileContent({ student, hostelName }) {
   const currentLeave = metrics?.currentLeave;
   const currentSuspension = metrics?.currentSuspension;
   const groups = recordGroups.filter(([key]) => activity?.[key]?.length);
+
+  const saveGuardianOverride = async relative => {
+    setSavingGuardian(relative.id);
+    setGuardianError('');
+    try {
+      const { data } = await wardenAPI.setGuardianLoginOverride(studentId, relative.id, {
+        enabled: !relative.loginOverride, phone: relative.phone,
+      });
+      setActivity(current => ({ ...current, ims: { ...current.ims, relatives: current.ims.relatives.map(contact =>
+        contact.id === relative.id ? { ...contact, loginOverride: data.data.loginOverride,
+          canOverrideLogin: !contact.approved || data.data.loginOverride } : contact
+      ) } }));
+    } catch (error) {
+      setGuardianError(error.response?.data?.message || 'Could not update parent sign-in.');
+    } finally {
+      setSavingGuardian(null);
+    }
+  };
 
   return <div className="warden-profile-grid">
     <div className="warden-profile-column">
@@ -143,7 +165,7 @@ export default function StudentProfileContent({ student, hostelName }) {
         ['Hostel', hostelName], ['Room', roomNumber], ['Floor', room?.floor],
         ['Room type', room?.RoomType?.name || room?.tbl_RoomType?.name],
         ['Resident type', student.resident_type === 'staff' ? 'Staff resident' : student.student_type || student.studentType || (student.resident_type === 'student' ? 'Student' : null)],
-        ['Course', student.course], ['Batch', [enrollment?.Session?.name, student.session, student.enrollment_year].find(hasValue)],
+        ['Course', ims?.academic?.course ? null : student.course], ['Batch', [enrollment?.Session?.name, student.session, student.enrollment_year].find(hasValue)],
         ['College', ({ nec: 'National Engineering College', lapc: 'LAPC' })[enrollment?.college || student.college]],
         ['Enrollment date', formatDate(enrollment?.enrollment_date)], ['Current room assigned', formatDate(allotment?.allotment_date)],
         ['Days in current room', daysSince(allotment?.allotment_date)],
@@ -156,6 +178,57 @@ export default function StudentProfileContent({ student, hostelName }) {
       <ProfileFacts title="Contact" entries={[
         ['Email', email], ['Phone', student.phone_number || student.phone],
       ]} />
+      {imsProfileSections(ims, formatDate).map(([title, entries]) => <ProfileFacts key={title} title={title} entries={entries} />)}
+      {Boolean(ims?.relatives?.length) && <section className="warden-panel warden-panel-padded warden-family" aria-label="Family contacts">
+        <h4 className="warden-table-title">Family contacts</h4>
+        <ul className="warden-family-list">
+          {ims.relatives.map(relative => {
+            const status = relative.approved ? 'approved' : relative.loginOverride ? 'override' : 'pending';
+            const statusLabel = {
+              approved: 'Approved by tutor',
+              override: 'Parent sign-in override active',
+              pending: 'Waiting for tutor approval',
+            }[status];
+            const actionLabel = relative.loginOverride ? 'Remove override' : 'Override for parent sign-in';
+
+            return <li key={relative.id} className="warden-family-card">
+              <div className="warden-family-heading">
+                <div className="warden-family-person">
+                  <span className="warden-family-icon"><User size={17} aria-hidden="true" /></span>
+                  <div>
+                    {hasValue(relative.name) && <strong>{relative.name}</strong>}
+                    {hasValue(relative.relationship) && <span className="warden-family-relationship">{relative.relationship}</span>}
+                  </div>
+                </div>
+                <Tag className={`warden-family-status warden-family-status-${status}`}>{statusLabel}</Tag>
+              </div>
+              {(hasValue(relative.phone) || hasValue(relative.email)) && <div className="warden-family-contact">
+                {hasValue(relative.phone) && <span><Phone size={14} aria-hidden="true" /><span>{relative.phone}</span></span>}
+                {hasValue(relative.email) && <span><Mail size={14} aria-hidden="true" /><span>{relative.email}</span></span>}
+              </div>}
+              {relative.canOverrideLogin && <div className="warden-family-actions">
+                <Popconfirm
+                  title={relative.loginOverride ? 'Remove the parent sign-in override?' : 'Allow parent sign-in for this mobile number?'}
+                  description={relative.loginOverride ? undefined : relative.phone}
+                  okText={relative.loginOverride ? 'Remove override' : 'Allow sign-in'}
+                  onConfirm={() => saveGuardianOverride(relative)}
+                >
+                  <Button aria-label={hasValue(relative.name) ? `${actionLabel} for ${relative.name}` : undefined}
+                    disabled={savingGuardian !== null} loading={savingGuardian === relative.id}>
+                    {actionLabel}
+                  </Button>
+                </Popconfirm>
+              </div>}
+            </li>;
+          })}
+        </ul>
+        {guardianError && <p role="alert" className="warden-family-error">{guardianError}</p>}
+      </section>}
+      {ims?.admission?.type && <ProfileFacts title="IMS admission" entries={[
+        ['Student type', ims.admission.type], ['College joining date', formatDate(ims.admission.joinedAt)],
+        ['Tutor approval', ims.admission.approved ? 'Approved' : 'Unverified'],
+        ['Approval date', ims.admission.approved ? formatDate(ims.admission.approvedAt) : null]
+      ]} />}
       {roomId != null && <Roommates roomId={roomId} studentId={studentId} />}
       {(accountStatus || unassigned || enrollment?.status === 'suspended' || outside || currentLeave || currentSuspension) && <section className="warden-panel warden-panel-padded">
         <h4 className="warden-table-title">Status</h4>
@@ -167,6 +240,7 @@ export default function StudentProfileContent({ student, hostelName }) {
           {currentLeave && <Tag color="blue">On approved leave</Tag>}
           {currentSuspension && <Tag color="error">Active suspension</Tag>}
         </div>
+        {outside?.purpose?.trim() && <p className="warden-record-meta">Purpose of visit · {outside.purpose}</p>}
         {outside?.to_date && <p className="warden-record-meta">Expected return {moment(outside.to_date).format('DD MMM YYYY, h:mm A')}</p>}
         {currentLeave?.to_date && <p className="warden-record-meta">Leave through {formatDate(currentLeave.to_date)}</p>}
         {currentSuspension?.end_date && <p className="warden-record-meta">Suspension through {formatDate(currentSuspension.end_date)}</p>}

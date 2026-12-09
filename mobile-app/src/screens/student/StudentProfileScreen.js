@@ -4,11 +4,13 @@ import Screen from '../../components/common/Screen';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, ScrollView, ActivityIndicator, Alert, Image, TouchableOpacity } from 'react-native';
+import { View, ScrollView, ActivityIndicator, Image, TouchableOpacity } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { useAuth } from '../../hooks/useAuth';
 import { studentAPI } from '../../api/api';
 import { User, Mail, Building, BookOpen, Phone, MapPin, Edit, Save, Bed } from 'lucide-react-native';
 import Header from '../../components/student/StudentHeader';
+import ImsProfileDetails from '../../components/common/ImsProfileDetails';
 
 const StudentProfileScreen = () => {
   const { user, loading: authLoading } = useAuth();
@@ -27,12 +29,12 @@ const StudentProfileScreen = () => {
     const fetchProfile = async () => {
       setLoading(true);
       try {
-        const response = await studentAPI.getProfile();
+        const response = await studentAPI.getProfile({ include: 'ims' });
         setProfile(response.data.data);
         setEditableProfile(response.data.data); // Initialize editable fields
       } catch (error) {
         console.error('Error fetching profile:', error);
-        Alert.alert('Error', error.message || 'Failed to load profile.');
+        AppAlert.alert('Error', error.message || 'Failed to load profile.');
       } finally {
         setLoading(false);
       }
@@ -52,15 +54,15 @@ const StudentProfileScreen = () => {
       };
       const response = await studentAPI.updateProfile(updateData); // Assuming an updateProfile API exists
       if (response.data.success) {
-        setProfile(response.data.data);
+        setProfile(current => ({ ...current, ...response.data.data }));
         setIsEditing(false);
-        Alert.alert('Success', 'Profile updated successfully!');
+        AppAlert.alert('Success', 'Profile updated successfully!');
       } else {
-        Alert.alert('Error', response.data.message || 'Failed to update profile.');
+        AppAlert.alert('Error', response.data.message || 'Failed to update profile.');
       }
     } catch (error) {
       console.error('Error updating profile:', error);
-      Alert.alert('Error', error.message || 'Failed to update profile.');
+      AppAlert.alert('Error', error.message || 'Failed to update profile.');
     } finally {
       setLoading(false);
     }
@@ -85,6 +87,9 @@ const StudentProfileScreen = () => {
 
   const roomInfo = profile?.tbl_RoomAllotments?.[0]?.HostelRoom;
   const roomType = roomInfo?.RoomType || roomInfo?.tbl_RoomType;
+  const name = profile.userName || profile.username;
+  const email = profile.userMail || profile.email;
+  const photo = profile.profile_picture !== '/uploads/default.jpg' ? profile.profile_picture || profile.ims?.photo : profile.ims?.photo;
 
   return (
     <Screen className="flex-1 bg-background">
@@ -94,19 +99,19 @@ const StudentProfileScreen = () => {
         <Text className="text-gray-600 mb-6">Manage your personal and hostel details</Text>
 
         <Card className="bg-white rounded-2xl shadow-sm p-6 mb-6 items-center">
-          {profile.profile_picture && !imageError ? (
+          {photo && !imageError ? (
             <Image
-              source={{ uri: profile.profile_picture }}
+              source={{ uri: photo }}
               className="w-24 h-24 rounded-full border-4 border-blue-200 mb-4"
               onError={() => setImageError(true)}
             />
           ) : (
             <View className="w-24 h-24 rounded-full bg-blue-500 flex items-center justify-center mb-4">
-              <Text className="text-white text-4xl font-bold">{getInitials(profile.username)}</Text>
+              <Text className="text-white text-4xl font-bold">{getInitials(name)}</Text>
             </View>
           )}
-          <Text className="text-2xl font-bold text-indigo-900">{profile.username}</Text>
-          <Text className="text-base text-gray-600 mt-1">{profile.email}</Text>
+          <Text className="text-2xl font-bold text-indigo-900">{name}</Text>
+          {email && <Text className="text-base text-gray-600 mt-1">{email}</Text>}
           <Text className="text-sm bg-blue-100 text-blue-800 px-3 py-1 rounded-full mt-2">
             {(profile.resident_type || user?.resident_type) === 'staff' ? 'STAFF RESIDENT' : profile.role?.toUpperCase()}
           </Text>
@@ -122,15 +127,17 @@ const StudentProfileScreen = () => {
           <View className="gap-3">
             <View className="flex-row items-center">
               <User size={20} color={colors.mutedText} className="mr-3" />
-              <Text className="text-gray-700 text-base">Username: {profile.username}</Text>
+              <Text className="text-gray-700 text-base">{name}</Text>
             </View>
-            <View className="flex-row items-center">
+            {email && <View className="flex-row items-center">
               <Mail size={20} color={colors.mutedText} className="mr-3" />
-              <Text className="text-gray-700 text-base">Email: {profile.email}</Text>
-            </View>
+              <Text className="text-gray-700 text-base">{email}</Text>
+            </View>}
             {/* Add more profile fields as needed */}
           </View>
         </Card>
+
+        <ImsProfileDetails ims={profile.ims} />
 
         {profile.Hostel && (
           <Card className="bg-white rounded-2xl shadow-sm p-6 mb-6">

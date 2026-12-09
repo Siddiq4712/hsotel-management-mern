@@ -21,6 +21,13 @@ import {
   mapExcelRowToStudent, 
   validateExcelImportHeaders 
 } from '../../utils/bulkImportUtils';
+import {
+  DEPARTMENT_RULE_OPTIONS,
+  STUDENT_ORDER_OPTIONS,
+  DEPARTMENT_ORDER_OPTIONS,
+  FILL_STRATEGY_OPTIONS,
+  RULE_ENFORCEMENT_OPTIONS,
+} from '../../../../shared/roomAllocationRules';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -46,6 +53,10 @@ const FormSkeleton = () => (
 const EnrollStudent = () => {
   const hostelName = useWardenHostelName();
   const [form] = Form.useForm();
+  const [staffForm] = Form.useForm();
+  const [residentType, setResidentType] = useState('student');
+  const [staffSubmitting, setStaffSubmitting] = useState(false);
+  const [staffNotice, setStaffNotice] = useState(null);
   const watchedGender = Form.useWatch('gender', form);
   const watchedBatchYear = Form.useWatch('erp_batch_year', form);
   const [loading, setLoading] = useState(false);
@@ -62,10 +73,32 @@ const EnrollStudent = () => {
 
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [excelPassword, setExcelPassword] = useState('');
-  useScopeForm(form, activeTab === 'single', loading);
+  const [bulkAutoAllocate, setBulkAutoAllocate] = useState(false);
+  const [bulkStudentOrder, setBulkStudentOrder] = useState('default');
+  const [bulkDepartmentOrder, setBulkDepartmentOrder] = useState('none');
+  const [bulkDepartmentRule, setBulkDepartmentRule] = useState('any');
+  const [bulkFillStrategy, setBulkFillStrategy] = useState('fill_first');
+  const [bulkRuleEnforcement, setBulkRuleEnforcement] = useState('prefer');
+  const watchedAutoAllocate = Form.useWatch('auto_allocate_room', form);
+  useScopeForm(form, residentType === 'student' && activeTab === 'single', loading);
+  useScopeForm(staffForm, residentType === 'staff', staffSubmitting);
   useScopeDraft(previewStudents.length > 0, bulkSubmitting);
 
   const requiredImportColumns = getRequiredImportColumns();
+
+  const enrollStaff = async values => {
+    setStaffSubmitting(true);
+    setStaffNotice(null);
+    try {
+      const response = await wardenAPI.enrollStudent({ ...values, resident_type: 'staff' });
+      staffForm.resetFields();
+      setStaffNotice({ type: 'success', title: response.data?.message || 'Staff resident enrolled.' });
+    } catch (error) {
+      setStaffNotice({ type: 'error', title: error.response?.data?.message || 'Unable to enroll the staff resident.' });
+    } finally {
+      setStaffSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     fetchSessions();
@@ -192,11 +225,20 @@ const EnrollStudent = () => {
         college: selectedCollege,
         import_source: 'excel',
         default_password: excelPassword,
+        ...(bulkAutoAllocate ? {
+          auto_allocate_room: true,
+          ...(bulkStudentOrder !== 'default' ? { student_order: bulkStudentOrder } : {}),
+          ...(bulkDepartmentOrder !== 'none' ? { department_order: bulkDepartmentOrder } : {}),
+          department_rule: bulkDepartmentRule,
+          fill_strategy: bulkFillStrategy,
+          rule_enforcement: bulkRuleEnforcement,
+        } : {}),
 
         students: previewStudents.map((s) => ({
           userName: s.name || s.userName,
           roll_number: s.roll_number,
           room_number: s.room_number,
+          ...(s.department ? { department: s.department } : {}),
           erp_batch_year: s.erp_batch_year,
           gender: s.gender,
           email: s.email || `${s.roll_number}@${selectedCollege === 'lapc' ? 'lapc.edu.in' : 'nec.edu.in'}`.toLowerCase(),
@@ -207,7 +249,7 @@ const EnrollStudent = () => {
       };
 
       const response = await wardenAPI.bulkEnrollStudents(payload);
-      const { successful = 0, skipped = 0, errors = [] } = response.data?.data || {};
+      const { successful = 0, skipped = 0, roomsAllocated = 0, unassignedStudents = [], errors = [] } = response.data?.data || {};
       setExcelPassword('');
 
       Modal.success({
@@ -221,6 +263,12 @@ const EnrollStudent = () => {
                 <Text strong className="text-green-600">Successfully Enrolled:</Text>
                 <Tag color="green" className="font-bold text-sm px-3">{successful}</Tag>
               </div>
+              {roomsAllocated > 0 && (
+                <div className="flex justify-between">
+                  <Text strong className="text-blue-600">Rooms Auto-Allotted:</Text>
+                  <Tag color="blue" className="font-bold text-sm px-3">{roomsAllocated}</Tag>
+                </div>
+              )}
               <div className="flex justify-between">
                 <Text strong className="text-amber-600">Skipped (Already Enrolled):</Text>
                 <Tag color="orange" className="font-bold text-sm px-3">{skipped}</Tag>
@@ -232,6 +280,13 @@ const EnrollStudent = () => {
                 </div>
               )}
             </div>
+            {unassignedStudents.length > 0 && (
+              <div className="max-h-24 overflow-y-auto text-xs text-amber-700 bg-amber-50 p-2 rounded-surface">
+                {unassignedStudents.map((u, idx) => (
+                  <div key={idx}>• {u.roll_number}: {u.reason}</div>
+                ))}
+              </div>
+            )}
             {errors.length > 0 && (
               <div className="max-h-32 overflow-y-auto text-xs text-red-500 bg-red-50 p-2 rounded-surface">
                 {errors.map((e, idx) => (
@@ -269,13 +324,20 @@ const EnrollStudent = () => {
       roll_number: allValues.roll_number || "",
       erp_batch_year: allValues.erp_batch_year,
       gender: allValues.gender,
+      department: allValues.department || undefined,
       college: allValues.college || "nec",
-      requires_bed: allValues.requires_bed || false
+      requires_bed: allValues.requires_bed || false,
+      ...(allValues.auto_allocate_room ? {
+        auto_allocate_room: true,
+        department_rule: allValues.department_rule || 'any',
+        fill_strategy: allValues.fill_strategy || 'fill_first',
+        rule_enforcement: allValues.rule_enforcement || 'prefer',
+      } : {})
     };
 
     try {
-      await wardenAPI.enrollStudent(payload);
-      message.success('Student successfully registered!');
+      const response = await wardenAPI.enrollStudent(payload);
+      message.success(response?.data?.message || 'Student successfully registered!');
       form.resetFields();
       setCurrentStep(0);
     } catch (error) {
@@ -350,6 +412,7 @@ const EnrollStudent = () => {
       )
     },
     { title: 'Gender', dataIndex: 'gender', key: 'gender', width: 95, render: value => <span className="import-table-gender">{value}</span> },
+    { title: 'Department', dataIndex: 'department', key: 'department', width: 130, render: value => value || <span className="import-table-secondary">—</span> },
     {
       title: 'ERP Batch Year', dataIndex: 'erp_batch_year', key: 'erp_batch_year', width: 130
     },
@@ -407,9 +470,57 @@ const EnrollStudent = () => {
   return (
     <ConfigProvider>
       <div className="module-page warden-page">
-        <WorkspaceContextHeader title="Student Admission" headingAs="h1" scope={hostelName}
-          description="Register students individually or import them from Excel."
-          actions={<Button onClick={() => downloadStudentBulkImportTemplate()}>Download Excel Template</Button>} />
+        <WorkspaceContextHeader title="Enroll Resident" headingAs="h1" scope={hostelName}
+          actions={residentType === 'student' && <Button onClick={() => downloadStudentBulkImportTemplate()}>Download Excel Template</Button>} />
+        <Tabs activeKey={residentType} onChange={setResidentType} items={[
+          { key: 'student', label: 'Students', disabled: staffSubmitting },
+          { key: 'staff', label: 'Staff', disabled: loading || bulkSubmitting },
+        ]} />
+        {residentType === 'staff' ? (
+          <Card className="max-w-3xl">
+            <h2 className="warden-table-title mb-4">Staff resident details</h2>
+            {staffNotice && <Alert showIcon type={staffNotice.type} title={staffNotice.title} className="mb-4" />}
+            <Form name="enroll-staff-resident" form={staffForm} layout="vertical" onFinish={enrollStaff} disabled={staffSubmitting}>
+              <Row gutter={16}>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="userName" label="Full name" rules={[{ required: true, whitespace: true }]}>
+                    <Input maxLength={255} autoComplete="name" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="roll_number" label="Staff code" rules={[{ required: true, whitespace: true }]}>
+                    <Input maxLength={50} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="email" label="Email" rules={[{ required: true, type: 'email' }]}>
+                    <Input maxLength={255} autoComplete="email" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="department" label="Department">
+                    <Input maxLength={100} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="password" label="Temporary password" rules={[{ required: true, min: 8 }]}>
+                    <Input.Password autoComplete="new-password" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="confirm_password" label="Confirm password" dependencies={['password']}
+                    rules={[{ required: true }, ({ getFieldValue }) => ({
+                      validator: (_, value) => !value || value === getFieldValue('password')
+                        ? Promise.resolve() : Promise.reject(new Error('Passwords must match.')),
+                    })]}>
+                    <Input.Password autoComplete="new-password" />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Button permissionAction="create" type="primary" htmlType="submit" loading={staffSubmitting}>Enroll Staff Resident</Button>
+            </Form>
+          </Card>
+        ) : <>
         <Alert type="info" showIcon title="Student enrollment follows the hostel assigned to each batch." className="mb-6" />
 
         {/* Tab Navigation */}
@@ -505,6 +616,9 @@ const EnrollStudent = () => {
                           <InputNumber min={2000} max={2100} precision={0} placeholder="e.g. 2024" style={{ width: '100%' }} />
                         </Form.Item>
                         <Form.Item name="gender" label="Gender" rules={[{ required: true, message: 'Select student gender' }]}><Select options={[{ value: 'male', label: 'Male' }, { value: 'female', label: 'Female' }]} /></Form.Item>
+                        <Form.Item name="department" label="Department (Optional)">
+                          <Input placeholder="e.g. CSE, ECE, MECH" maxLength={100} />
+                        </Form.Item>
                         <Form.Item name="session_id" label={<Text strong>Batch</Text>} rules={[{ required: true, message: 'No configured batch matches this admission year' }]}>
                           <Select disabled placeholder="Matched automatically from ERP batch year" options={sessions.map(batch => ({ value: batch.id, label: batch.name }))} />
                         </Form.Item>
@@ -515,6 +629,31 @@ const EnrollStudent = () => {
                             <Paragraph className="text-[11px] text-blue-500 m-0 ml-6 italic">Enable this if the student will be staying in the hostel.</Paragraph>
                           </Checkbox>
                         </Form.Item>
+                        <Form.Item name="auto_allocate_room" valuePropName="checked" className="bg-emerald-50 p-4 rounded-surface border border-emerald-100">
+                          <Checkbox>
+                            <Text strong className="text-emerald-700 ml-2 text-sm">Auto-allocate room immediately</Text>
+                            <Paragraph className="text-[11px] text-emerald-600 m-0 ml-6 italic">Automatically assign an available room using the selected roommate rules.</Paragraph>
+                          </Checkbox>
+                        </Form.Item>
+                        {watchedAutoAllocate && (
+                          <Row gutter={12}>
+                            <Col span={8}>
+                              <Form.Item name="fill_strategy" initialValue="fill_first" label="Fill Strategy">
+                                <Select options={FILL_STRATEGY_OPTIONS} />
+                              </Form.Item>
+                            </Col>
+                            <Col span={8}>
+                              <Form.Item name="department_rule" initialValue="any" label="Department Rule">
+                                <Select options={DEPARTMENT_RULE_OPTIONS} />
+                              </Form.Item>
+                            </Col>
+                            <Col span={8}>
+                              <Form.Item name="rule_enforcement" initialValue="prefer" label="Rule Mode">
+                                <Select options={RULE_ENFORCEMENT_OPTIONS} />
+                              </Form.Item>
+                            </Col>
+                          </Row>
+                        )}
                       </div>
 
                       {/* STEP 2: REVIEW */}
@@ -796,6 +935,32 @@ const EnrollStudent = () => {
                         <p className="import-preview-help">You can adjust beds for each student below.</p>
                       </div>
 
+                      <div className="import-preview-panel">
+                        <div className="import-preview-label">
+                          <Layers size={16} className="text-emerald-600" />
+                          Auto-Allocate Rooms
+                        </div>
+                        <Checkbox checked={bulkAutoAllocate} onChange={e => setBulkAutoAllocate(e.target.checked)} disabled={bulkSubmitting}>
+                          Auto-assign rooms when Room Number is blank
+                        </Checkbox>
+                        {bulkAutoAllocate && (
+                          <Space direction="vertical" size={6} style={{ width: '100%', marginTop: 8 }}>
+                            <div>
+                              <Text>Student allocation order</Text>
+                              <Select size="small" value={bulkStudentOrder} onChange={setBulkStudentOrder} options={STUDENT_ORDER_OPTIONS} style={{ width: '100%' }} aria-label="Student allocation order" disabled={bulkSubmitting} />
+                            </div>
+                            <div>
+                              <Text>Department order</Text>
+                              <Select size="small" aria-label="Department order" value={bulkDepartmentOrder} onChange={setBulkDepartmentOrder}
+                                options={DEPARTMENT_ORDER_OPTIONS} style={{ width: '100%' }} disabled={bulkSubmitting} />
+                            </div>
+                            <Select size="small" value={bulkDepartmentRule} onChange={setBulkDepartmentRule} options={DEPARTMENT_RULE_OPTIONS} style={{ width: '100%' }} aria-label="Bulk department rule" />
+                            <Select size="small" value={bulkFillStrategy} onChange={setBulkFillStrategy} options={FILL_STRATEGY_OPTIONS} style={{ width: '100%' }} aria-label="Bulk fill strategy" />
+                            <Select size="small" value={bulkRuleEnforcement} onChange={setBulkRuleEnforcement} options={RULE_ENFORCEMENT_OPTIONS} style={{ width: '100%' }} aria-label="Bulk rule mode" />
+                          </Space>
+                        )}
+                      </div>
+
                     </div>
 
                     {/* Summary Stats Badges */}
@@ -871,6 +1036,7 @@ const EnrollStudent = () => {
           </div>
         )}
 
+        </>}
       </div>
     </ConfigProvider>
   );

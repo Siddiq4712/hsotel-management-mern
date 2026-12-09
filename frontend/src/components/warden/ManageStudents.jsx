@@ -2,76 +2,141 @@ import WorkspaceToolbar from '../common/WorkspaceToolbar';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import StudentProfileContent from './StudentProfileContent';
 import { useWardenHostelName, wardenListPagination } from './WardenWorkspace';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { 
-  Card, Table, Input, Button, Tag, Space, Typography, 
-  Modal, Badge, Empty, Skeleton, ConfigProvider, Checkbox, message
+  Table, Input, Button, Tag, Space, Typography,
+  Modal, Empty, ConfigProvider, Checkbox, Descriptions, Select, Tabs, message
 } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import { 
-  Bed, Search, RefreshCw,
-  ShieldCheck, UserCircle, Inbox, Server
+  Search, RefreshCw, UserCircle, ArrowRightLeft, Download, Database
 } from 'lucide-react';
-import axios from 'axios';
 import { wardenAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
-import { studentBatch } from '../../utils/batchMatching';
-import { normalizeStudentDob, readStudentDob } from '../../../../shared/studentDob.js';
+import {
+  DEPARTMENT_RULE_OPTIONS,
+  STUDENT_ORDER_OPTIONS,
+  DEPARTMENT_ORDER_OPTIONS,
+  FILL_STRATEGY_OPTIONS,
+  RULE_ENFORCEMENT_OPTIONS,
+  residentKind,
+} from '../../../../shared/roomAllocationRules';
 import moment from 'moment';
 
 const { Text } = Typography;
+const hasImsUpdate = student => Boolean(student.existing && student.changes?.length);
+const waitingForTutor = student => student.blocked === 'Waiting for tutor approval';
 
-// --- Specialized Skeleton for Student List ---
-const DirectorySkeleton = () => (
-  <Card className="border-none shadow-sm rounded-surface p-6 bg-white overflow-hidden">
-    <div className="space-y-6">
-      <div className="flex justify-between items-center mb-4">
-        <Skeleton.Input active style={{ width: 300 }} />
-        <Skeleton.Button active />
+function ImsStudentDetails({ student, overrideIds, canSelectOverride, onSelectOverride }) {
+  const profile = [
+    ['Course', student.course],
+    ['Department', student.department],
+    ['Gender', student.gender],
+    ['Email', student.email],
+    ...(student.changes?.includes('Name') ? [['Saved name', student.oldName]] : []),
+  ].filter(([, value]) => value);
+
+  return (
+    <div className="warden-ims-details">
+      {profile.length > 0 && <dl className="warden-ims-profile">
+        {profile.map(([label, value]) => (
+          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+        ))}
+      </dl>}
+      <div className="warden-ims-family">
+        <h3>Family contacts</h3>
+        {student.relatives?.length ? (
+          <ul className="warden-ims-contacts">
+            {student.relatives.map(relative => (
+              <li key={relative.id}>
+                <div>
+                  <Text strong>{relative.name}</Text>
+                  {relative.relationship && <span className="warden-record-meta">{relative.relationship}</span>}
+                </div>
+                {(relative.phone || relative.email) && <div className="warden-ims-contact-methods">
+                  {relative.phone && <span>{relative.phone}</span>}
+                  {relative.email && <span>{relative.email}</span>}
+                </div>}
+                <div>
+                  <Tag color={relative.approved || relative.loginOverride ? 'green' : 'gold'}>
+                    {relative.approved ? 'Approved by tutor' : relative.loginOverride ? 'Parent sign-in override active' : 'Waiting for tutor approval'}
+                  </Tag>
+                  {relative.canOverrideLogin && !relative.loginOverride && !relative.approved && <Checkbox
+                    aria-label={`Override for parent sign-in for ${relative.name || relative.relationship}`}
+                    disabled={!canSelectOverride}
+                    checked={overrideIds.includes(String(relative.id))}
+                    onChange={event => onSelectOverride(student, relative.id, event.target.checked)}
+                  >Override for parent sign-in</Checkbox>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <Text type="secondary">No family contacts in IMS.</Text>}
       </div>
-      {[...Array(6)].map((_, i) => (
-        <div key={i} className="flex gap-4 items-center border-b border-slate-50 pb-6">
-          <Skeleton.Avatar active shape="circle" size="large" />
-          <div className="flex-1">
-            <Skeleton active title={{ width: '40%' }} paragraph={{ rows: 1, width: '20%' }} />
-          </div>
-          <Skeleton.Button active style={{ width: 100 }} />
-        </div>
-      ))}
     </div>
-  </Card>
-);
+  );
+}
 
 const ManageStudents = () => {
   const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const hostelName = useWardenHostelName();
   const [students, setStudents] = useState([]);
+  const [residentType, setResidentType] = useState('student');
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [viewModalVisible, setViewModalVisible] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   
-  // Academics API Testing State
   const [academicsModalVisible, setAcademicsModalVisible] = useState(false);
   const [academicsStudents, setAcademicsStudents] = useState([]);
   const [academicsLoading, setAcademicsLoading] = useState(false);
-  const [academicsToken, setAcademicsToken] = useState(localStorage.getItem('token') || '');
   const [academicsError, setAcademicsError] = useState('');
-  const [academicsBatches, setAcademicsBatches] = useState([]);
   const [academicsFetchedAt, setAcademicsFetchedAt] = useState(null);
   const [academicsSelected, setAcademicsSelected] = useState([]);
+  const [guardianOverrides, setGuardianOverrides] = useState({});
   const [academicsImporting, setAcademicsImporting] = useState(false);
   const [academicsImportResult, setAcademicsImportResult] = useState(null);
   const [academicsSearch, setAcademicsSearch] = useState('');
+  const [academicsStatus, setAcademicsStatus] = useState('all');
   const [academicsPage, setAcademicsPage] = useState(1);
   const [academicsPageSize, setAcademicsPageSize] = useState(5);
   const [academicsRequiresBed, setAcademicsRequiresBed] = useState(false);
+  const [academicsAutoAllocate, setAcademicsAutoAllocate] = useState(false);
+  const [academicsStudentOrder, setAcademicsStudentOrder] = useState('default');
+  const [academicsDepartmentOrder, setAcademicsDepartmentOrder] = useState('none');
+  const [academicsDepartmentRule, setAcademicsDepartmentRule] = useState('any');
+  const [academicsFillStrategy, setAcademicsFillStrategy] = useState('fill_first');
+  const [academicsRuleEnforcement, setAcademicsRuleEnforcement] = useState('prefer');
+  const [overrideTutorApproval, setOverrideTutorApproval] = useState(false);
+
+  // Student Transfer Modal state
+  const [transferStudent, setTransferStudent] = useState(null);
+  const [transferTab, setTransferTab] = useState('room');
+  const [transferRooms, setTransferRooms] = useState([]);
+  const [transferHostels, setTransferHostels] = useState([]);
+  const [transferRoomMode, setTransferRoomMode] = useState('auto');
+  const [transferTargetRoomId, setTransferTargetRoomId] = useState(null);
+  const [transferTargetHostelId, setTransferTargetHostelId] = useState(null);
+  const [transferAutoAllocateHostel, setTransferAutoAllocateHostel] = useState(true);
+  const [transferDepartmentRule, setTransferDepartmentRule] = useState('any');
+  const [transferFillStrategy, setTransferFillStrategy] = useState('fill_first');
+  const [transferRuleEnforcement, setTransferRuleEnforcement] = useState('prefer');
+  const [transferSubmitting, setTransferSubmitting] = useState(false);
+  const [transferRoomsLoading, setTransferRoomsLoading] = useState(false);
+  const [transferRoomsError, setTransferRoomsError] = useState('');
+  const transferLookup = useRef(0);
+  const staffMode = residentType === 'staff';
+  const viewingStaff = residentKind(selectedStudent) === 'staff';
+  const transferringStaff = residentKind(transferStudent) === 'staff';
+  const residentLabel = staffMode ? 'staff' : 'students';
 
   const fetchStudents = useCallback(async ({ background = false } = {}) => {
     if (!background) setLoading(true);
     try {
-      const response = await wardenAPI.getStudents();
+      // Staff residents have no enrollment; include them so they can be transferred too.
+      const response = await wardenAPI.getStudents({ include: 'staff' });
       const roster = response.data.data || [];
       setStudents(roster);
       return roster;
@@ -85,153 +150,288 @@ const ManageStudents = () => {
   useEffect(() => { fetchStudents(); }, [fetchStudents]);
 
   const fetchAcademicsStudents = async () => {
-    const token = academicsToken.trim().replace(/^Bearer\s+/i, '');
-    if (!token) { setAcademicsError('Enter your Academics authorization token first.'); return; }
     setAcademicsLoading(true);
     setAcademicsError('');
     setAcademicsStudents([]);
     setAcademicsSelected([]);
+    setGuardianOverrides({});
     setAcademicsFetchedAt(null);
     setAcademicsImportResult(null);
     setAcademicsPage(1);
     setAcademicsSearch('');
+    setAcademicsStatus('all');
     try {
-      const endpoint = import.meta.env.DEV
-        ? '/erp-api/institute_management_system/students'
-        : 'https://erp.nec.edu.in/institute_management_system/students';
-
-      const [response, batches] = await Promise.all([axios.get(endpoint, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        },
-        timeout: 20000
-      }), wardenAPI.getSessions()]);
-      if (response.data?.success === false) throw new Error(response.data.message || 'Academics could not return students.');
-      const data = Array.isArray(response.data) ? response.data : response.data?.data;
-      if (!Array.isArray(data)) throw new Error('Academics returned an unexpected response. Expected a list of students.');
-      setAcademicsBatches(batches.data.data || []);
-      
-      // Filter only hosteller students (checking student_type or studentType case-insensitively)
-      const hostellers = data.filter(student => {
-        const type = student.student_type || student.studentType || '';
-        return String(type).trim().toLowerCase() === 'hosteller';
-      });
-      
-      setAcademicsStudents(hostellers.map((student, index) => ({
-        ...student,
-        importKey: String(student.registerNumber || student.roll_number || `missing-roll-${index}`).trim(),
-        registerNumber: String(student.registerNumber || student.roll_number || '').trim(),
-        username: String(student.studentName || student.username || student.userName || student.name || '').trim(),
-        email: String(student.email || student.userMail || student.personal_email || '').trim(),
-        gender: student.gender || student.Gender || student.sex || student.student_gender,
-        date_of_birth: readStudentDob(student),
-        erp_batch_year: student.batch ?? student.erp_batch_year ?? null
-      })));
+      const { data } = await wardenAPI.getStudents({ source: 'ims' });
+      if (!Array.isArray(data?.data)) throw new Error('IMS did not return a student list.');
+      setAcademicsStudents(data.data.map(student => ({ ...student, importKey: student.id ?? student.roll_number })));
       setAcademicsFetchedAt(new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Calcutta' }));
     } catch (error) {
-      setAcademicsError(error.code === 'ECONNABORTED' ? 'The Academics request timed out after 20 seconds. Try again.' : error.response?.data?.message || error.message || 'Failed to fetch students.');
+      setAcademicsError(error.code === 'ECONNABORTED' ? 'The IMS request timed out. Try again.' : error.response?.data?.message || error.message || 'Failed to fetch students.');
     } finally {
       setAcademicsLoading(false);
     }
   };
 
-  const academicsCandidates = useMemo(() => {
-    const localByRoll = new Map(students.map(student => [String(student.roll_number || student.registerNumber || '').trim(), student]));
-    const scoped = academicsStudents.filter(student => {
-      if (user?.role === 'admin') return true;
-      const batch = studentBatch(student.erp_batch_year, academicsBatches, student.gender, student.college);
-      // The backend returns batches for the warden's current DB assignment.
-      return Boolean(batch);
+  const isStudentEligible = useCallback((student) => {
+    if (student.existing && guardianOverrides[student.importKey]?.length && (!student.blocked || waitingForTutor(student))) return true;
+    if (student.existing && !hasImsUpdate(student)) return false;
+    if (!student.blocked) return true;
+    return isAdmin && overrideTutorApproval && waitingForTutor(student);
+  }, [guardianOverrides, isAdmin, overrideTutorApproval]);
+  const getImsStatus = student => {
+    if (isStudentEligible(student)) return student.existing ? 'update' : 'ready';
+    if (student.existing && !hasImsUpdate(student) && (!student.blocked || waitingForTutor(student))) return 'existing';
+    return 'review';
+  };
+  const canSelectGuardianOverride = student => !academicsImporting &&
+    (!student.blocked || (waitingForTutor(student) && (student.existing || (isAdmin && overrideTutorApproval))));
+  const isGuardianOnlyUpdate = student => Boolean(guardianOverrides[student.importKey]?.length && student.existing &&
+    (!hasImsUpdate(student) || (waitingForTutor(student) && !(isAdmin && overrideTutorApproval))));
+  const selectGuardianOverride = (student, relativeId, checked) => {
+    const { importKey } = student;
+    const id = String(relativeId);
+    setGuardianOverrides(current => {
+      const ids = current[importKey] ?? [];
+      return { ...current, [importKey]: checked ? [...ids, id] : ids.filter(value => value !== id) };
     });
-    return scoped.map(student => {
-      const batch = studentBatch(student.erp_batch_year, academicsBatches, student.gender, student.college);
-      const existing = localByRoll.get(student.registerNumber);
-      let blocked = '';
-      if (String(student.college ?? 'nec').trim().toLowerCase() === 'lapc') blocked = 'LAPC students must be imported through Excel';
-      else if (String(existing?.college ?? 'nec').trim().toLowerCase() === 'lapc') blocked = 'Existing LAPC enrollment must be maintained through Excel';
-      else if (!student.registerNumber || !student.username) blocked = 'Name or roll number missing';
-      else if (!batch) blocked = 'Missing or unconfigured batch year and gender';
-      else if (existing && Number(existing.erp_batch_year) === Number(student.erp_batch_year) && Number(existing.hostel_id) === Number(batch.hostel_id) && Number(existing.session_id ?? existing.tbl_Enrollment?.[0]?.session_id) === Number(batch.id)) blocked = 'Already enrolled';
-      if (!blocked && !existing) {
-        try { normalizeStudentDob(student.date_of_birth); }
-        catch { blocked = 'Missing or invalid Date of Birth'; }
-      }
-      return { ...student, matchedBatch: batch, existing, blocked };
-    });
-  }, [academicsStudents, academicsBatches, students, user]);
-  const filteredAcademics = academicsCandidates.filter(student => `${student.username} ${student.registerNumber} ${student.erp_batch_year ?? ''}`.toLowerCase().includes(academicsSearch.trim().toLowerCase()));
-  const academicsEligibleKeys = filteredAcademics.filter(student => !student.blocked).map(student => student.importKey);
+    if (checked) setAcademicsSelected(current => current.includes(importKey) ? current : [...current, importKey]);
+  };
+  const newCount = academicsStudents.filter(student => getImsStatus(student) === 'ready').length;
+  const updateCount = academicsStudents.filter(student => getImsStatus(student) === 'update').length;
+  const existingCount = academicsStudents.filter(student => getImsStatus(student) === 'existing').length;
+  const readyCount = newCount + updateCount;
+  const reviewCount = academicsStudents.length - existingCount - readyCount;
+  const allUnchanged = existingCount > 0 && existingCount === academicsStudents.length;
+  const canOverride = isAdmin && academicsStudents.some(student => (!student.existing || hasImsUpdate(student)) && student.blocked === 'Waiting for tutor approval');
+  const hasGuardianOptions = academicsStudents.some(student => student.relatives?.some(relative =>
+    relative.canOverrideLogin && !relative.loginOverride && !relative.approved));
+  const filteredAcademics = academicsStudents.filter(student => {
+    const status = getImsStatus(student);
+    return (academicsStatus === 'all' || academicsStatus === status)
+      && [student.username, student.registerNumber, student.batch, student.erp_batch_year]
+        .filter(Boolean).join(' ').toLowerCase().includes(academicsSearch.trim().toLowerCase());
+  });
+  const academicsEligibleKeys = filteredAcademics.filter(isStudentEligible).map(student => student.importKey);
+  const selectedAcademicsStudents = academicsStudents.filter(student => academicsSelected.includes(student.importKey) && isStudentEligible(student));
+  const onlyUpdatesSelected = selectedAcademicsStudents.length
+    ? selectedAcademicsStudents.every(student => student.existing) : !newCount;
   const importAcademicsStudents = async () => {
-    const selected = academicsCandidates.filter(student => academicsSelected.includes(student.importKey) && !student.blocked);
-    if (!selected.length) return message.warning('Select students with a configured batch and hostel.');
+    if (!selectedAcademicsStudents.length || academicsImporting) return;
     setAcademicsImporting(true); setAcademicsError(''); setAcademicsImportResult(null);
+    const submissions = selectedAcademicsStudents.map(student => {
+      const selectedIds = guardianOverrides[student.importKey] ?? [];
+      const overrides = student.relatives?.filter(relative => selectedIds.includes(String(relative.id))) ?? [];
+      return { student, guardianOnly: isGuardianOnlyUpdate(student), overrides };
+    });
     try {
-      const response = await wardenAPI.bulkEnrollStudents({ import_source: 'api', students: selected.map(student => ({
-        userName: student.username,
-        roll_number: student.registerNumber,
-        date_of_birth: student.date_of_birth,
-        email: student.email || undefined,
-        erp_batch_year: Number(student.erp_batch_year),
-        gender: student.gender,
-        college: String(student.college || student.existing?.college || 'nec').toLowerCase() === 'lapc' ? 'lapc' : 'nec',
-        requires_bed: student.existing
-          ? Boolean(student.existing.requires_bed ?? student.existing.tbl_Enrollment?.[0]?.requires_bed)
-          : academicsRequiresBed
-      })) });
+      const response = await wardenAPI.bulkEnrollStudents({
+        import_source: 'ims',
+        override_tutor_approval: isAdmin && overrideTutorApproval,
+        ...(academicsAutoAllocate ? {
+          auto_allocate_room: true,
+          ...(academicsStudentOrder !== 'default' ? { student_order: academicsStudentOrder } : {}),
+          ...(academicsDepartmentOrder !== 'none' ? { department_order: academicsDepartmentOrder } : {}),
+          department_rule: academicsDepartmentRule,
+          fill_strategy: academicsFillStrategy,
+          rule_enforcement: academicsRuleEnforcement,
+        } : {}),
+        students: submissions.map(({ student, guardianOnly, overrides }) => ({
+          roll_number: student.roll_number,
+          session_id: student.session_id,
+          hostel_id: student.hostel_id,
+          requires_bed: academicsRequiresBed || academicsAutoAllocate,
+          ...(overrides.length > 0 && {
+            guardian_login_overrides: overrides.map(relative => ({ relation_id: String(relative.id), phone: relative.phone })),
+            ...(guardianOnly && { guardian_overrides_only: true }),
+          }),
+        }))
+      });
       if (response.data?.success === false) throw new Error(response.data.message || 'Import failed.');
-      setAcademicsImportResult(response.data.data || { successful: 0, skipped: 0, errors: [] });
+      const result = response.data.data || { successful: 0, skipped: 0, errors: [] };
+      setAcademicsImportResult(result);
       setAcademicsSelected([]);
+      const failedRolls = new Set(result.errors?.map(failure => failure.name));
+      const saved = submissions.filter(({ student }) => !failedRolls.has(student.roll_number));
+      if (saved.length === result.successful && saved.length) {
+        const savedByKey = new Map(saved.map(entry => [entry.student.importKey, entry]));
+        const appliedByRoll = new Map(result.guardianOverrides?.map(entry => [entry.roll_number, entry.relation_ids]));
+        setAcademicsStudents(prev => prev.map(student => {
+          const entry = savedByKey.get(student.importKey);
+          if (!entry) return student;
+          const applied = appliedByRoll.get(student.roll_number) ?? [];
+          const relatives = student.relatives?.map(relative => {
+            if (!entry.overrides.some(selected => selected.id === relative.id)) return relative;
+            return applied.includes(String(relative.id)) ? { ...relative, loginOverride: true } : { ...relative, approved: true };
+          });
+          return { ...student, relatives, ...(!entry.guardianOnly && {
+            existing: true, changes: [], oldName: student.username, blocked: null,
+          }) };
+        }));
+        setGuardianOverrides(current => Object.fromEntries(Object.entries(current).filter(([key]) => !saved.some(
+          ({ student }) => String(student.importKey) === key
+        ))));
+      }
       await fetchStudents({ background: true });
     } catch (error) { setAcademicsError(error.response?.data?.message || error.message || 'Unable to import students.'); }
     finally { setAcademicsImporting(false); }
   };
 
-  const filteredStudents = useMemo(() => {
+  const filteredResidents = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
     return students.filter(s => {
+      if (residentKind(s) !== residentType) return false;
       const name = (s.userName || s.username || '').toLowerCase();
       const roll = (s.roll_number || s.registerNumber || '').toLowerCase();
-      const course = (s.course || s.session || '').toLowerCase();
-      const query = searchTerm.toLowerCase();
-      return name.includes(query) || roll.includes(query) || course.includes(query);
+      const details = (staffMode ? [s.department, s.department_name] : [s.course, s.session, s.session_name])
+        .filter(Boolean).join(' ').toLowerCase();
+      return name.includes(query) || roll.includes(query) || details.includes(query);
     });
-  }, [students, searchTerm]);
+  }, [students, searchTerm, residentType, staffMode]);
+
+  const changeResidentType = type => {
+    setResidentType(type);
+    setSearchTerm('');
+    setCurrentPage(1);
+  };
 
   const handleViewDetails = (student) => {
     setSelectedStudent(student);
     setViewModalVisible(true);
   };
 
+  const openTransferModal = async (student) => {
+    const lookup = ++transferLookup.current;
+    setTransferStudent(student);
+    const type = residentKind(student);
+    setTransferTab('room');
+    setTransferRoomMode('auto');
+    setTransferTargetRoomId(null);
+    setTransferTargetHostelId(null);
+    setTransferAutoAllocateHostel(true);
+    setTransferRooms([]);
+    setTransferHostels([]);
+    setTransferRoomsError('');
+    setTransferRoomsLoading(true);
+    const [roomsRes, hostelsRes] = await Promise.allSettled([
+      wardenAPI.getAvailableRooms?.(),
+      type === 'student' ? wardenAPI.getHostels?.() : null,
+    ]);
+    if (lookup !== transferLookup.current) return;
+    if (roomsRes.status === 'fulfilled') {
+      setTransferRooms((roomsRes.value?.data?.data || []).map(room => ({
+        ...room,
+        spacesLeft: room.occupancy?.openSlotsByResident?.[type] ?? 0,
+      })).filter(room => room.spacesLeft > 0));
+    } else {
+      setTransferRoomsError(roomsRes.reason?.response?.data?.message || 'Unable to load available rooms.');
+    }
+    if (hostelsRes.status === 'fulfilled') {
+      const currentHostelId = Number(student.hostel_id || user?.hostel_id || user?.hostelId);
+      setTransferHostels((hostelsRes.value?.data?.data || []).filter(hostel => Number(hostel.id) !== currentHostelId));
+    }
+    setTransferRoomsLoading(false);
+  };
+
+  const submitStudentTransfer = async () => {
+    if (!transferStudent) return;
+    const studentId = transferStudent.userId ?? transferStudent.id;
+    setTransferSubmitting(true);
+    try {
+      if (transferTab === 'room') {
+        const res = await wardenAPI.transferStudentRoom(studentId, {
+          ...(transferRoomMode === 'manual' ? { target_room_id: transferTargetRoomId } : { auto_allocate: true }),
+          department_rule: transferDepartmentRule,
+          fill_strategy: transferFillStrategy,
+          rule_enforcement: transferRuleEnforcement,
+        });
+        message.success(res.data?.message || 'Room transfer completed.');
+      } else {
+        if (!transferTargetHostelId) {
+          message.warning('Select a destination hostel.');
+          setTransferSubmitting(false);
+          return;
+        }
+        const res = await wardenAPI.transferStudentHostel(studentId, {
+          target_hostel_id: transferTargetHostelId,
+          auto_allocate_room: transferAutoAllocateHostel,
+          department_rule: transferDepartmentRule,
+          fill_strategy: transferFillStrategy,
+          rule_enforcement: transferRuleEnforcement,
+        });
+        message.success(res.data?.message || 'Student transferred to destination hostel.');
+      }
+      setTransferStudent(null);
+      await fetchStudents({ background: true });
+    } catch (error) {
+      message.error(error.response?.data?.message || 'Unable to complete transfer.');
+    } finally {
+      setTransferSubmitting(false);
+    }
+  };
+
+  const removeFetchedStudent = (importKey) => {
+    setAcademicsStudents(prev => prev.filter(student => student.importKey !== importKey));
+    setAcademicsSelected(prev => prev.filter(key => key !== importKey));
+    setGuardianOverrides(current => {
+      const next = { ...current };
+      delete next[importKey];
+      return next;
+    });
+  };
+
   const columns = [
     {
-      title: 'Student Name',
+      title: staffMode ? 'Staff Name' : 'Student Name',
       key: 'identity',
+      width: 240,
       render: (_, r) => {
         const displayName = r.userName || r.username || 'Unnamed';
         const displayRoll = r.roll_number || r.registerNumber || 'Not Set';
         return (
           <div>
-              <Text strong>{displayName}</Text>
-              {r.resident_type === 'staff' && <Tag color="purple">Staff resident</Tag>}
-              <span className="warden-record-meta">
-                {r.resident_type === 'staff' ? 'Staff code' : 'Roll'}: {displayRoll}
-              </span>
+            <div><Text strong>{displayName}</Text></div>
+            <span className="warden-record-meta">
+              {r.resident_type === 'staff' ? 'Staff code' : 'Roll'}: {displayRoll}
+            </span>
           </div>
         );
       }
     },
+    ...(!staffMode ? [{
+      title: 'Course / Batch',
+      key: 'course',
+      width: 160,
+      ellipsis: true,
+      render: (_, r) => r.course || r.session_name || r.session || '—'
+    }] : []),
+    {
+      title: 'Department',
+      key: 'department',
+      width: 130,
+      ellipsis: true,
+      render: (_, r) => r.department || r.department_name || '—'
+    },
+    ...(!hostelName ? [{
+      title: 'Hostel',
+      key: 'hostel',
+      width: 180,
+      ellipsis: true,
+      render: (_, r) => r.hostel_name || r.Hostel?.name || '—'
+    }] : []),
     {
       title: 'Room Status',
       key: 'room',
+      width: 135,
       render: (_, r) => {
         const allotment = r.tbl_RoomAllotments?.find(a => a.is_active);
         const room = allotment?.HostelRoom || allotment?.tbl_HostelRoom;
         const roomNumber = room?.room_number || r.room_number;
         return roomNumber ? (
-          <Tag color="green" bordered={false} className="rounded-full px-3 font-bold text-[10px] uppercase">
+          <Tag color="success" variant="filled">
             Room {roomNumber}
           </Tag>
         ) : (
-          <Tag color="orange" bordered={false} className="rounded-full px-3 font-bold text-[10px] uppercase">
+          <Tag color="warning" variant="filled">
             Unassigned
           </Tag>
         );
@@ -240,75 +440,69 @@ const ManageStudents = () => {
     {
       title: 'Gender',
       key: 'gender',
+      width: 100,
       render: (_, r) => {
         const gender = (r.gender || r.Gender || r.sex || '').toUpperCase();
-        const isMale = gender === 'MALE' || gender === 'M';
-        const isFemale = gender === 'FEMALE' || gender === 'F';
-        return (
-          <Tag color={isMale ? 'blue' : isFemale ? 'magenta' : 'default'} className="rounded-full px-2.5 font-bold text-[10px]">
-            {gender || 'N/A'}
-          </Tag>
-        );
+        return gender === 'M' ? 'Male' : gender === 'F' ? 'Female' : gender || '—';
       }
-    },
-    {
-      title: 'Course / Batch',
-      key: 'course',
-      render: (_, r) => <Text className="text-slate-500 font-medium">{r.course || r.session || 'N/A'}</Text>
     },
     {
       title: 'Actions',
       key: 'action',
       align: 'right',
+      fixed: 'right',
+      width: 215,
       render: (_, r) => (
-        <Button onClick={() => handleViewDetails(r)}>
-          View Profile
-        </Button>
+        <Space size="small">
+          {typeof wardenAPI.transferStudentRoom === 'function' && (
+            <Button size="small" icon={<ArrowRightLeft size={14} />} onClick={() => openTransferModal(r)}>
+              Transfer
+            </Button>
+          )}
+          <Button size="small" onClick={() => handleViewDetails(r)}>
+            View Profile
+          </Button>
+        </Space>
       )
     }
   ];
 
-  if (loading) return <DirectorySkeleton />;
+  const emptyRoster = searchTerm.trim()
+    ? `No ${residentLabel} match your search.`
+    : staffMode ? 'No staff residents in this hostel.' : 'No students are enrolled in this roster.';
+  const directory = (
+    <section className="workspace-data-panel warden-table-panel" aria-label={staffMode ? 'Staff register' : 'Student register'}>
+      <WorkspaceToolbar className="workspace-data-toolbar">
+        <Input aria-label={`Search ${residentLabel}`} className="workspace-search" prefix={<Search size={16} aria-hidden="true" />}
+          placeholder={staffMode ? 'Search name, staff code or department' : 'Search name, roll number or batch'}
+          value={searchTerm} onChange={event => { setSearchTerm(event.target.value); setCurrentPage(1); }} allowClear />
+        <div className="workspace-toolbar-actions">
+          <Button icon={<RefreshCw size={16} />} onClick={fetchStudents} loading={loading}>Refresh</Button>
+          {!staffMode && <Button type="primary" onClick={() => setAcademicsModalVisible(true)}>Fetch from IMS</Button>}
+        </div>
+      </WorkspaceToolbar>
+      <Table
+        scroll={{ x: hostelName ? 765 : 945 }} dataSource={filteredResidents} loading={loading}
+        columns={columns} rowKey="id"
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyRoster} /> }}
+        pagination={{ ...wardenListPagination(7, residentLabel), current: currentPage, onChange: setCurrentPage }}
+      />
+    </section>
+  );
 
   return (
     <ConfigProvider>
       <div className="module-page warden-page">
-        <WorkspaceContextHeader title="Student Register" headingAs="h1"
-          description={hostelName ? `Browse and manage residents in ${hostelName}.` : 'Browse and manage hostel residents.'}
-          actions={<>
-            <Button icon={<RefreshCw size={16} />} onClick={fetchStudents}>Refresh</Button>
-            <Button type="primary" onClick={() => setAcademicsModalVisible(true)}>Fetch from Academics</Button>
-          </>} />
+        <WorkspaceContextHeader title="Manage Residents" headingAs="h1" scope={hostelName} />
 
-        <section className="warden-panel warden-table-panel" aria-label="Student register">
-          <WorkspaceToolbar className="warden-table-toolbar">
-            <Input aria-label="Search students" className="workspace-search" prefix={<Search size={16} aria-hidden="true" />}
-              placeholder="Search by name or roll number" value={searchTerm} onChange={event => { setSearchTerm(event.target.value); setCurrentPage(1); }} allowClear />
-            <span className="warden-count">{filteredStudents.length} students</span>
-          </WorkspaceToolbar>
-          {filteredStudents.length > 0 ? (
-            <Table 
-              scroll={{ x: 820 }} dataSource={filteredStudents}
-              columns={columns} 
-              rowKey="id" 
-              pagination={{
-                ...wardenListPagination(7, 'students'), current: currentPage,
-                onChange: p => setCurrentPage(p),
-              }}
-            />
-          ) : (
-            <div className="py-10">
-              <Empty 
-                image={<div className="bg-slate-50 p-8 rounded-full inline-block mb-4"><Inbox size={64} className="text-slate-200" /></div>}
-                description={<Text className="text-slate-400 block">No students found matching your search</Text>}
-              />
-            </div>
-          )}
-        </section>
+        <Tabs activeKey={residentType} onChange={changeResidentType} items={[
+          { key: 'student', label: 'Students', children: !staffMode ? directory : null },
+          { key: 'staff', label: 'Staff', children: staffMode ? directory : null },
+        ]} />
 
         {/* Student Profile Modal */}
         <Modal
-          title={<div className="flex items-center gap-2 text-blue-600"><UserCircle size={20}/> Student Profile</div>}
+          title={<div className="flex items-center gap-2 text-blue-600"><UserCircle size={20}/> {viewingStaff ? 'Staff Profile' : 'Student Profile'}</div>}
           open={viewModalVisible}
           onCancel={() => setViewModalVisible(false)}
           footer={
@@ -320,17 +514,26 @@ const ManageStudents = () => {
               Close Profile
             </Button>
           }
-          width="min(1160px, 92vw)"
+          width={viewingStaff ? 620 : 'min(1160px, 92vw)'}
           className="warden-student-profile-modal rounded-surface"
           centered
         >
-          {viewModalVisible && selectedStudent && <StudentProfileContent key={selectedStudent.userId ?? selectedStudent.id}
-            student={selectedStudent} hostelName={hostelName} />}
+          {viewModalVisible && selectedStudent && (viewingStaff ? (
+            <Descriptions bordered size="small" column={1} items={[
+              { key: 'name', label: 'Name', children: selectedStudent.userName || selectedStudent.username },
+              { key: 'code', label: 'Staff code', children: selectedStudent.roll_number || selectedStudent.registerNumber },
+              { key: 'department', label: 'Department', children: selectedStudent.department || selectedStudent.department_name },
+              { key: 'email', label: 'Email', children: selectedStudent.userMail || selectedStudent.email },
+              { key: 'hostel', label: 'Hostel', children: selectedStudent.hostel_name || selectedStudent.Hostel?.name || hostelName },
+              { key: 'room', label: 'Room', children: selectedStudent.room_number || 'Unassigned' },
+            ].filter(item => item.children)} />
+          ) : <StudentProfileContent key={selectedStudent.userId ?? selectedStudent.id}
+            student={selectedStudent} hostelName={hostelName} />)}
         </Modal>
 
-        {/* Academics API Connection Testing Modal */}
         <Modal
-          title={<div className="flex items-center gap-2 text-emerald-600"><Server size={20}/> Fetch and Import Students</div>}
+          title="IMS student import"
+          className="warden-ims-modal"
           open={academicsModalVisible}
           onCancel={() => { if (!academicsLoading && !academicsImporting) setAcademicsModalVisible(false); }}
           footer={[
@@ -339,41 +542,37 @@ const ManageStudents = () => {
             </Button>,
             <Button 
               key="fetch" 
-              type="primary" 
+              type={readyCount ? 'default' : 'primary'}
+              icon={<Download size={15} />}
               loading={academicsLoading} 
               disabled={academicsImporting}
               onClick={fetchAcademicsStudents} 
-              className="rounded-control bg-emerald-600 hover:bg-emerald-700"
             >
-              Fetch Students
+              {academicsFetchedAt ? 'Fetch Again' : 'Fetch Students'}
             </Button>,
-            <Button key="import" type="primary" loading={academicsImporting} disabled={academicsLoading || !academicsSelected.length} onClick={() => Modal.confirm({
-              title: `Import ${academicsSelected.length} selected students?`,
-              content: 'Students will be saved to the hostel assigned to their ERP batch year and gender. Existing login passwords are preserved.',
-              okText: 'Import Students', onOk: importAcademicsStudents
-            })}>Import Selected Students ({academicsSelected.length})</Button>
+            readyCount > 0 && <Button key="import" type="primary" loading={academicsImporting} disabled={academicsLoading || !selectedAcademicsStudents.length} onClick={() => Modal.confirm({
+              title: onlyUpdatesSelected ? 'Import the selected updates?' : 'Import the selected students?',
+              content: <>
+                <div>{onlyUpdatesSelected
+                  ? 'Apply the selected changes to the hostel records.'
+                  : 'New students will be enrolled in their assigned hostel. Any selected updates will be applied to the existing records.'}</div>
+                {selectedAcademicsStudents.some(student => guardianOverrides[student.importKey]?.length) &&
+                  <div>Selected guardians will be allowed to sign in with their registered mobile number and the student’s date of birth.</div>}
+              </>,
+              okText: onlyUpdatesSelected ? 'Import Updates' : 'Import Students', onOk: importAcademicsStudents
+            })}>{onlyUpdatesSelected ? 'Import Selected Updates' : 'Import Selected Students'} ({selectedAcademicsStudents.length})</Button>
           ]}
-          width={1100}
+          width="min(1100px, 94vw)"
           closable={!academicsLoading && !academicsImporting}
           mask={{ closable: !academicsLoading && !academicsImporting }}
         >
-          <div className="space-y-4 my-4">
-            <Text type="secondary">
-              Fetch students to preview their batch and hostel, then select and import them into this system.
-            </Text>
-            
-            <div>
-              <Text strong className="block mb-2">Authorization Token (JWT Bearer Token):</Text>
-              <Input.Password
-                aria-label="Academics authorization token"
-                disabled={academicsLoading || academicsImporting}
-                value={academicsToken}
-                onChange={e => setAcademicsToken(e.target.value)}
-                placeholder="Paste Warden / SuperAdmin JWT Token..."
-                className="rounded-control font-mono text-xs"
-              />
-            </div>
-
+          <div className="warden-ims-body">
+            {!academicsFetchedAt && !academicsLoading && !academicsError && (
+              <div className="warden-empty warden-ims-empty">
+                <Database size={28} aria-hidden="true" />
+                <p>Fetch the IMS roster to see new students and their assigned hostels.</p>
+              </div>
+            )}
             {academicsError && (
               <Alert 
                 title="Student fetch or import needs attention"
@@ -384,92 +583,269 @@ const ManageStudents = () => {
               />
             )}
 
-            {academicsLoading && <Alert type="info" showIcon title="Fetching students from Academics…" description="The request may take up to 20 seconds." />}
-            {academicsFetchedAt && !academicsLoading && <Alert type={academicsStudents.length ? 'success' : 'warning'} showIcon title={`Fetched ${academicsCandidates.length} matching hosteller students at ${academicsFetchedAt}. Select students and click Import Selected Students to save them.`} />}
-            {academicsImportResult && <Alert showIcon type={academicsImportResult.errors?.length ? 'warning' : 'success'} title={`Imported ${academicsImportResult.successful || 0} students; ${academicsImportResult.skipped || 0} skipped; ${academicsImportResult.errors?.length || 0} failed.`} description={academicsImportResult.errors?.map((failure, index) => <div key={index}>{failure.name}: {failure.error}</div>)} />}
+            {academicsLoading && <Alert type="info" showIcon closable={false} title="Fetching students from IMS…" />}
+            {academicsFetchedAt && !academicsStudents.length && (
+              <Alert type="info" showIcon closable={false} title="No IMS students to show." />
+            )}
+            {allUnchanged && (
+              <Alert type="success" showIcon title="All fetched students are up to date."
+                description="No new students or updates to import." />
+            )}
+            {reviewCount > 0 && !readyCount && (
+              <Alert type="warning" showIcon title="No students are ready to import."
+                description="Check the status column for items that need review." />
+            )}
+            {academicsImportResult && (
+              <Alert showIcon type={academicsImportResult.errors?.length ? 'warning' : 'success'}
+                title={`Imported ${academicsImportResult.successful || 0} · Skipped ${academicsImportResult.skipped || 0} · Failed ${academicsImportResult.errors?.length || 0}`}
+                description={<>
+                  {academicsImportResult.roomsAllocated > 0 && <div>Rooms allotted: {academicsImportResult.roomsAllocated}</div>}
+                  {academicsImportResult.errors?.map((failure, index) => <div key={index}>{failure.name}: {failure.error}</div>)}
+                </>} />
+            )}
 
             {academicsStudents.length > 0 && (
-              <div className="space-y-4">
-                <Space wrap>
-                  <Input aria-label="Search Academics students" allowClear placeholder="Search name, roll number or batch year" value={academicsSearch} disabled={academicsImporting} onChange={event => { setAcademicsSearch(event.target.value); setAcademicsPage(1); setAcademicsSelected([]); }} />
-                  <Button disabled={academicsLoading || academicsImporting || !academicsEligibleKeys.length} onClick={() => setAcademicsSelected(academicsEligibleKeys)}>Select all matching eligible students ({academicsEligibleKeys.length})</Button>
-                  <Button disabled={academicsImporting || !academicsSelected.length} onClick={() => setAcademicsSelected([])}>Clear selection</Button>
-                  <Checkbox checked={academicsRequiresBed} disabled={academicsImporting} onChange={event => setAcademicsRequiresBed(event.target.checked)}>New students require a bed</Checkbox>
-                </Space>
-                
-                <Table
-                  dataSource={filteredAcademics}
-                  rowKey="importKey"
-                  loading={academicsLoading || academicsImporting}
-                  scroll={{ x: 1250 }}
-                  pagination={{ current: academicsPage, pageSize: academicsPageSize, showSizeChanger: true, pageSizeOptions: [5, 10, 20, 50, 100], onChange: (page, size) => { setAcademicsPage(size === academicsPageSize ? page : 1); setAcademicsPageSize(size); }, showTotal: total => `${total} students` }}
-                  rowSelection={{ selectedRowKeys: academicsSelected, onChange: setAcademicsSelected, preserveSelectedRowKeys: true,
-                    columnTitle: <Checkbox aria-label="Select all eligible Academics students" checked={academicsEligibleKeys.length > 0 && academicsEligibleKeys.every(key => academicsSelected.includes(key))} indeterminate={academicsSelected.length > 0 && !academicsEligibleKeys.every(key => academicsSelected.includes(key))} disabled={academicsLoading || academicsImporting || !academicsEligibleKeys.length} onChange={event => setAcademicsSelected(event.target.checked ? academicsEligibleKeys : [])} />,
-                    getCheckboxProps: student => ({ disabled: academicsLoading || academicsImporting || Boolean(student.blocked) }) }}
-                  columns={[
-                    { title: 'ERP Batch Year', dataIndex: 'erp_batch_year', width: 120 },
-                    { title: 'Batch', key: 'batch', width: 140, render: (_, student) => student.matchedBatch?.name || 'Unconfigured' },
-                    { title: 'Assigned Hostel', key: 'hostel', width: 170, render: (_, student) => student.matchedBatch?.hostel_name || 'Unassigned' },
-                    { title: 'Import Status', key: 'importStatus', width: 210, render: (_, student) => <Tag color={student.blocked ? 'orange' : 'green'}>{student.blocked || (student.existing ? 'Update enrollment' : 'Ready to import')}</Tag> },
-                    {
-                      title: 'Register No',
-                      dataIndex: 'registerNumber',
-                      key: 'registerNumber',
-                    },
-                    {
-                      title: 'Name',
-                      dataIndex: 'username',
-                      key: 'username',
-                    },
-                    {
-                      title: 'Email',
-                      dataIndex: 'email',
-                      key: 'email',
-                    },
-                    {
-                      title: 'Gender',
-                      dataIndex: 'gender',
-                      key: 'gender',
-                      render: (_, record) => {
-                        const g = record.gender || record.Gender || record.sex || record.student_gender || 'N/A';
-                        const isMale = String(g).toUpperCase().startsWith('M');
-                        const isFemale = String(g).toUpperCase().startsWith('F');
-                        return (
-                          <Tag color={isMale ? 'blue' : isFemale ? 'magenta' : 'default'} className="font-bold">
-                            {g}
-                          </Tag>
-                        );
+              <>
+                <dl className="warden-ims-summary" aria-label={`IMS results fetched at ${academicsFetchedAt}`}>
+                  {[
+                    ['Fetched', academicsStudents.length],
+                    ['New students', newCount],
+                    ['Updates available', updateCount],
+                    ['Up to date', existingCount],
+                    ['Needs review', reviewCount],
+                  ].map(([label, count]) => (
+                    <div key={label}><dt>{label}</dt><dd>{count}</dd></div>
+                  ))}
+                </dl>
+                {(newCount > 0 || canOverride || hasGuardianOptions) && (
+                  <div className="warden-ims-options">
+                    <strong>Import options</strong>
+                    <Space wrap>
+                      {newCount > 0 && <>
+                        <Checkbox checked={academicsRequiresBed} disabled={academicsImporting} onChange={event => setAcademicsRequiresBed(event.target.checked)}>New students require a bed</Checkbox>
+                        <Checkbox checked={academicsAutoAllocate} disabled={academicsImporting} onChange={event => setAcademicsAutoAllocate(event.target.checked)}>Auto-allocate rooms</Checkbox>
+                      </>}
+                      {canOverride && (
+                        <Checkbox
+                          checked={overrideTutorApproval}
+                          disabled={academicsImporting}
+                          onChange={event => {
+                            const checked = event.target.checked;
+                            setOverrideTutorApproval(checked);
+                            if (!checked) {
+                              setAcademicsSelected(prev => prev.filter(key => {
+                                const match = academicsStudents.find(s => s.importKey === key);
+                                return match && (!match.blocked || (match.existing && guardianOverrides[key]?.length));
+                              }));
+                            }
+                          }}
+                        >
+                          Override teacher approval
+                        </Checkbox>
+                      )}
+                    </Space>
+                    {hasGuardianOptions && <Text type="secondary">Expand a student row to select a guardian sign-in override.</Text>}
+                    {newCount > 0 && academicsAutoAllocate && (
+                      <div className="warden-transfer-rules">
+                        <div className="warden-transfer-field"><Text>Student allocation order</Text><Select aria-label="Student allocation order" value={academicsStudentOrder} onChange={setAcademicsStudentOrder} options={STUDENT_ORDER_OPTIONS} disabled={academicsImporting} /></div>
+                        <div className="warden-transfer-field">
+                          <Text>Department order</Text>
+                          <Select aria-label="Department order" value={academicsDepartmentOrder} onChange={setAcademicsDepartmentOrder}
+                            options={DEPARTMENT_ORDER_OPTIONS} disabled={academicsImporting} />
+                        </div>
+                        <div className="warden-transfer-field"><Text>Department rule</Text><Select aria-label="Department rule" value={academicsDepartmentRule} onChange={setAcademicsDepartmentRule} options={DEPARTMENT_RULE_OPTIONS} disabled={academicsImporting} /></div>
+                        <div className="warden-transfer-field"><Text>Fill strategy</Text><Select aria-label="Fill strategy" value={academicsFillStrategy} onChange={setAcademicsFillStrategy} options={FILL_STRATEGY_OPTIONS} disabled={academicsImporting} /></div>
+                        <div className="warden-transfer-field"><Text>Rule enforcement</Text><Select aria-label="Rule enforcement" value={academicsRuleEnforcement} onChange={setAcademicsRuleEnforcement} options={RULE_ENFORCEMENT_OPTIONS} disabled={academicsImporting} /></div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <section className="workspace-data-panel warden-table-panel warden-ims-results" aria-label="IMS student results">
+                  <div className="workspace-data-toolbar warden-ims-toolbar">
+                    <Input aria-label="Search IMS students" className="workspace-search" prefix={<Search size={16} aria-hidden="true" />} allowClear placeholder="Search name, roll number or batch" value={academicsSearch} disabled={academicsImporting} onChange={event => { setAcademicsSearch(event.target.value); setAcademicsPage(1); }} />
+                    <Select aria-label="Filter IMS students by status" className="warden-ims-status-filter"
+                      value={academicsStatus} popupMatchSelectWidth={208}
+                      disabled={academicsImporting}
+                      onChange={value => { setAcademicsStatus(value); setAcademicsPage(1); }}
+                      options={[
+                        { value: 'all', label: 'All statuses' }, { value: 'ready', label: 'New students' },
+                        { value: 'update', label: 'Updates available' }, { value: 'existing', label: 'Up to date' },
+                        { value: 'review', label: 'Needs review' },
+                      ]}
+                    />
+                  </div>
+                  {(readyCount > 0 || canOverride || selectedAcademicsStudents.length > 0) && (
+                    <div className="workspace-data-toolbar warden-ims-selection">
+                      {(readyCount > 0 || canOverride) && <Button disabled={academicsImporting || !academicsEligibleKeys.length} onClick={() => setAcademicsSelected(academicsEligibleKeys)}>Select all matching eligible students ({academicsEligibleKeys.length})</Button>}
+                      {selectedAcademicsStudents.length > 0 && <Button disabled={academicsImporting} onClick={() => {
+                        setAcademicsSelected([]);
+                        setGuardianOverrides({});
+                      }}>Clear selection</Button>}
+                    </div>
+                  )}
+                  <Table
+                    dataSource={filteredAcademics}
+                    rowKey="importKey"
+                    size="small"
+                    loading={academicsLoading || academicsImporting}
+                    tableLayout="fixed"
+                    scroll={{ x: 800 }}
+                    locale={{ emptyText: 'No students match your filters.' }}
+                    expandable={{ columnWidth: 42, expandedRowRender: student => <ImsStudentDetails
+                      student={student} overrideIds={guardianOverrides[student.importKey] ?? []}
+                      canSelectOverride={canSelectGuardianOverride(student)} onSelectOverride={selectGuardianOverride} /> }}
+                    pagination={{ current: Math.min(academicsPage, Math.max(1, Math.ceil(filteredAcademics.length / academicsPageSize))), pageSize: academicsPageSize, showSizeChanger: true, pageSizeOptions: [5, 10, 20, 50, 100], onChange: (page, size) => { setAcademicsPage(size === academicsPageSize ? page : 1); setAcademicsPageSize(size); }, showTotal: total => `${total} students` }}
+                    rowSelection={readyCount > 0 ? { columnWidth: 40, selectedRowKeys: academicsSelected, onChange: setAcademicsSelected, preserveSelectedRowKeys: true, hideSelectAll: true,
+                      getCheckboxProps: student => ({ disabled: academicsLoading || academicsImporting || !isStudentEligible(student), 'aria-label': `Select ${student.username}` }) } : undefined}
+                    columns={[
+                      {
+                        title: 'Student',
+                        key: 'student',
+                        render: (_, student) => <><Text strong>{student.username}</Text><span className="warden-record-meta">{student.registerNumber}</span></>,
+                      },
+                      {
+                        title: 'Batch',
+                        key: 'batch',
+                        width: 110,
+                        render: (_, student) => <>{student.batch || 'Unconfigured'}{student.erp_batch_year && <span className="warden-record-meta">{student.erp_batch_year}</span>}</>,
+                      },
+                      {
+                        title: 'Assigned Hostel',
+                        key: 'hostel',
+                        width: 155,
+                        render: (_, student) => student.assigned_hostel || 'Unassigned'
+                      },
+                      {
+                        title: 'Import Status',
+                        key: 'importStatus',
+                        width: 184,
+                        render: (_, student) => {
+                          const status = getImsStatus(student);
+                          if (status === 'existing') return <Tag>Up to date</Tag>;
+                          if (status === 'review') return <Tag color="orange">{student.blocked}</Tag>;
+                          if (isGuardianOnlyUpdate(student)) return <Tag color="blue">Parent sign-in update</Tag>;
+                          const label = status === 'update' ? 'Update available' : 'Ready to import';
+                          return <>
+                            <Tag color={status === 'update' ? 'blue' : 'green'}>{label}{student.blocked && ' (override)'}</Tag>
+                            {student.changes?.length > 0 && <span className="warden-record-meta">{student.changes.join(' · ')}</span>}
+                            {Boolean(guardianOverrides[student.importKey]?.length) && <span className="warden-record-meta">Parent sign-in override selected</span>}
+                          </>;
+                        }
+                      },
+                      {
+                        title: 'Action',
+                        key: 'action',
+                        align: 'right',
+                        width: 85,
+                        render: (_, student) => (
+                          <Button
+                            type="text"
+                            size="small"
+                            disabled={academicsLoading || academicsImporting}
+                            onClick={() => removeFetchedStudent(student.importKey)}
+                          >
+                            Remove
+                          </Button>
+                        )
                       }
-                    },
-                    {
-                      title: 'Course',
-                      dataIndex: 'course',
-                      key: 'course',
-                    },
-                    {
-                      title: 'Type (Raw Data Check)',
-                      key: 'rawType',
-                      render: (_, record) => {
-                        const rawType = record.student_type || record.studentType || 'Not sent by API';
-                        return (
-                          <Tag color={rawType === 'Hosteller' ? 'green' : 'orange'}>
-                            {rawType}
-                          </Tag>
-                        );
-                      }
-                    }
-                  ]}
-                />
+                    ]}
+                  />
 
-                <div className="bg-slate-50 p-4 rounded-surface border border-slate-100 max-h-60 overflow-y-auto">
-                  <Text strong className="block mb-2 text-xs text-slate-500 uppercase tracking-wider">Raw First Student Record JSON (To verify properties):</Text>
-                  <pre className="text-xs text-slate-600 bg-white p-3 rounded-control border border-slate-200">
-                    {JSON.stringify(academicsStudents[0], null, 2)}
-                  </pre>
-                </div>
-              </div>
+                </section>
+              </>
             )}
           </div>
+        </Modal>
+
+        <Modal
+          title={`Transfer ${transferringStaff ? 'Staff Member' : 'Student'} · ${transferStudent?.userName || transferStudent?.username || ''}`}
+          open={Boolean(transferStudent)}
+          onCancel={() => !transferSubmitting && setTransferStudent(null)}
+          onOk={submitStudentTransfer}
+          okText="Confirm Transfer"
+          confirmLoading={transferSubmitting}
+          okButtonProps={{
+            disabled: transferTab === 'room'
+              ? (transferRoomMode === 'manual' && !transferTargetRoomId)
+              : !transferTargetHostelId
+          }}
+        >
+          <Tabs
+            activeKey={transferTab}
+            onChange={setTransferTab}
+            items={[
+              {
+                key: 'room',
+                label: 'Change Room (Same Hostel)',
+                children: (
+                  <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                    <Text type="secondary">
+                      Current room: <strong>{transferStudent?.room_number ? `Room ${transferStudent.room_number}` : 'Unassigned'}</strong>
+                      {transferStudent?.department ? ` · Dept: ${transferStudent.department}` : ''}
+                    </Text>
+                    <Select
+                      aria-label="Room selection mode"
+                      style={{ width: '100%' }}
+                      value={transferRoomMode}
+                      onChange={setTransferRoomMode}
+                      options={[
+                        { value: 'auto', label: 'Automatically select best available room (by rules)' },
+                        { value: 'manual', label: 'Select specific target room manually' },
+                      ]}
+                    />
+                    {transferRoomMode === 'manual' ? (
+                      <Select
+                        aria-label="Select target room"
+                        style={{ width: '100%' }}
+                        placeholder="Select target room"
+                        value={transferTargetRoomId}
+                        onChange={setTransferTargetRoomId}
+                        loading={transferRoomsLoading}
+                        disabled={transferRoomsLoading || Boolean(transferRoomsError)}
+                        notFoundContent="No eligible rooms with free beds"
+                        options={transferRooms.map(r => ({
+                          value: r.id,
+                          label: `Room ${r.room_number} (${r.RoomType?.name || 'Room'} · ${r.spacesLeft} bed(s) left)`,
+                        }))}
+                      />
+                    ) : (
+                      <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                        <Select style={{ width: '100%' }} value={transferDepartmentRule} onChange={setTransferDepartmentRule} options={DEPARTMENT_RULE_OPTIONS} />
+                        <Select style={{ width: '100%' }} value={transferFillStrategy} onChange={setTransferFillStrategy} options={FILL_STRATEGY_OPTIONS} />
+                        <Select style={{ width: '100%' }} value={transferRuleEnforcement} onChange={setTransferRuleEnforcement} options={RULE_ENFORCEMENT_OPTIONS} />
+                      </Space>
+                    )}
+                    {transferRoomMode === 'manual' && transferRoomsError && <Alert type="error" showIcon title={transferRoomsError} />}
+                  </Space>
+                )
+              },
+              ...(transferringStaff ? [] : [{
+                key: 'hostel',
+                label: 'Transfer Hostel',
+                children: (
+                  <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                    <Select
+                      style={{ width: '100%' }}
+                      placeholder="Choose destination hostel"
+                      value={transferTargetHostelId}
+                      onChange={setTransferTargetHostelId}
+                      options={transferHostels.map(h => ({ value: h.id, label: h.name }))}
+                    />
+                    <Checkbox checked={transferAutoAllocateHostel} onChange={e => setTransferAutoAllocateHostel(e.target.checked)}>
+                      Automatically assign a room in destination hostel
+                    </Checkbox>
+                    {transferAutoAllocateHostel && (
+                      <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                        <Select style={{ width: '100%' }} value={transferDepartmentRule} onChange={setTransferDepartmentRule} options={DEPARTMENT_RULE_OPTIONS} />
+                        <Select style={{ width: '100%' }} value={transferFillStrategy} onChange={setTransferFillStrategy} options={FILL_STRATEGY_OPTIONS} />
+                        <Select style={{ width: '100%' }} value={transferRuleEnforcement} onChange={setTransferRuleEnforcement} options={RULE_ENFORCEMENT_OPTIONS} />
+                      </Space>
+                    )}
+                  </Space>
+                )
+              }])
+            ]}
+          />
         </Modal>
       </div>
     </ConfigProvider>

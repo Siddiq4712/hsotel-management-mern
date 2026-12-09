@@ -6,16 +6,97 @@
 }
 
 .warden-profile-column { display: grid; align-content: start; gap: 16px; min-width: 0; }
-.warden-profile-chart { height: clamp(160px, 32dvh, 256px); }
-.warden-profile-identity { display: flex; align-items: center; gap: 16px; padding: 22px; background: #edf3ff; border: 1px solid #d9e5ff; border-radius: var(--ui-radius-surface); color: #17263c; }
-.warden-profile-identity .ant-avatar { flex-shrink: 0; background: #dce8ff; color: #2455c8; }
-.warden-profile-identity h3 { margin: 0; font-size: 24px; font-weight: 650; overflow-wrap: anywhere; }
-.warden-profile-identity p { margin: 4px 0 0; color: #526681; }
+.warden-profile-chart { height: clamp(160px, 32dvh, 256px); position: relative; }
+.warden-profile-identity {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 26px 28px;
+  background: #155dfc;
+  border: 1px solid #155dfc;
+  border-radius: var(--ui-radius-surface);
+  color: #ffffff;
+}
+.warden-profile-identity::after {
+  content: '';
+  position: absolute;
+  right: -18px;
+  bottom: -48px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  pointer-events: none;
+}
+.warden-profile-identity > * { position: relative; z-index: 1; }
+.warden-profile-identity .ant-avatar {
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 14px;
+  color: #ffffff;
+}
+.warden-profile-identity h3 { margin: 0; font-size: 24px; font-weight: 650; line-height: 1.25; color: #ffffff; overflow-wrap: anywhere; }
+.warden-profile-identity p { margin: 4px 0 0; color: rgba(255, 255, 255, 0.85); font-weight: 500; letter-spacing: 0.02em; }
 .warden-profile-facts, .warden-profile-roommates { margin: 12px 0 0; padding: 0; }
 .warden-profile-facts > div, .warden-profile-roommates > li { display: flex; justify-content: space-between; gap: 12px; padding-block: 7px; border-bottom: 1px solid #eef2f7; }
 .warden-profile-facts dt, .warden-profile-roommates span { color: #526681; }
+.warden-profile-facts dt { flex-shrink: 0; }
 .warden-profile-facts dd { margin: 0; text-align: end; overflow-wrap: anywhere; min-width: 0; }
 .warden-profile-facts > div:last-child, .warden-profile-roommates > li:last-child { border-bottom: 0; }
+.warden-family-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.warden-family-card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e1e9f4;
+  border-radius: var(--ui-radius-control);
+  background: #f8fafd;
+}
+.warden-family-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 12px; }
+.warden-family-person { flex: 1 1 132px; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.warden-family-icon {
+  display: grid;
+  flex: 0 0 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: var(--ui-radius-control);
+  background: #eaf1ff;
+  color: #2454bc;
+}
+.warden-family-person strong, .warden-family-relationship { display: block; overflow-wrap: anywhere; }
+.warden-family-person strong { color: #17263c; font-weight: 650; }
+.warden-family-relationship { color: #526681; font-size: 12px; }
+.warden-family .warden-family-status {
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-end: 0;
+  padding: 2px 8px;
+  border-radius: var(--ui-radius-tag, 999px);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: normal;
+}
+.warden-family .warden-family-status-approved { background: #e6f6ee; color: #176144; border-color: #d4eadf; }
+.warden-family .warden-family-status-override { background: #eaf1ff; color: #244eaa; border-color: #dbe6fb; }
+.warden-family .warden-family-status-pending { background: #fff4d9; color: #805014; border-color: #f5e5bd; }
+.warden-family-contact { display: flex; flex-wrap: wrap; gap: 6px 14px; color: #405675; font-size: 13px; }
+.warden-family-contact > span { display: flex; align-items: baseline; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.warden-family-contact svg { flex: none; align-self: flex-start; margin-top: 2px; color: #526681; }
+.warden-family-contact > span > span { min-width: 0; }
+.warden-family-actions { display: flex; justify-content: flex-end; padding-top: 9px; border-top: 1px solid #e1e9f4; }
+.warden-family-actions .ant-btn { max-width: 100%; min-height: 32px; height: auto; white-space: normal; text-align: center; }
+.warden-family-error { margin: 10px 0 0; color: #9d2424; }
 .warden-profile-status { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .warden-profile-activity { margin-top: 10px; border-top: 1px solid #eef2f7; padding-top: 9px; }
 .warden-profile-activity summary { cursor: pointer; }
@@ -25,7 +106,11 @@
   .warden-student-profile-modal .ant-modal-container { display: flex; flex-direction: column; height: min(88dvh, 850px); }
   .warden-student-profile-modal :is(.ant-modal-header, .ant-modal-footer) { flex-shrink: 0; }
   .warden-student-profile-modal .ant-modal-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-  .warden-student-profile-modal .warden-profile-grid { flex: 1; min-height: 0; }
+  .warden-student-profile-modal .warden-profile-grid { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .warden-profile-column:first-child { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; min-height: 0; }
+  .warden-profile-column:first-child > .warden-panel { display: flex; flex-direction: column; min-height: 0; }
+  .warden-profile-column:first-child .warden-profile-chart { flex: 1; min-height: 180px; height: auto; }
+  .warden-profile-column:first-child > .warden-panel .ant-empty { margin: auto; }
   .warden-profile-details { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; padding-inline-end: 6px; }
 }
 

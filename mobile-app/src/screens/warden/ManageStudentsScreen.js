@@ -6,10 +6,11 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, ActivityIndicator, Modal, ScrollView } from 'react-native';
+import { Alert, View, FlatList, TouchableOpacity, ActivityIndicator, Modal, ScrollView } from 'react-native';
 
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
+import ImsProfileDetails from '../../components/common/ImsProfileDetails';
 import { User, Search, ChevronRight } from 'lucide-react-native';
 
 const ManageStudentsScreen = () => {
@@ -19,10 +20,50 @@ const ManageStudentsScreen = () => {
   const [enrollmentYear, setEnrollmentYear] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const [ims, setIms] = useState(null);
+  const [savingGuardian, setSavingGuardian] = useState(null);
 
   useEffect(() => {
     fetchStudents();
   }, []);
+
+  const selectedId = selectedStudent?.userId ?? selectedStudent?.id;
+  useEffect(() => {
+    if (!modalVisible || selectedId == null) return;
+    const request = new AbortController();
+    wardenAPI.getStudentProfileRecords(selectedId, request.signal)
+      .then(({ data }) => { if (!request.signal.aborted) setIms(data.data?.ims ?? null); })
+      .catch(() => { if (!request.signal.aborted) setIms(null); });
+    return () => request.abort();
+  }, [modalVisible, selectedId]);
+
+  const updateGuardian = async relative => {
+    setSavingGuardian(relative.id);
+    try {
+      const { data } = await wardenAPI.setGuardianLoginOverride(selectedId, relative.id, {
+        enabled: !relative.loginOverride, phone: relative.phone,
+      });
+      setIms(profile => ({ ...profile, relatives: profile.relatives.map(contact => contact.id === relative.id
+        ? { ...contact, loginOverride: data.data.loginOverride, canOverrideLogin: !contact.approved || data.data.loginOverride }
+        : contact
+      ) }));
+    } catch (error) {
+      Alert.alert('Could not update parent sign-in', error.response?.data?.message || 'Please try again.');
+    } finally {
+      setSavingGuardian(null);
+    }
+  };
+
+  const confirmGuardianUpdate = relative => Alert.alert(
+    relative.loginOverride ? 'Remove the parent sign-in override?' : 'Allow parent sign-in for this mobile number?',
+    relative.phone,
+    [{ text: 'Cancel', style: 'cancel' }, {
+      text: relative.loginOverride ? 'Remove override' : 'Allow sign-in',
+      onPress: () => updateGuardian(relative),
+    }]
+  );
+
+  const closeProfile = () => { if (savingGuardian === null) setModalVisible(false); };
 
   const fetchStudents = async (yearOverride) => {
     setLoading(true);
@@ -57,6 +98,7 @@ const ManageStudentsScreen = () => {
     return (
       <TouchableOpacity
         onPress={() => {
+          setIms(null);
           setSelectedStudent(item);
           setModalVisible(true);
         }}
@@ -173,11 +215,11 @@ const ManageStudentsScreen = () => {
         )}
       </View>
 
-      <Modal visible={modalVisible} animationType="slide">
+      <Modal visible={modalVisible} animationType="slide" onRequestClose={closeProfile}>
         <View className="flex-1 bg-white">
           <View className="p-4 border-b flex-row justify-between">
             <Text className="text-xl font-bold">Student Details</Text>
-            <TouchableOpacity onPress={() => setModalVisible(false)}>
+            <TouchableOpacity onPress={closeProfile} disabled={savingGuardian !== null}>
               <Text className="text-gray-500">Close</Text>
             </TouchableOpacity>
           </View>
@@ -191,20 +233,29 @@ const ManageStudentsScreen = () => {
                 <Text className="text-gray-500 mb-4">
                   Roll: {selectedStudent.roll_number || 'N/A'}
                 </Text>
-                <Text className="text-gray-500 mb-4">
+                <Text className="text-gray-500 mb-2">
                   Enrollment Year: {selectedStudent.enrollment_year || 'N/A'}
+                </Text>
+                <Text className="text-gray-500 mb-4">
+                  Department: {selectedStudent.department || 'N/A'}
                 </Text>
 
                 <Text className="font-bold mb-2">Room Assignment</Text>
                 {getRoomInfo(selectedStudent) ? (
-                  <Text className="text-green-600">
+                  <Text className="text-green-600 mb-4">
                     Room {getRoomInfo(selectedStudent).roomNumber}
                   </Text>
                 ) : (
-                  <Text className="text-orange-600">Not Assigned</Text>
+                  <Text className="text-orange-600 mb-4">Not Assigned</Text>
                 )}
               </>
             )}
+            <ImsProfileDetails ims={ims} renderGuardianAction={relative => (
+              <Button variant="secondary" permissionAction="edit" disabled={savingGuardian !== null}
+                loading={savingGuardian === relative.id} onPress={() => confirmGuardianUpdate(relative)}>
+                {relative.loginOverride ? 'Remove override' : 'Override for parent sign-in'}
+              </Button>
+            )} />
           </ScrollView>
         </View>
       </Modal>

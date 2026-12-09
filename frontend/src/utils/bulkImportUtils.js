@@ -23,7 +23,8 @@ const REQUIRED_STUDENT_IMPORT_COLUMNS = [
     aliases: ['batch', 'batch year', 'batch_year', 'erp_batch_year', 'admission year', 'admission_year']
   },
   { key: 'gender', label: 'Gender', aliases: ['gender', 'sex', 'student gender', 'student_gender'] },
-  { key: 'room_number', label: 'Room Number', aliases: ['room number', 'room_number', 'room no', 'room'], optional: true }
+  { key: 'room_number', label: 'Room Number', aliases: ['room number', 'room_number', 'room no', 'room'], optional: true },
+  { key: 'department', label: 'Department', aliases: ['department', 'dept', 'department name', 'department_name', 'branch'], optional: true }
 ];
 
 const REQUIRED_ITEM_IMPORT_COLUMNS = [
@@ -223,6 +224,7 @@ export const mapExcelRowToStudent = (row = {}, headers = []) => {
     roll_number: normalizedRollNumber,
     email: normalizedEmail,
     room_number: String(getHeaderValue(row, REQUIRED_STUDENT_IMPORT_COLUMNS[5].aliases) ?? '').trim(),
+    department: String(getHeaderValue(row, REQUIRED_STUDENT_IMPORT_COLUMNS[6].aliases) ?? '').trim(),
     erp_batch_year: /^\d{4}$/.test(String(batchValue ?? '').trim()) ? Number(batchValue) : null,
     gender: String(getHeaderValue(row, REQUIRED_STUDENT_IMPORT_COLUMNS[4].aliases) ?? '').trim().toLowerCase(),
     requires_bed: Boolean(String(getHeaderValue(row, REQUIRED_STUDENT_IMPORT_COLUMNS[5].aliases) ?? '').trim())
@@ -329,9 +331,9 @@ const createWorkbookWithSheet = (data, sheetName = 'Sheet1') => {
 
 export const downloadStudentBulkImportTemplate = (fileName = 'student-bulk-import-template.xlsx') => {
   const worksheetData = [
-    ['Student Name', 'Roll Number', 'Admission Year', 'Gender', 'Room Number', 'Email'],
-    ['Example Student A', '24104001', 2024, 'Male', '', ''],
-    ['Example Student B', '24104002', 2024, 'Female', '', '']
+    ['Student Name', 'Roll Number', 'Admission Year', 'Gender', 'Department', 'Room Number', 'Email'],
+    ['Example Student A', '24104001', 2024, 'Male', 'CSE', '', ''],
+    ['Example Student B', '24104002', 2024, 'Female', 'ECE', '', '']
   ];
 
   const workbook = createWorkbookWithSheet(worksheetData, 'Students');

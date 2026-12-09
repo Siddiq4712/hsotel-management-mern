@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConfigProvider, message, Modal } from 'antd';
 import * as XLSX from 'xlsx';
 import { wardenAPI } from '../../services/api';
@@ -8,7 +8,7 @@ import EnrollStudent from './EnrollStudent';
 
 vi.setConfig({ testTimeout: 60000 });
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: { role: 'warden', hostel: { name: 'Hostel I' } } }) }));
-vi.mock('../../services/api', () => ({ wardenAPI: { getSessions: vi.fn(), bulkEnrollStudents: vi.fn() } }));
+vi.mock('../../services/api', () => ({ wardenAPI: { getSessions: vi.fn(), enrollStudent: vi.fn(), bulkEnrollStudents: vi.fn() } }));
 beforeAll(() => {
   window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -23,6 +23,26 @@ beforeEach(() => {
   vi.spyOn(Modal, 'success').mockImplementation(() => ({ destroy() {} }));
 });
 afterEach(() => { cleanup(); message.destroy(); Modal.destroyAll(); vi.restoreAllMocks(); });
+
+it('enrolls a staff resident without batch fields from the Staff tab', async () => {
+  wardenAPI.enrollStudent.mockResolvedValue({ data: { success: true, message: 'Staff resident enrolled successfully.' } });
+  await act(async () => { render(<ConfigProvider theme={{ token: { motion: false } }}><EnrollStudent /></ConfigProvider>); });
+  expect(screen.getByRole('heading', { name: 'Enroll Resident' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Staff' }));
+  expect(screen.queryByRole('tab', { name: 'Single Student Entry' })).not.toBeInTheDocument();
+  for (const [label, value] of [
+    ['Full name', 'Staff Example'], ['Staff code', 'STAFF24'], ['Email', 'staff@example.test'],
+    ['Department', 'Facilities'], ['Temporary password', 'Temporary123'], ['Confirm password', 'Temporary123'],
+  ]) {
+    fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
+  }
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enroll Staff Resident' })); });
+  expect(wardenAPI.enrollStudent).toHaveBeenCalledExactlyOnceWith({
+    userName: 'Staff Example', roll_number: 'STAFF24', email: 'staff@example.test', department: 'Facilities',
+    password: 'Temporary123', confirm_password: 'Temporary123', resident_type: 'staff',
+  });
+  expect(screen.getByText('Staff resident enrolled successfully.')).toBeInTheDocument();
+}, 120000);
 
 it.each([['nec', false], ['nec', true], ['lapc', false]])('imports %s Excel with the entered password and refreshes stale batches (stale: %s)', async (college, stale) => {
   if (stale) wardenAPI.getSessions.mockResolvedValueOnce({ data: { data: [] } });
