@@ -16,7 +16,7 @@
 .room-directory .room-directory-create.ant-btn:not(:disabled) { border-color: #c5d6ff; color: #2455c8; }
 .room-directory .room-directory-create.ant-btn:not(:disabled):hover { background: #eff4ff; border-color: #a5bdf8; }
 .room-directory-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 14px 12px; }
-.room-directory-filters label { display: block; margin-bottom: 6px; color: #526681; font-size: 12px; }
+.room-directory-filters > div > label { display: block; margin-bottom: 6px; color: #526681; font-size: 12px; }
 .room-directory-filters :is(.ant-select, .ant-input-number) { width: 100%; }
 .room-directory-filters :is(.ant-input-prefix, .ant-input::placeholder, .ant-input-number-input::placeholder) { color: #637693; }
 .room-directory :is(.room-directory-filters, .room-directory-heading, .room-directory-selection) .ant-btn,
