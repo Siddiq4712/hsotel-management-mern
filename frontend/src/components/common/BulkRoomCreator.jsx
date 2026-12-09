@@ -3,13 +3,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Tag, message } from 'antd';
 import { adminAPI, wardenAPI } from '../../services/api';
 import { ChevronLeft, ChevronRight, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { filterRooms, roomHasOccupants } from '../../utils/roomDirectory';
+import { availabilityOptions, categoryOptions, filterRooms, occupancyOptions, roomHasOccupants } from '../../utils/roomDirectory';
+import { usePermissions } from '../../context/PermissionContext';
 import { useScopeForm, useWorkspaceScope } from './WorkspaceScope';
+import SelectionOptions from './SelectionOptions';
+import RoomCategoryBar from './RoomCategoryBar';
+import RoomAvailabilityModal, { RoomStatusBadges } from './RoomAvailabilityModal';
 import './RoomDirectory.css';
 
 function RoomOccupancy({ room }) {
-  const used = Number(room.occupancy_count) || 0;
-  const capacity = Number(room.RoomType?.capacity) || 0;
+  const used = Number(room.occupancy?.occupied ?? room.occupancy_count) || 0;
+  const capacity = Number(room.occupancy?.capacity ?? room.RoomType?.capacity) || 0;
   const full = capacity > 0 && used >= capacity;
   const segments = Math.min(capacity, 8);
   const filled = capacity ? Math.ceil(used * segments / capacity) : 0;
@@ -36,6 +40,11 @@ const roomPagination = {
 
 export default function BulkRoomCreator({ isAdmin = false, onCreated, showRooms = false, triggerType = 'primary' }) {
   const api = isAdmin ? adminAPI : wardenAPI;
+  const { can } = usePermissions();
+  const canEditRooms = isAdmin || can('warden-rooms', 'edit');
+  const canEditCategory = canEditRooms && typeof api.setRoomCategories === 'function';
+  const canChangeAvailability = canEditRooms && typeof api.setRoomAvailability === 'function';
+  const canDeleteRooms = isAdmin || can('warden-rooms', 'delete');
   const [form] = Form.useForm();
   const hostelId = Form.useWatch('hostel_id', form);
   const [open, setOpen] = useState(false);
@@ -52,6 +61,7 @@ export default function BulkRoomCreator({ isAdmin = false, onCreated, showRooms 
   const [roomsLoading, setRoomsLoading] = useState(showRooms);
   const [roomListError, setRoomListError] = useState('');
   const [roomPage, setRoomPage] = useState(1);
+  const [availabilityRoom, setAvailabilityRoom] = useState(null);
   const revision = useRef(0);
   const scope = useWorkspaceScope();
   const scopedHostel = isAdmin && scope?.kind === 'hostel' ? scope.id : undefined;
@@ -61,6 +71,8 @@ export default function BulkRoomCreator({ isAdmin = false, onCreated, showRooms 
   const errorText = error => error.response?.data?.message || error.message || 'Unable to complete this action.';
   const visibleRooms = filterRooms(rooms, filters);
   const deletableRooms = visibleRooms.filter(room => !roomHasOccupants(room) && (!isAdmin || Boolean(deletionHostel)));
+  const selectedDeletableIds = deletableRooms.filter(room => selected.includes(room.id)).map(room => room.id);
+  const selectableRooms = canEditCategory ? visibleRooms : deletableRooms;
   const updateFilters = values => { setFilters(previous => ({ ...previous, ...values })); setSelected([]); setRoomPage(1); };
   const clearFilters = () => { setFilters({}); setSelected([]); setRoomPage(1); };
 
@@ -79,7 +91,7 @@ export default function BulkRoomCreator({ isAdmin = false, onCreated, showRooms 
     }
   };
   const confirmDelete = ids => {
-    const targets = visibleRooms.filter(room => ids.includes(room.id));
+    const targets = deletableRooms.filter(room => ids.includes(room.id));
     if (!targets.length) return;
     Modal.confirm({
       title: `Delete ${targets.length} room${targets.length === 1 ? '' : 's'}?`,
@@ -168,11 +180,23 @@ export default function BulkRoomCreator({ isAdmin = false, onCreated, showRooms 
   };
   const roomColumns = [
     { title: 'Hostel', key: 'hostel', render: (_, room) => room.Hostel?.name || scope?.name || '—' },
-    { title: 'Room Number', dataIndex: 'room_number', render: number => <strong className="room-directory-number">{number}</strong> },
+    { title: 'Room Number', dataIndex: 'room_number', render: (number, room) => <Space wrap size="small">
+      <strong className="room-directory-number">{number}</strong><RoomStatusBadges room={room} />
+    </Space> },
     { title: 'Floor', dataIndex: 'floor' },
     { title: 'Room Type', render: (_, room) => room.RoomType?.name },
     { title: 'Occupancy', key: 'occupancy', render: (_, room) => <RoomOccupancy room={room} /> },
-    { title: 'Actions', key: 'actions', align: 'right', render: (_, room) => <Button permissionAction="delete" danger type="text" icon={<Trash2 size={14} />} disabled={deleting || roomHasOccupants(room) || (isAdmin && !deletionHostel)} onClick={() => confirmDelete([room.id])}>Delete</Button> }
+    { title: 'Actions', key: 'actions', align: 'right', render: (_, room) => {
+      const availabilityAction = room.availability === 'unavailable' ? 'Mark available' : 'Mark unavailable';
+      return <Space size="small" wrap>
+        {canChangeAvailability && <Button size="small" aria-label={`${availabilityAction}: room ${room.room_number}`}
+          disabled={deleting || roomsLoading || Boolean(roomListError)} onClick={() => setAvailabilityRoom(room)}>
+          {availabilityAction}
+        </Button>}
+        <Button permissionAction="delete" danger type="text" icon={<Trash2 size={14} />}
+          disabled={deleting || roomHasOccupants(room) || (isAdmin && !deletionHostel)} onClick={() => confirmDelete([room.id])}>Delete</Button>
+      </Space>;
+    } },
   ];
 
   return (
@@ -202,8 +226,19 @@ export default function BulkRoomCreator({ isAdmin = false, onCreated, showRooms 
               <Select id="directory-type" aria-label="Filter room type" allowClear placeholder="All room types" value={filters.type} disabled={deleting} onChange={value => updateFilters({ type: value })}
                 options={[...new Map(rooms.map(room => [room.room_type_id, { value: room.room_type_id, label: room.RoomType?.name || String(room.room_type_id) }])).values()]} />
             </div>
-            <div><label htmlFor="directory-occupancy">Occupancy</label>
-              <Select id="directory-occupancy" aria-label="Filter occupancy" allowClear placeholder="All occupancy" value={filters.occupancy} disabled={deleting} onChange={value => updateFilters({ occupancy: value })} options={[{ value: 'empty', label: 'Empty' }, { value: 'occupied', label: 'Occupied' }]} />
+            <div><label id="directory-category-label">Category</label>
+              <SelectionOptions name="directory-category" aria-labelledby="directory-category-label" value={filters.category ?? 'all'}
+                disabled={deleting} options={categoryOptions}
+                onChange={value => updateFilters({ category: value === 'all' ? undefined : value })} />
+            </div>
+            <div><label id="directory-availability-label">Availability</label>
+              <SelectionOptions name="directory-availability" aria-labelledby="directory-availability-label" value={filters.availability ?? 'all'}
+                disabled={deleting} options={availabilityOptions}
+                onChange={value => updateFilters({ availability: value === 'all' ? undefined : value })} />
+            </div>
+            <div><label id="directory-occupancy-label">Occupancy</label>
+              <SelectionOptions name="directory-occupancy" aria-labelledby="directory-occupancy-label" value={filters.occupancy ?? 'all'}
+                disabled={deleting} onChange={value => updateFilters({ occupancy: value === 'all' ? undefined : value })} options={occupancyOptions} />
             </div>
             <div><label htmlFor="directory-from">Room number from</label>
               <InputNumber id="directory-from" placeholder="Number..." min={0} precision={0} value={filters.from} disabled={deleting} onChange={value => updateFilters({ from: value })} />
@@ -215,17 +250,26 @@ export default function BulkRoomCreator({ isAdmin = false, onCreated, showRooms 
           </div>
         </div>
         <div className="room-directory-selection">
-          <Button permissionAction="delete" disabled={roomsLoading || deleting || !deletableRooms.length || deletableRooms.length > 500} onClick={() => setSelected(deletableRooms.map(room => room.id))}>Select Filtered Rooms</Button>
-          <Button permissionAction="delete" danger icon={<Trash2 size={14} />} loading={deleting} disabled={!selected.length || selected.length > 500 || deleting} onClick={() => confirmDelete(selected)}>Delete Selected ({selected.length})</Button>
+          <Button disabled={(!canEditCategory && !canDeleteRooms) || roomsLoading || deleting || !selectableRooms.length || selectableRooms.length > 500}
+            onClick={() => setSelected(selectableRooms.map(room => room.id))}>Select Filtered Rooms</Button>
+          <Button permissionAction="delete" danger icon={<Trash2 size={14} />} loading={deleting}
+            disabled={!selectedDeletableIds.length || selectedDeletableIds.length > 500 || deleting}
+            onClick={() => confirmDelete(selectedDeletableIds)}>Delete Selected ({selectedDeletableIds.length})</Button>
           <span role="status">{selected.length} {selected.length === 1 ? 'room' : 'rooms'} selected</span>
         </div>
         {roomListError && <div className="room-directory-controls"><Alert type="error" showIcon title={roomListError}
           action={<Button onClick={() => refreshRooms().catch(() => {})}>Retry</Button>} /></div>}
+        {canEditCategory && <RoomCategoryBar selectedRooms={visibleRooms.filter(room => selected.includes(room.id))}
+          setRoomCategories={api.setRoomCategories} onClear={() => setSelected([])} onChanged={refreshRooms} />}
         <Table size="middle" rowKey="id" loading={roomsLoading} columns={roomColumns} dataSource={visibleRooms}
           locale={{ emptyText: roomListError ? 'Room directory unavailable.' : rooms.length ? 'No rooms match these filters.' : 'No rooms yet.' }}
-          rowSelection={{ columnWidth: 52, selectedRowKeys: selected, onChange: keys => setSelected(keys), getCheckboxProps: room => ({ disabled: deleting || roomHasOccupants(room) || (isAdmin && !deletionHostel) }) }}
+          rowSelection={{ columnWidth: 52, selectedRowKeys: selected, onChange: keys => setSelected(keys),
+            getCheckboxProps: room => ({ disabled: deleting || (!canEditCategory && (!canDeleteRooms || roomHasOccupants(room) || (isAdmin && !deletionHostel))) }) }}
           pagination={{ ...roomPagination, current: roomPage, onChange: setRoomPage }} scroll={{ x: 750 }} />
       </section> : <Button type={triggerType} icon={<Plus size={17} />} onClick={start}>Bulk Create Rooms</Button>}
+      {showRooms && canChangeAvailability && availabilityRoom && <RoomAvailabilityModal open
+        room={availabilityRoom} setAvailability={api.setRoomAvailability}
+        onClose={() => setAvailabilityRoom(null)} onChanged={() => refreshRooms().catch(() => {})} />}
       <Modal title="Bulk Create Rooms" open={open} width={900} maskClosable={!busy} closable={!busy}
         onCancel={() => { if (!busy) { revision.current++; setOpen(false); } }}
         footer={<Space>

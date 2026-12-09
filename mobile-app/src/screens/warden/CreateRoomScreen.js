@@ -5,7 +5,8 @@ import Screen from '../../components/common/Screen';
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import React, { useState, useEffect } from 'react';
-import { View, ScrollView, TouchableOpacity, Alert, FlatList } from 'react-native';
+import { View, ScrollView, TouchableOpacity, FlatList } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
 import { Building2, DoorRight, Layers, Save } from 'lucide-react-native';
@@ -39,16 +40,16 @@ const CreateRoomScreen = () => {
         setGrid(layoutUtils.generateGridShape({ buildingType: data.building_type, ...roomsPerSide, uOpenSide: data.open_side, lOrientation: data.orientation }));
       }
     } catch (error) {
-      Alert.alert('Error', 'Failed to load layout');
+      AppAlert.alert('Error', 'Failed to load layout');
     }
   };
 
   const saveLayout = async () => {
     try {
       await wardenAPI.saveLayout({ floors, building_type: buildingType, ...roomsPerSide });
-      Alert.alert('Success', 'Layout saved');
+      AppAlert.alert('Success', 'Layout saved');
     } catch (error) {
-      Alert.alert('Error', error.message);
+      AppAlert.alert('Error', error.message);
     }
   };
 

@@ -79,3 +79,5 @@
   .allotment-student-grid { grid-template-columns: minmax(0, 1fr); }
   .allotment-capacity, .allotment-capacity dl { gap: 12px; }
 }
+
+.allotment-staff-tag { margin-left: 6px; }

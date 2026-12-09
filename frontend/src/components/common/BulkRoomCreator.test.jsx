@@ -1,14 +1,17 @@
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { message, Modal } from 'antd';
+import { App, ConfigProvider, message, Modal } from 'antd';
 import { adminAPI, wardenAPI } from '../../services/api';
 import BulkRoomCreator from './BulkRoomCreator';
 vi.setConfig({ testTimeout: 60000 });
 
 vi.mock('../../services/api', () => ({
   adminAPI: { getHostels: vi.fn(), getRoomTypes: vi.fn(), previewBulkRooms: vi.fn(), createBulkRooms: vi.fn(), deleteBulkRooms: vi.fn(), getRooms: vi.fn() },
-  wardenAPI: { getRoomTypes: vi.fn(), previewBulkRooms: vi.fn(), createBulkRooms: vi.fn(), deleteBulkRooms: vi.fn(), getRooms: vi.fn() }
+  wardenAPI: {
+    getRoomTypes: vi.fn(), previewBulkRooms: vi.fn(), createBulkRooms: vi.fn(), deleteBulkRooms: vi.fn(), getRooms: vi.fn(),
+    setRoomCategories: vi.fn(), setRoomAvailability: vi.fn(),
+  }
 }));
 vi.mock('antd', async importOriginal => {
   const actual = await importOriginal();
@@ -110,6 +113,88 @@ it('deletes only selected filtered empty rooms after confirmation and clears hid
   expect(screen.queryByText('S1')).toBeNull();
   expect(screen.getByText('S2')).toBeInTheDocument();
 });
+
+it('filters the directory by floor, category, and availability before bulk marking rooms as staff', async () => {
+  const room = { floor: 0, room_category: 'student', availability: 'available', occupancy_count: 0 };
+  wardenAPI.getRooms.mockResolvedValue({ data: { data: [
+    { ...room, id: 1, room_number: 'A01' },
+    { ...room, id: 2, room_number: 'A02', floor: 1 },
+    { ...room, id: 3, room_number: 'A03', room_category: 'staff' },
+    { ...room, id: 4, room_number: 'A04', availability: 'unavailable' },
+  ] } });
+  wardenAPI.setRoomCategories.mockResolvedValue({ data: { data: {} } });
+  render(<App><BulkRoomCreator showRooms /></App>);
+  await screen.findByText('A01');
+  fireEvent.change(screen.getByLabelText('Filter floor'), { target: { value: '0' } });
+  const category = within(screen.getByRole('radiogroup', { name: 'Category' }));
+  const availability = within(screen.getByRole('radiogroup', { name: 'Availability' }));
+  expect(category.getByRole('radio', { name: 'All' })).toBeChecked();
+  expect(availability.getByRole('radio', { name: 'All' })).toBeChecked();
+  fireEvent.click(category.getByRole('radio', { name: 'Student' }));
+  fireEvent.click(availability.getByRole('radio', { name: 'Available' }));
+  expect(screen.queryByText('A02')).not.toBeInTheDocument();
+  expect(screen.queryByText('A03')).not.toBeInTheDocument();
+  expect(screen.queryByText('A04')).not.toBeInTheDocument();
+  fireEvent.click(availability.getByRole('radio', { name: 'All' }));
+  expect(screen.getByText('A04')).toBeInTheDocument();
+  fireEvent.click(availability.getByRole('radio', { name: 'Available' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Select Filtered Rooms' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Mark as staff rooms' }));
+  await waitFor(() => expect(wardenAPI.setRoomCategories).toHaveBeenCalledExactlyOnceWith({ room_ids: [1], room_category: 'staff' }));
+  await waitFor(() => expect(wardenAPI.getRooms).toHaveBeenCalledTimes(2));
+});
+
+it('marks a room unavailable from the directory and restores it after refreshing', async () => {
+  let room = { id: 10, floor: 0, room_number: 'S10', availability: 'available', occupancy_count: 1 };
+  let movePreviews = 0;
+  wardenAPI.getRooms.mockImplementation(async () => ({ data: { data: [room] } }));
+  wardenAPI.setRoomAvailability.mockImplementation(async (_, change) => {
+    const occupants = [{ student_id: 20, userName: 'Room Resident' }, { student_id: 21, userName: 'Second Resident' }];
+    if (change.dry_run) {
+      const split = change.occupant_handling === 'move' && ++movePreviews > 1;
+      const moves = change.occupant_handling === 'move'
+        ? occupants.map((person, index) => ({
+            ...person, ...(split && index === 1 ? { room_id: 12, room_number: 'S12', floor: 1 }
+              : { room_id: 11, room_number: 'S11', floor: 0 }),
+          })) : [];
+      return { data: { data: { occupants, moves, unplaced: [] } } };
+    }
+    room = { ...room, availability: change.availability, unavailable_reason: change.reason };
+    return { data: { data: { room } } };
+  });
+  await act(async () => {
+    render(<ConfigProvider theme={{ token: { motion: false } }}><App><BulkRoomCreator showRooms /></App></ConfigProvider>);
+  });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mark unavailable: room S10' })); });
+  const unavailableDialog = within(screen.getByRole('dialog', { name: 'Mark room S10 unavailable' }));
+  expect(unavailableDialog.getByText('Room Resident')).toBeInTheDocument();
+  await act(async () => { fireEvent.click(unavailableDialog.getByRole('radio', { name: /Move them now/ })); });
+  const preview = within(unavailableDialog.getByRole('region', { name: 'Move preview' }));
+  expect(preview.getByText('Room S10')).toBeInTheDocument();
+  const groundFloor = within(preview.getByRole('region', { name: 'Destination Room S11' }));
+  expect(groundFloor.getByText('Ground Floor (0)')).toBeInTheDocument();
+  expect(groundFloor.getByText('Room Resident')).toBeInTheDocument();
+  expect(groundFloor.getByText('Second Resident')).toBeInTheDocument();
+  fireEvent.click(unavailableDialog.getByRole('radio', { name: /Keep them in the room/ }));
+  await act(async () => { fireEvent.click(unavailableDialog.getByRole('radio', { name: /Move them now/ })); });
+  const splitPreview = within(unavailableDialog.getByRole('region', { name: 'Move preview' }));
+  expect(within(splitPreview.getByRole('region', { name: 'Destination Room S11' })).getByText('Room Resident')).toBeInTheDocument();
+  const upperFloor = within(splitPreview.getByRole('region', { name: 'Destination Room S12' }));
+  expect(upperFloor.getByText('Floor 1')).toBeInTheDocument();
+  expect(upperFloor.getByText('Second Resident')).toBeInTheDocument();
+  fireEvent.change(unavailableDialog.getByRole('textbox', { name: 'Reason' }), { target: { value: 'Plumbing issue' } });
+  fireEvent.click(unavailableDialog.getByRole('radio', { name: /Keep them in the room/ }));
+  await act(async () => { fireEvent.click(unavailableDialog.getByRole('button', { name: 'Mark unavailable' })); });
+  expect(wardenAPI.setRoomAvailability).toHaveBeenCalledWith(10, {
+    availability: 'unavailable', reason: 'Plumbing issue', occupant_handling: 'keep',
+  });
+  expect(screen.getByText('Unavailable · Plumbing issue')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark available: room S10' }));
+  const availableDialog = within(await screen.findByRole('dialog', { name: 'Make room S10 available' }));
+  await act(async () => { fireEvent.click(availableDialog.getByRole('button', { name: 'Mark available' })); });
+  expect(wardenAPI.setRoomAvailability).toHaveBeenCalledWith(10, { availability: 'available' });
+  expect(screen.getByRole('button', { name: 'Mark unavailable: room S10' })).toBeEnabled();
+}, 120000);
 
 it('shows room occupancy and paginates four rooms at a time', async () => {
   const rooms = Array.from({ length: 5 }, (_, index) => ({
