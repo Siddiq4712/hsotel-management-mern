@@ -9,7 +9,7 @@ import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
 
 const CREATE_ROLE = 'create-role';
-const requiresHostel = (role) => ['warden', 'mess'].includes(normalizeRole(role));
+const requiresHostel = (role) => ['warden', 'mess', 'staff'].includes(normalizeRole(role));
 const errorMessage = (error, fallback) => error.response?.data?.message || error.message?.replace(/^API Error:\s*/, '') || fallback;
 
 function RoleSelect({ value, onChange, options, onCreateRole, ...props }) {
@@ -46,13 +46,20 @@ function AccountFields({ roles, hostels, account, lockRole, onCreateRole }) {
         </Form.Item>
       </Col>
       <Col xs={24} sm={12}>
-        <Form.Item name="email" label="Email address" rules={[{ required: true, type: 'email', message: 'Enter a valid email address' }]}>
+        <Form.Item name="email" label="Email address" rules={[{ required: !isStudent || Boolean(account?.userMail), type: 'email', message: 'Enter a valid email address' }]}>
           <Input prefix={<Mail size={16} aria-hidden="true" />} />
         </Form.Item>
       </Col>
       {!account && (
         <Col xs={24} sm={12}>
           <Form.Item name="password" label="Password" rules={[{ required: true, min: 6, message: 'Enter at least 6 characters' }]}>
+            <Input.Password prefix={<Lock size={16} aria-hidden="true" />} autoComplete="new-password" />
+          </Form.Item>
+        </Col>
+      )}
+      {isStudent && (
+        <Col xs={24} sm={12}>
+          <Form.Item name="password" label="Temporary password" rules={[{ min: 8, message: 'Enter at least 8 characters' }]}>
             <Input.Password prefix={<Lock size={16} aria-hidden="true" />} autoComplete="new-password" />
           </Form.Item>
         </Col>

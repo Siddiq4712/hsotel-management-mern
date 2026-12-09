@@ -146,7 +146,7 @@ const ManageFacilities = () => {
         </div>
       )}
 
-      <div className="bg-white shadow-md rounded-control overflow-hidden">
+      <div className="workspace-data-panel">
         <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
           <div className="flex items-center">
             <Wifi className="text-gray-400 mr-2" size={20} />
@@ -187,7 +187,7 @@ const ManageFacilities = () => {
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {facilities.map((facility) => (
-                  <tr key={facility.id} className="hover:bg-gray-50">
+                  <tr key={facility.id}>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="flex items-center">
                         <Wifi className="text-blue-600 mr-2" size={16} />

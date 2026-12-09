@@ -1,0 +1,25 @@
+.selection-options.ant-radio-group {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.selection-options.ant-radio-group .ant-radio-button-wrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: auto;
+  min-height: 36px;
+  min-width: 0;
+  padding-block: 6px;
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 540px) {
+  .selection-options.ant-radio-group .ant-radio-button-wrapper {
+    padding-inline: 8px;
+  }
+}

@@ -11,7 +11,7 @@ export default function WorkspaceContextHeader({ title, description, scope, back
     <div className="workspace-context-heading">
       <div>
         <Heading>{title}</Heading>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       {(scope || actions) && <div className="workspace-context-actions">
         {scope && <span className="workspace-context-scope"><Building size={15} aria-hidden="true" />{scope}</span>}

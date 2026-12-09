@@ -284,19 +284,19 @@ export const INTENTS = [
   },
   {
     intent: "STUDENT_LIST",
-    keywords: ["student list", "students", "manage students", "student details"],
+    keywords: ["student list", "students", "manage students", "student details", "manage residents", "resident list", "staff residents"],
     roles: ["warden"],
     action: "navigate",
     navigationPath: "/students",
-    response: "Opening the Manage Students portal..."
+    response: "Opening Manage Residents..."
   },
   {
     intent: "ENROLL_STUDENT",
-    keywords: ["enroll student", "new student", "add student", "register student"],
+    keywords: ["enroll student", "new student", "add student", "register student", "enroll resident", "enroll staff resident"],
     roles: ["warden"],
     action: "navigate",
     navigationPath: "/enroll-student",
-    response: "Loading student enrollment form..."
+    response: "Opening Enroll Resident..."
   },
   {
     intent: "WARDEN_ATTENDANCE",
@@ -466,15 +466,15 @@ export const INTENTS = [
     roles: ["mess"],
     action: "navigate",
     navigationPath: "/single-page-daily-entry",
-    response: "Opening Single-Page Meal Entry sheet..."
+    response: "Opening Consumption Entry..."
   },
   {
     intent: "PURCHASE_ORDERS",
-    keywords: ["purchase orders", "purchase order", "supplier order", "po"],
+    keywords: ["purchases", "purchase by store", "purchase orders", "purchase order", "supplier order", "po"],
     roles: ["mess"],
     action: "navigate",
     navigationPath: "/purchase-orders",
-    response: "Opening Purchase Orders portal..."
+    response: "Opening Purchases..."
   },
   {
     intent: "RECORD_CONSUMPTION",

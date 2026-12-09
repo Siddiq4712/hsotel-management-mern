@@ -1,18 +1,13 @@
-import { cornerRadius } from '../../theme/cornerRadius';
-import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import MomentMonthSelector from '../common/MomentMonthSelector';
+import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import { Link } from 'react-router-dom';
 import { usePermissions } from '../../context/PermissionContext';
 import { screenForView } from '../../../../shared/permissions.js';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { 
-  Alert, Card, Typography, Row, Col, Statistic, Button, Space,
-  Select, Divider, ConfigProvider, theme, Skeleton, Badge, Tooltip 
-} from 'antd';
-import { 
-  User, Bed, Receipt, Calendar, Home, CreditCard, 
-  FileText, Clock, Utensils, AlertTriangle, Info, 
-  ChevronLeft, ChevronRight, LayoutGrid, RefreshCw, 
-  TrendingUp, CheckCircle2, XCircle, MinusCircle 
+import { Alert, Button, Skeleton, Tag } from 'antd';
+import {
+  ArrowUpRight, Bed, CalendarDays, ChevronLeft, ChevronRight, Clock, CreditCard,
+  FileText, Home, LayoutGrid, LogOut, Receipt, RefreshCw, Utensils,
 } from 'lucide-react';
 import { Bar } from 'react-chartjs-2';
 import {
@@ -20,33 +15,29 @@ import {
   BarElement, Title as ChartTitle, Tooltip as ChartTooltip, Legend
 } from 'chart.js';
 import moment from 'moment';
-import { motion } from 'framer-motion';
 import { outpassAPI, studentAPI } from '../../services/api';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, ChartTitle, ChartTooltip, Legend);
 
-const { Title, Text } = Typography;
+const chartOptions = {
+  maintainAspectRatio: false,
+  plugins: { legend: { display: false } },
+  scales: {
+    x: { grid: { display: false } },
+    y: { beginAtZero: true, grid: { color: '#e7eef7' } },
+  },
+};
 
-// --- 1. Meaningful Skeleton for Dashboard ---
-const DashboardSkeleton = () => (
-  <div className="module-page p-8 space-y-6 bg-slate-50 min-h-screen">
-    <div className="flex justify-between items-center">
-      <Skeleton active title={{ width: 200 }} paragraph={{ rows: 1 }} />
-      <Skeleton.Button active style={{ width: 150 }} />
-    </div>
-    <Row gutter={24}>
-      {[...Array(4)].map((_, i) => (
-        <Col span={6} key={i}><Skeleton.Button active block style={{ height: 100, borderRadius: cornerRadius.surface }} /></Col>
-      ))}
-    </Row>
-    <Row gutter={24}>
-      <Col span={16}><Skeleton active paragraph={{ rows: 12 }} /></Col>
-      <Col span={8}><Skeleton active paragraph={{ rows: 12 }} /></Col>
-    </Row>
-  </div>
-);
+const attendanceOptions = {
+  ...chartOptions,
+  plugins: { legend: { position: 'bottom' } },
+  scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, ticks: { precision: 0 } } },
+};
 
-const StudentDashboard = ({ setCurrentView }) => {
+const attendanceStatuses = { P: 'Present', A: 'Absent', OD: 'On duty' };
+const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const StudentDashboard = () => {
   const { can } = usePermissions();
   const [profile, setProfile] = useState(null);
   const [profileError, setProfileError] = useState('');
@@ -55,6 +46,7 @@ const StudentDashboard = ({ setCurrentView }) => {
   const [loading, setLoading] = useState(true);
   const [chartLoading, setChartLoading] = useState(true);
   const [heatmapLoading, setHeatmapLoading] = useState(true);
+  const [heatmapError, setHeatmapError] = useState(false);
   
   const [messExpenseChartData, setMessExpenseChartData] = useState(null);
   const [attendanceChartData, setAttendanceChartData] = useState(null);
@@ -66,12 +58,6 @@ const StudentDashboard = ({ setCurrentView }) => {
 
   /* -------- NAVIGATION HANDLERS -------- */
   const changeYear = (offset) => setSelectedYear(prev => prev + offset);
-  const changeMonth = (offset) => {
-    let next = selectedMonth + offset;
-    if (next > 12) next = 1;
-    if (next < 1) next = 12;
-    setSelectedMonth(next);
-  };
 
   /* -------- DATA FETCHING -------- */
   const fetchDashboardData = useCallback(async () => {
@@ -126,6 +112,9 @@ const StudentDashboard = ({ setCurrentView }) => {
           { label: 'Absent', data: absent, backgroundColor: '#f43f5e' }
         ]
       });
+    } catch {
+      setMessExpenseChartData(null);
+      setAttendanceChartData(null);
     } finally {
       setChartLoading(false);
     }
@@ -133,11 +122,14 @@ const StudentDashboard = ({ setCurrentView }) => {
 
   const fetchHeatmap = useCallback(async () => {
     setHeatmapLoading(true);
+    setHeatmapError(false);
     try {
       const start = moment().year(selectedYear).month(selectedMonth - 1).startOf('month').format('YYYY-MM-DD');
       const end = moment(start).endOf('month').format('YYYY-MM-DD');
       const res = await studentAPI.getMyAttendance({ from_date: start, to_date: end });
       setAttendanceHeatmapData(res.data.data || []);
+    } catch {
+      setHeatmapError(true);
     } finally {
       setHeatmapLoading(false);
     }
@@ -177,155 +169,126 @@ const StudentDashboard = ({ setCurrentView }) => {
     return days;
   }, [selectedYear, selectedMonth, attendanceHeatmapData]);
 
-  if (loading) return <DashboardSkeleton />;
-  if (profileError) return <Alert showIcon type="error" title="Could not load the resident dashboard"
-    description={profileError} action={<Button onClick={fetchDashboardData}>Retry</Button>} />;
+  const metrics = [
+    { label: 'Hostel', value: profile?.Hostel?.name || '—', icon: Home },
+    { label: 'Allotted room', value: profile?.tbl_RoomAllotments?.[0]?.HostelRoom?.room_number || '—', icon: Bed },
+    { label: 'Annual fee reminder', value: Number(profile?.Hostel?.show_fee_reminder) === 1 ? 'Active' : 'Off', icon: Receipt },
+  ];
+  const passStatus = pass.pending ? 'Loading' : pass.error ? 'Status unavailable' :
+    ({ pending: 'Awaiting approval', approved: 'Approved', outside: 'Checked out' }[pass.data?.status] || 'No active pass');
+  const shortcuts = [
+    { label: 'Apply for leave', icon: CalendarDays, view: 'apply-leave' },
+    { label: 'Track leave requests', icon: Clock, view: 'my-leaves' },
+    { label: 'Complaints', icon: FileText, view: 'submit-complaint' },
+    { label: 'Mess reductions', icon: Receipt, view: 'day-reduction' },
+    { label: 'Additional food', icon: Utensils, view: 'food-order' },
+    { label: 'Fees and payments', icon: CreditCard, view: 'hfee' },
+    { label: 'Gate pass', icon: LogOut, view: 'outpass', detail: passStatus },
+  ].filter(({ view }) => can(screenForView(view, 'student')));
 
   return (
-    <ConfigProvider>
-      <div className="module-page p-8 bg-slate-50 min-h-screen space-y-6">
-        
-        {/* Header Section */}
-        <WorkspacePageHeader title="Dashboard" description={profile?.userName} icon={Home}>
-          <Button icon={<RefreshCw size={16} />} onClick={fetchDashboardData}>Refresh</Button>
-        </WorkspacePageHeader>
+    <section className="student-dashboard">
+      <WorkspaceContextHeader
+        headingAs="h1"
+        title="Student Overview"
+        description={profile?.userName}
+        actions={<Button icon={<RefreshCw size={16} />} loading={loading} onClick={fetchDashboardData}>Refresh</Button>}
+      />
 
-        <Card title="Hostel services">
-          <Space wrap size="large">
-            {can(screenForView('hfee', 'student')) && <Link to="/hfee">Fees and payments</Link>}
-            {can(screenForView('my-leaves', 'student')) && <Link to="/my-leaves">Track leave requests</Link>}
-            {canViewPass && <span>
-              <Link to="/outpass">Gate pass</Link>
-              {' · '}{pass.pending ? 'Loading' : pass.error ? 'Status unavailable' :
-                ({ pending: 'Awaiting approval', approved: 'Approved', outside: 'Checked out' }[pass.data?.status] || 'No active pass')}
-            </span>}
-          </Space>
-        </Card>
+      {profileError && <Alert showIcon type="error" title="Could not load your hostel details" description={profileError} />}
 
-        {/* Top Stats Grid */}
-        <Row gutter={[24, 24]}>
-          {[
-            { label: 'Hostel Unit', val: profile?.Hostel?.name || '-', icon: Home, color: 'text-blue-500', bg: 'bg-blue-50' },
-            { label: 'Allotted Room', val: profile?.tbl_RoomAllotments?.[0]?.HostelRoom?.room_number || '-', icon: Bed, color: 'text-purple-500', bg: 'bg-purple-50' },
-            { label: 'Annual fee reminder', val: profile?.Hostel?.show_fee_reminder == 1 ? 'Active' : 'Off', icon: Receipt, color: profile?.Hostel?.show_fee_reminder == 1 ? 'text-orange-500' : 'text-emerald-500', bg: profile?.Hostel?.show_fee_reminder == 1 ? 'bg-orange-50' : 'bg-emerald-50' },
-          ].map((stat, i) => (
-            <Col xs={24} sm={12} lg={8} key={i}>
-              <Card className="border-none shadow-sm rounded-surface h-full">
-                <div className="flex items-center gap-4">
-                  <div className={`p-3 rounded-control ${stat.bg} ${stat.color}`}><stat.icon size={24} /></div>
-                  <Statistic title={<span className="text-[10px] uppercase font-bold text-slate-400 tracking-widest">{stat.label}</span>} value={stat.val} valueStyle={{ fontSize: '1.1rem', fontWeight: 700 }} />
-                </div>
-              </Card>
-            </Col>
-          ))}
-        </Row>
+      <dl className="student-metrics" aria-label="Hostel details" aria-busy={loading}>
+        {metrics.map(({ label, value, icon: Icon }) => (
+          <div className="student-panel student-metric" key={label}>
+            <dt><Icon size={17} aria-hidden="true" />{label}</dt>
+            <dd>{loading ? <Skeleton.Input active size="small" /> : profileError ? '—' : value}</dd>
+          </div>
+        ))}
+      </dl>
 
-        {/* Main Grid: Using flex to ensure height matching */}
-        <Row gutter={[24, 24]} align="stretch">
-          {/* Charts Column */}
-          <Col lg={16} xs={24} className="flex flex-col gap-6">
-            {/* Quick Actions */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 shrink-0">
-              {[
-                { label: 'Leave', icon: Calendar, color: 'text-emerald-600', bg: 'bg-emerald-50', view: 'apply-leave' },
-                { label: 'Complaints', icon: FileText, color: 'text-blue-600', bg: 'bg-blue-50', view: 'submit-complaint' },
-                { label: 'Reduction', icon: Clock, color: 'text-purple-600', bg: 'bg-purple-50', view: 'day-reduction' },
-                { label: 'Food Order', icon: Utensils, color: 'text-orange-600', bg: 'bg-orange-50', view: 'food-order' },
-              ].filter(action => can(screenForView(action.view, 'student'))).map((act, i) => (
-                <button key={i} onClick={() => setCurrentView(act.view)} className={`p-6 rounded-surface border-none shadow-sm bg-white flex flex-col items-center gap-3 hover:scale-105 transition-transform group`}>
-                   <div className={`p-3 rounded-control ${act.bg} ${act.color} group-hover:scale-110 transition-transform`}><act.icon size={24} /></div>
-                   <Text strong className="text-slate-600">{act.label}</Text>
-                </button>
-              ))}
+      {shortcuts.length > 0 && (
+        <section className="student-panel student-panel-padded" aria-labelledby="student-services-title">
+          <div className="student-panel-heading"><h2 id="student-services-title">Hostel services</h2></div>
+          <ul className="student-shortcuts">
+            {shortcuts.map(({ label, icon: Icon, view, detail }) => (
+              <li key={view}>
+                <Link to={'/' + view}>
+                  <span className="student-shortcut-icon"><Icon size={18} aria-hidden="true" /></span>
+                  <span className="student-shortcut-text">{label}{detail && <> <small>{detail}</small></>}</span>
+                  <ArrowUpRight className="student-shortcut-arrow" size={15} aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <div className="student-overview">
+        <section className="student-panel student-panel-padded">
+          <div className="student-panel-heading">
+            <h2><CreditCard size={17} aria-hidden="true" />Mess expenses</h2>
+            <div className="student-year-picker" aria-label="Mess expense year" role="group">
+              <Button type="text" size="small" aria-label="Previous year" icon={<ChevronLeft size={16} />} onClick={() => changeYear(-1)} />
+              <strong aria-live="polite">{selectedYear}</strong>
+              <Button type="text" size="small" aria-label="Next year" icon={<ChevronRight size={16} />} onClick={() => changeYear(1)} />
             </div>
+          </div>
+          {chartLoading ? <Skeleton active paragraph={{ rows: 5 }} /> : messExpenseChartData ? (
+            <div className="student-chart">
+              <Bar role="img" aria-label={`Monthly mess expenses for ${selectedYear}`} data={messExpenseChartData} options={chartOptions} />
+            </div>
+          ) : <Alert showIcon type="warning" title="Mess expenses are unavailable." />}
+        </section>
 
-            {/* Mess Expense Trend - Extended Height */}
-            <Card
-              className="border-none shadow-sm rounded-surface flex-1 flex flex-col"
-              bodyStyle={{ flex: 1, display: 'flex', flexDirection: 'column' }}
-              title={
-                <div className="flex justify-between items-center w-full">
-                  <div className="flex items-center gap-2">
-                    <CreditCard size={20} className="text-blue-600" />
-                    <Text strong>Mess Expense Trend</Text>
-                  </div>
-                  <div className="bg-slate-100 p-1 rounded-control flex items-center">
-                    <Button type="text" size="small" icon={<ChevronLeft size={14} />} onClick={() => changeYear(-1)} />
-                    <Text className="px-3 text-xs font-bold">{selectedYear}</Text>
-                    <Button type="text" size="small" icon={<ChevronRight size={14} />} onClick={() => changeYear(1)} />
-                  </div>
-                </div>
-              }
-            >
-              <div className="flex-1 w-full">
-                {chartLoading ? (
-                  <Skeleton active paragraph={{ rows: 8 }} />
-                ) : (
-                  <Bar
-                    data={messExpenseChartData}
-                    options={{
-                      maintainAspectRatio: false,
-                      responsive: true,
-                      plugins: { legend: { display: false } }
-                    }}
-                  />
-                )}
+        <section className="student-panel student-panel-padded">
+          <div className="student-panel-heading">
+            <h2><LayoutGrid size={17} aria-hidden="true" />Monthly attendance</h2>
+            <MomentMonthSelector aria-label="Attendance month"
+              value={moment({ year: selectedYear, month: selectedMonth - 1, date: 1 })}
+              onChange={month => { setSelectedYear(month.year()); setSelectedMonth(month.month() + 1); }} />
+          </div>
+          {heatmapLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : heatmapError ? (
+            <Alert showIcon type="warning" title="Monthly attendance is unavailable." />
+          ) : (
+            <>
+              <div className="student-calendar">
+                {weekdays.map(day => <span className="student-calendar-weekday" key={day}>{day}</span>)}
+                {heatmapDays.map(({ date, isCurrentMonth, status }) => {
+                  const label = attendanceStatuses[status] || 'No record';
+                  return <span
+                    className="student-calendar-day"
+                    data-status={isCurrentMonth ? status : undefined}
+                    data-outside-month={!isCurrentMonth}
+                    key={date.format('YYYY-MM-DD')}
+                    role={isCurrentMonth ? 'img' : undefined}
+                    aria-hidden={!isCurrentMonth}
+                    aria-label={isCurrentMonth ? `${date.format('D MMMM YYYY')}, ${label}` : undefined}
+                    title={isCurrentMonth ? label : undefined}
+                  >{date.date()}</span>;
+                })}
               </div>
-            </Card>
-
-          </Col>
-
-          {/* Heatmap Column */}
-          <Col lg={8} xs={24} className="flex flex-col gap-6">
-            <Card className="border-none shadow-sm rounded-surface p-2 flex-1" title={
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-2"><LayoutGrid size={20} className="text-blue-600"/> <Text strong>Attendance Heatmap</Text></div>
-                <div className="flex gap-2">
-                  <div className="bg-slate-100 p-1 rounded-control flex items-center flex-1 justify-between">
-                    <Button type="text" size="small" icon={<ChevronLeft size={14}/>} onClick={() => changeMonth(-1)} />
-                    <Text className="text-[10px] font-bold uppercase">{moment().month(selectedMonth - 1).format('MMMM')}</Text>
-                    <Button type="text" size="small" icon={<ChevronRight size={14}/>} onClick={() => changeMonth(1)} />
-                  </div>
-                </div>
+              <div className="student-calendar-legend" aria-label="Attendance legend">
+                {Object.entries(attendanceStatuses).map(([status, label]) => (
+                  <Tag key={status} className="student-attendance-tag" data-status={status}>{label}</Tag>
+                ))}
               </div>
-            }>
-              {heatmapLoading ? <Skeleton active /> : (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-7 gap-1 text-center">
-                    {['S','M','T','W','T','F','S'].map(d => <Text key={d} className="text-[10px] font-bold text-slate-300">{d}</Text>)}
-                  </div>
-                  <div className="grid grid-cols-7 gap-1">
-                    {heatmapDays.map((day, i) => (
-                      <div key={i} className={`aspect-square rounded-control flex items-center justify-center text-[10px] font-bold transition-all ${
-                        !day.isCurrentMonth ? 'opacity-10' : 
-                        day.status === 'P' ? 'bg-emerald-500 text-white shadow-md shadow-emerald-100' :
-                        day.status === 'A' ? 'bg-rose-500 text-white shadow-md shadow-rose-100' :
-                        day.status === 'OD' ? 'bg-blue-500 text-white shadow-md shadow-blue-100' :
-                        'bg-slate-100 text-slate-400'
-                      }`}>
-                        {day.date.date()}
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex justify-between pt-4 border-t border-slate-50">
-                    <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-emerald-500" /><Text className="text-[10px] text-slate-400">Present</Text></div>
-                    <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-rose-500" /><Text className="text-[10px] text-slate-400">Absent</Text></div>
-                    <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-blue-500" /><Text className="text-[10px] text-slate-400">OD</Text></div>
-                  </div>
-                </div>
-              )}
-            </Card>
-
-            {/* Attendance Chart */}
-            <Card className="border-none shadow-sm rounded-surface p-2" title={<Text strong>Yearly Overview</Text>}>
-              <div className="h-48 mt-2">
-                {chartLoading ? <Skeleton active /> : <Bar data={attendanceChartData} options={{ maintainAspectRatio: false, scales: { x: { display: false } } }} />}
-              </div>
-            </Card>
-          </Col>
-        </Row>
+            </>
+          )}
+        </section>
       </div>
-    </ConfigProvider>
+
+      <section className="student-panel student-panel-padded">
+        <div className="student-panel-heading">
+          <h2><CalendarDays size={17} aria-hidden="true" />Yearly attendance</h2>
+          <span className="student-panel-meta">{selectedYear}</span>
+        </div>
+        {chartLoading ? <Skeleton active paragraph={{ rows: 4 }} /> : attendanceChartData ? (
+          <div className="student-chart">
+            <Bar role="img" aria-label={`Monthly present and absent days for ${selectedYear}`} data={attendanceChartData} options={attendanceOptions} />
+          </div>
+        ) : <Alert showIcon type="warning" title="Yearly attendance is unavailable." />}
+      </section>
+    </section>
   );
 };
 

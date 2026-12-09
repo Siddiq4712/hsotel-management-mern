@@ -237,24 +237,34 @@ export const buildRebateSummary = (rebates) => {
 };
 
 export const buildOccupancySummary = (stats) => {
-  const occupied = stats.occupiedBeds || 0;
-  const available = stats.availableBeds || 0;
-  const total = stats.totalCapacity || (occupied + available);
-  const pct = total > 0 ? Math.round((occupied / total) * 100) : 0;
+  const summary = stats.roomAnalysis?.summary;
+  const totalRooms = summary?.totalRooms ?? stats.totalRooms ?? ((stats.occupiedRooms || 0) + (stats.availableRooms || 0));
+  const occupiedRooms = summary?.occupiedRooms ?? stats.occupiedRooms ?? 0;
+  const availableRooms = summary?.emptyRooms ?? stats.availableRooms ?? 0;
+  const fullRooms = summary?.fullRooms ?? stats.fullRooms ?? 0;
+  const partiallyOccupiedRooms = summary?.partiallyOccupiedRooms ?? stats.partiallyOccupiedRooms ?? Math.max(0, occupiedRooms - fullRooms);
+  const unallotted = summary?.unallottedStudents ?? null;
+  const pct = summary?.occupancyRate ?? stats.roomOccupancyRate ?? (totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0);
+
+  const typeLines = (stats.roomAnalysis?.byRoomType || [])
+    .slice(0, 5)
+    .map((t) => `  - ${t.roomTypeName} (${t.capacity}-bed): **${t.occupiedRooms}/${t.totalRooms}** occupied (${t.emptyRooms} empty)`);
 
   const text = [
-    `🛏 **Room & Bed Occupancy Summary**`,
+    `🏠 **Room Occupancy Analysis**`,
     ``,
-    `• Beds Occupied: **${occupied}**`,
-    `• Beds Available: **${available}**`,
-    `• Total Capacity: **${total}**`,
-    `• Occupancy Rate: **${pct}%**`,
+    `• Occupied Rooms: **${occupiedRooms}** (${fullRooms} full, ${partiallyOccupiedRooms} partial)`,
+    `• Empty Rooms: **${availableRooms}**`,
+    `• Total Active Rooms: **${totalRooms}**`,
+    `• Room Occupancy Rate: **${pct}%**`,
+    ...(unallotted != null ? [`• Unallotted Active Students: **${unallotted}**`] : []),
+    ...(typeLines.length ? [`• Room Type Breakdown:`, ...typeLines] : []),
   ].join('\n');
 
   const cards = [
-    { label: 'Occupied Beds', value: occupied, type: 'success', icon: 'rooms' },
-    { label: 'Available Beds', value: available, type: 'info', icon: 'rooms' },
-    { label: 'Total Capacity', value: total, type: 'info', icon: 'rooms' },
+    { label: 'Occupied Rooms', value: occupiedRooms, type: 'success', icon: 'rooms' },
+    { label: 'Empty Rooms', value: availableRooms, type: 'info', icon: 'rooms' },
+    { label: 'Total Rooms', value: totalRooms, type: 'info', icon: 'rooms' },
   ];
 
   return {

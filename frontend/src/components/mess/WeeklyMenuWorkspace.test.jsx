@@ -3,10 +3,13 @@ import { beforeAll, beforeEach, afterEach, afterAll, expect, it, vi } from 'vite
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import WeeklyMenuWorkspace, { localToday } from './WeeklyMenuWorkspace';
-import { menuPlanningAPI } from '../../services/api';
+import { menuPlanningAPI, messAPI } from '../../services/api';
 
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: { role: 'mess' } }) }));
-vi.mock('../../services/api', () => ({ menuPlanningAPI: { hostels: vi.fn(), metadata: vi.fn(), day: vi.fn(), publish: vi.fn(), override: vi.fn(), consume: vi.fn(), settings: vi.fn() } }));
+vi.mock('../../services/api', () => ({
+  menuPlanningAPI: { hostels: vi.fn(), metadata: vi.fn(), day: vi.fn(), publish: vi.fn(), override: vi.fn(), consume: vi.fn(), settings: vi.fn() },
+  messAPI: { getMonthlyConsumption: vi.fn() },
+}));
 beforeAll(() => {
   configure({ asyncUtilTimeout: 15000 });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -23,6 +26,7 @@ const metadata = { settings_revision: 1, permissions: { plan: true, override: tr
 beforeEach(() => {
   vi.clearAllMocks();
   menuPlanningAPI.hostels.mockResolvedValue({ data: { data: [{ id: 2, name: 'Hostel 2' }] } });
+  messAPI.getMonthlyConsumption.mockResolvedValue({ data: { data: { method: null } } });
   menuPlanningAPI.metadata.mockResolvedValue({ data: { data: structuredClone(metadata) } });
   menuPlanningAPI.day.mockResolvedValue({ data: { data: [structuredClone(meal)] } });
   menuPlanningAPI.override.mockResolvedValue({ data: { data: {} } });
@@ -46,12 +50,30 @@ it('saves a count override only for the selected date while preserving ingredien
   expect(menuPlanningAPI.publish).not.toHaveBeenCalled(); expect(menuPlanningAPI.consume).not.toHaveBeenCalled();
 });
 it('opens editable actual quantities and does not deduct stock on opening the form', async () => {
-  mount(); fireEvent.click(await screen.findByRole('button', { name: 'Record consumption' }));
+  mount();
+  const record = await screen.findByRole('button', { name: 'Record consumption' });
+  await waitFor(() => expect(record).toBeEnabled());
+  fireEvent.click(record);
   const dialog = await screen.findByRole('dialog');
   expect(Number(within(dialog).getByRole('spinbutton', { name: 'Actual quantity 1' }).value)).toBe(10);
   fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Actual quantity 1' }), { target: { value: '11' } });
   expect(Number(within(dialog).getByRole('spinbutton', { name: 'Actual quantity 1' }).value)).toBe(11);
   expect(menuPlanningAPI.consume).not.toHaveBeenCalled();
+}, 30000);
+it('blocks planned meal posting after monthly consumption is posted', async () => {
+  messAPI.getMonthlyConsumption.mockResolvedValue({ data: { data: { method: 'monthly' } } });
+  mount();
+  expect(await screen.findByText('This month was recorded through Monthly Entry.')).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Record consumption' })).toBeDisabled();
+});
+it('uses inventory planning without passing a member hostel into the monthly status check', async () => {
+  menuPlanningAPI.hostels.mockResolvedValue({ data: { data: [{ id: 2, name: 'Central Inventory', inventory_id: 10, hostel_ids: [2, 3] }] } });
+  messAPI.getMonthlyConsumption.mockResolvedValue({ data: { data: { hostel_required: true } } });
+  mount();
+  const record = await screen.findByRole('button', { name: 'Record consumption' });
+  await waitFor(() => expect(record).toBeEnabled());
+  expect(menuPlanningAPI.day).toHaveBeenCalledWith(undefined, localToday());
+  expect(messAPI.getMonthlyConsumption).toHaveBeenCalledWith({ month: localToday().slice(0, 7), date: localToday(), entry: 'menu' });
 }, 30000);
 it('publishes a weekly version with its effective date and optional free-text dishes', async () => {
   mount({ initialTab: 'plans' });

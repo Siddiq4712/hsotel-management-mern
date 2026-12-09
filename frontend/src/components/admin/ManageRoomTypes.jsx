@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Button, Space, Modal, Input, message, Form, InputNumber, Table, Select } from 'antd';
+import { Card, Button, Space, Modal, Input, message, Form, InputNumber, Table, Select, Tag, Typography } from 'antd';
 import { Plus, RefreshCw, Search } from 'lucide-react';
 import { adminAPI } from '../../services/api';
 import WorkspaceAlert from '../common/WorkspaceAlert';
-import WorkspaceToolbar from '../common/WorkspaceToolbar';
+
+const { Text } = Typography;
 
 export default function ManageRoomTypes({ active = true }) {
   const [form] = Form.useForm();
@@ -87,29 +88,50 @@ export default function ManageRoomTypes({ active = true }) {
     (!hostelFilter || Number(type.hostel_id) === Number(hostelFilter)) &&
     [type.name, type.description].some(text => String(text ?? '').toLowerCase().includes(query)));
   const actionsDisabled = loading || Boolean(error);
+  const hasFilters = Boolean(query || hostelFilter);
+  const clearFilters = () => {
+    setSearch('');
+    setHostelFilter(undefined);
+  };
 
   return <Card>
-    <WorkspaceToolbar className="mb-4">
-      <Input className="workspace-search" aria-label="Search room types" placeholder="Search by room type or description" allowClear
-        prefix={<Search size={16} aria-hidden="true" />} value={search} onChange={event => setSearch(event.target.value)} />
-      <Select className="workspace-toolbar-filter" aria-label="Filter room types by hostel" placeholder="All hostels" allowClear
-        value={hostelFilter} onChange={setHostelFilter} options={hostelOptions} />
-      <div className="workspace-toolbar-actions">
+    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+        <h2 className="text-base font-semibold text-slate-900 m-0">Room Types</h2>
+        {!loading && !error && (
+          <Tag className="m-0 rounded-full border-slate-200 bg-slate-50 text-slate-600 font-medium">
+            {hasFilters ? `${visibleTypes.length} of ${roomTypes.length}` : roomTypes.length} {roomTypes.length === 1 ? 'type' : 'types'}
+          </Tag>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <Button icon={<RefreshCw size={16} />} loading={loading} onClick={fetchData}>Refresh</Button>
         <Button type="primary" icon={<Plus size={16} />} disabled={actionsDisabled} onClick={() => openRoomType()}>Add Room Type</Button>
       </div>
-    </WorkspaceToolbar>
+    </div>
+    <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200/80 mb-4">
+      <Input className="w-full sm:w-72" aria-label="Search room types" placeholder="Search by room type or description" allowClear
+        prefix={<Search size={16} aria-hidden="true" />} value={search} onChange={event => setSearch(event.target.value)} />
+      <Select className="w-full sm:w-48" aria-label="Filter room types by hostel" placeholder="All hostels" allowClear
+        value={hostelFilter} onChange={setHostelFilter} options={hostelOptions} />
+      {hasFilters && (
+        <Button type="link" size="small" className="ml-auto px-1" onClick={clearFilters}>
+          Clear filters
+        </Button>
+      )}
+    </div>
     {error && <WorkspaceAlert type="error" showIcon title={error} className="mb-4" />}
     <Table rowKey="id" loading={loading} dataSource={visibleTypes} scroll={{ x: 680 }}
-      locale={{ emptyText: error ? 'Room types could not be loaded' : (query || hostelFilter ? 'No room types match your filters' : 'No room types yet') }}
+      pagination={{ defaultPageSize: 10, showSizeChanger: true, showTotal: (total, [first, last]) => <Text type="secondary" className="text-xs">{first}–{last} of {total} room types</Text> }}
+      locale={{ emptyText: error ? 'Room types could not be loaded' : (hasFilters ? 'No room types match your filters' : 'No room types yet') }}
       columns={[
-        { title: 'Room type', dataIndex: 'name' },
+        { title: 'Room type', dataIndex: 'name', render: value => <span className="font-semibold text-slate-900">{value}</span> },
         { title: 'Hostel', key: 'hostel', render: (_, type) => namesByHostel.get(Number(type.hostel_id)) || '—' },
-        { title: 'Capacity', dataIndex: 'capacity' },
+        { title: 'Capacity', dataIndex: 'capacity', align: 'center', width: 110, render: value => <Tag className="m-0">{value} {Number(value) === 1 ? 'bed' : 'beds'}</Tag> },
         { title: 'Description', dataIndex: 'description', render: value => value || '—' },
-        { title: 'Actions', key: 'actions', align: 'center', width: 164, render: (_, type) => <Space>
-          <Button aria-label={`Edit room type ${type.name}`} disabled={actionsDisabled} onClick={() => openRoomType(type)}>Edit</Button>
-          <Button danger aria-label={`Delete room type ${type.name}`} disabled={actionsDisabled} onClick={() => deleteRoomType(type)}>Delete</Button>
+        { title: 'Actions', key: 'actions', align: 'center', width: 156, render: (_, type) => <Space size="small">
+          <Button size="small" aria-label={`Edit room type ${type.name}`} disabled={actionsDisabled} onClick={() => openRoomType(type)}>Edit</Button>
+          <Button size="small" danger aria-label={`Delete room type ${type.name}`} disabled={actionsDisabled} onClick={() => deleteRoomType(type)}>Delete</Button>
         </Space> },
       ]} />
     <Modal title={editingId ? 'Edit Room Type' : 'Add Room Type'} open={isModalOpen} onCancel={() => setIsModalOpen(false)}

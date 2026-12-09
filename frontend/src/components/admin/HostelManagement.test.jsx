@@ -24,7 +24,8 @@ afterAll(() => vi.unstubAllGlobals());
 
 it('loads actual hostel details, saves edits, and refreshes the list with correct room counts', async () => {
   render(<ManageHostels />);
-  expect(await screen.findByText('1 room')).toBeInTheDocument();
+  const hostelRow = await screen.findByRole('row', { name: /Maple House/ });
+  expect(within(hostelRow).getByRole('cell', { name: '1', exact: true })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Edit Maple House' }));
   const dialog = await screen.findByRole('dialog');
   await waitFor(() => expect(within(dialog).getByLabelText('Hostel name')).toHaveValue('Maple House'));

@@ -1,54 +1,13 @@
-import { cornerRadius } from '../../theme/cornerRadius';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { 
-  Card, Typography, Row, Col, Statistic, Button, Space, 
-  Select, Divider, ConfigProvider, Skeleton, Badge,
-  Tag, Modal, Input, Empty, message, Form, Table 
-} from 'antd';
-import { 
-  Wrench, Plus, CheckCircle2, AlertCircle, Calendar,XCircle,ClipboardList, 
-  User, RefreshCw, Filter, Search, ShieldAlert,Info, 
-  Clock, MapPin, Inbox, Send, Activity
-} from 'lucide-react';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
+import { Typography, Row, Col, Button, Space, Select, ConfigProvider, Tag, Modal, Input, message, Form, Table } from 'antd';
+import { Wrench, Plus, CheckCircle2, AlertCircle, XCircle, User, RefreshCw, Search, ShieldAlert, Info, Clock, Activity } from 'lucide-react';
 import { adminAPI } from '../../services/api';
 import moment from 'moment';
 
 const { Title, Text, Paragraph } = Typography;
 const { TextArea } = Input;
 const { Option } = Select;
-
-// --- Specialized Skeletons for Precise UI Matching ---
-
-const StatsSkeleton = () => (
-  <Row gutter={[20, 20]} className="mb-8">
-    {[...Array(4)].map((_, i) => (
-      <Col xs={24} sm={12} lg={6} key={i}>
-        <Card className="border-none shadow-sm rounded-surface p-5 bg-white">
-          <div className="flex items-center gap-4">
-            <Skeleton.Button active style={{ width: 44, height: 44, borderRadius: cornerRadius.control }} />
-            <div className="space-y-2 flex-1">
-              <Skeleton.Input active size="small" style={{ width: '50%', height: 10 }} />
-              <Skeleton.Input active size="small" style={{ width: '30%', height: 20 }} />
-            </div>
-          </div>
-        </Card>
-      </Col>
-    ))}
-  </Row>
-);
-
-const TableSkeleton = () => (
-  <Card className="border-none shadow-sm rounded-surface overflow-hidden bg-white">
-    {[...Array(6)].map((_, i) => (
-      <div key={i} className="flex items-center gap-6 p-6 border-b border-slate-50 last:border-0">
-        <Skeleton.Avatar active shape="square" size="large" />
-        <div className="flex-1"><Skeleton active title={false} paragraph={{ rows: 1, width: '100%' }} /></div>
-        <Skeleton.Input active style={{ width: 100 }} />
-        <Skeleton.Button active style={{ width: 80 }} />
-      </div>
-    ))}
-  </Card>
-);
 
 const ManageMaintenance = () => {
   const [form] = Form.useForm();
@@ -191,71 +150,21 @@ const ManageMaintenance = () => {
           </Button>
         </div>
 
-        {loading ? (
-          <>
-            <StatsSkeleton />
-            <TableSkeleton />
-          </>
-        ) : (
-          <>
-            {/* Improved Non-Bold Stat Cards */}
-            <Row gutter={[20, 20]} className="mb-8">
-              {[
-                { label: 'Total Incidents', val: maintenance.length, icon: ClipboardList, bg: 'bg-indigo-50', color: 'text-indigo-500' },
-                { label: 'Active Repairs', val: maintenance.filter(m => m.status === 'in_progress').length, icon: Clock, bg: 'bg-blue-50', color: 'text-blue-500' },
-                { label: 'Resolved Cases', val: maintenance.filter(m => m.status === 'completed').length, icon: CheckCircle2, bg: 'bg-emerald-50', color: 'text-emerald-500' },
-                { label: 'Critical Ops', val: maintenance.filter(m => m.priority === 'urgent').length, icon: ShieldAlert, bg: 'bg-rose-50', color: 'text-rose-500' },
-              ].map((stat, i) => (
-                <Col xs={24} sm={12} lg={6} key={i}>
-                  <Card className="border-none shadow-sm rounded-surface p-5 bg-white transition-all hover:bg-slate-50/50">
-                    <div className="flex items-center gap-4">
-                      <div className={`p-3 rounded-control ${stat.bg} ${stat.color} flex items-center justify-center`}>
-                        <stat.icon size={20} strokeWidth={1.5} />
-                      </div>
-                      <div className="flex flex-col">
-                        <Text className="text-[11px] uppercase text-slate-400 tracking-wider" style={{ fontWeight: 400 }}>{stat.label}</Text>
-                        <Text className="text-2xl text-slate-700" style={{ fontWeight: 500, lineHeight: 1.2 }}>{stat.val}</Text>
-                      </div>
-                    </div>
-                  </Card>
-                </Col>
-              ))}
-            </Row>
-
-            {/* Filter Hub */}
-            <Card className="border-none shadow-sm rounded-surface mb-6 bg-white">
-              <div className="flex flex-wrap gap-4 items-center">
-                <div className="flex items-center gap-3 bg-slate-50 p-2 px-4 rounded-control border border-slate-100 flex-1 md:max-w-md focus-within:border-blue-300 transition-all">
-                  <Search size={18} className="text-slate-300" />
-                  <Input 
-                    placeholder="Search by issue or unit..." 
-                    bordered={false} 
-                    className="w-full font-medium" 
-                    value={searchTerm}
-                    onChange={e => setSearchTerm(e.target.value)}
-                  />
-                </div>
-                <Button icon={<RefreshCw size={16} className={loading ? 'animate-spin' : ''}/>} onClick={fetchData} className="rounded-control h-10 w-10 flex items-center justify-center border-slate-200" />
-              </div>
-            </Card>
-
-            {/* Data Ledger */}
-            <Card className="border-none shadow-sm rounded-surface overflow-hidden" bodyStyle={{ padding: 0 }}>
-              {filteredData.length > 0 ? (
-                <Table 
-                  dataSource={filteredData} 
-                  columns={columns} 
-                  rowKey="id" 
-                  pagination={{ pageSize: 8, position: ['bottomCenter'], showSizeChanger: false }} 
-                />
-              ) : (
-                <div className="py-24 flex flex-col items-center justify-center bg-white">
-                  <Empty image={<div className="bg-slate-50 p-10 rounded-full mb-4"><Inbox size={64} className="text-slate-200" strokeWidth={1} /></div>} description={<Text className="text-slate-400 font-light block">No maintenance records found.</Text>} />
-                </div>
-              )}
-            </Card>
-          </>
-        )}
+        <section className="workspace-data-panel" aria-label="Maintenance records">
+          <div className="workspace-toolbar workspace-data-toolbar justify-between">
+            <Input className="workspace-search" aria-label="Search maintenance records" placeholder="Search by issue or unit"
+              prefix={<Search size={16} aria-hidden="true" />} value={searchTerm} onChange={event => setSearchTerm(event.target.value)} allowClear />
+            <Button icon={<RefreshCw size={16} />} onClick={fetchData} loading={loading}>Refresh</Button>
+          </div>
+          {!loading && <WorkspaceTableSummary entries={[
+            ['Total incidents', maintenance.length],
+            ['Active repairs', maintenance.filter(row => row.status === 'in_progress').length],
+            ['Resolved', maintenance.filter(row => row.status === 'completed').length],
+            ['Urgent', maintenance.filter(row => row.priority === 'urgent').length],
+          ]} />}
+          <Table rowKey="id" columns={columns} dataSource={filteredData} loading={loading} scroll={{ x: 760 }}
+            pagination={{ pageSize: 8, showSizeChanger: false }} locale={{ emptyText: 'No maintenance records found.' }} />
+        </section>
 
         {/* Incident Reporting Modal */}
         <Modal

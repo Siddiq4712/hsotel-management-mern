@@ -33,6 +33,64 @@
 .warden-empty p { margin: 6px 0 0; color: #526681; }
 .warden-attendance-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(112px, .55fr); align-items: end; gap: 12px; }
 .warden-attendance-filters input[type='date'], .warden-attendance-filters input[type='month'] { min-height: 40px; }
+.warden-ims-body { display: grid; gap: 14px; max-height: 68dvh; overflow-y: auto; padding: 4px 1px; }
+.warden-ims-empty { background: #f4f7fb; border-radius: var(--ui-radius-surface); }
+.warden-ims-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin: 0; }
+.warden-ims-summary > div, .warden-ims-options { padding: 10px 14px; background: #f4f7fb; border: 1px solid #dce5f2; border-radius: var(--ui-radius-control); }
+.warden-ims-summary dt { color: #506582; font-size: 12px; }
+.warden-ims-summary dd { margin: 0; color: #17263c; font-size: 23px; font-weight: 650; }
+.warden-ims-options { display: grid; gap: 8px; }
+.warden-ims-toolbar, .warden-ims-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.warden-ims-toolbar .workspace-search { flex: 1 1 240px; min-width: 0; width: auto; }
+.warden-ims-status-filter { flex: 0 1 208px; min-width: min(100%, 180px); }
+.warden-ims-selection .ant-btn { max-width: 100%; height: auto; min-height: 32px; white-space: normal; }
+.warden-ims-results .ant-table-tbody > tr > td { padding-block: 11px; overflow-wrap: anywhere; }
+.warden-ims-results .ant-table-tbody > tr.ant-table-expanded-row > td { padding: 0; }
+.warden-ims-results .ant-tag { margin-inline-end: 0; white-space: normal; }
+.warden-ims-results .ant-table-pagination { padding: 12px 14px; }
+.warden-ims-details {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  background: #f4f7fb;
+  container-type: inline-size;
+}
+.warden-ims-profile {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 9px 16px;
+  margin: 0;
+}
+.warden-ims-profile dt { color: #506582; font-size: 12px; }
+.warden-ims-profile dd { margin: 2px 0 0; color: #17263c; font-weight: 550; overflow-wrap: anywhere; }
+.warden-ims-family {
+  padding: 11px 12px;
+  background: #fff;
+  border: 1px solid #dce5f2;
+  border-radius: var(--ui-radius-control);
+}
+.warden-ims-family h3 { margin: 0 0 6px; color: #17263c; font-size: 13px; font-weight: 650; }
+.warden-ims-contacts { margin: 0; padding: 0; list-style: none; }
+.warden-ims-contacts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 170px);
+  align-items: start;
+  gap: 8px 14px;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.warden-ims-contacts li + li { border-top: 1px solid #edf1f7; }
+.warden-ims-contact-methods { display: grid; gap: 2px; color: #506582; }
+.warden-ims-contacts .ant-tag { grid-column: 3; justify-self: start; }
+@container (max-width: 490px) {
+  .warden-ims-contacts li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .warden-ims-contacts .ant-tag { grid-column: auto; }
+}
+@media (max-width: 560px) {
+  .warden-ims-toolbar > :is(.workspace-search, .warden-ims-status-filter) { flex-basis: 100%; }
+}
+.warden-ims-modal .ant-modal-footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.warden-ims-modal .ant-modal-footer .ant-btn { margin-inline-start: 0; }
 .warden-admission-card.ant-card, .warden-dashboard-chart.ant-card { border: 1px solid #dce5f2; border-radius: var(--ui-radius-surface); box-shadow: 0 4px 12px rgb(15 36 67 / 4%); }
 .warden-admission-card :is(.ant-input, .ant-input-affix-wrapper, .ant-select) { border-radius: var(--ui-radius-control); }
 .warden-admission-tabs.ant-tabs-card .ant-tabs-nav { margin: 0; }
@@ -40,6 +98,53 @@
 .warden-admission-tabs.ant-tabs-card .ant-tabs-nav-list { background: #e9eef6; border-radius: var(--ui-radius-control); padding: 3px; }
 .warden-admission-tabs.ant-tabs-card .ant-tabs-nav .ant-tabs-tab { margin: 0; border: 0; border-radius: var(--ui-radius-compact); background: transparent; }
 .warden-admission-tabs.ant-tabs-card .ant-tabs-nav .ant-tabs-tab-active { background: #fff; }
+.warden-admission-tabs.warden-transfer-tabs > .ant-tabs-nav { margin-block-end: 14px; }
+.warden-transfer-tab-label { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.warden-transfer-tab-label > svg { flex: none; }
+.warden-transfer-field { display: grid; gap: 6px; flex: 1 1 220px; min-width: 0; }
+.warden-transfer-field > .selection-options { justify-self: start; }
+.workspace-toolbar.workspace-toolbar-labeled.warden-vacate-options { align-items: start; gap: 24px; }
+.warden-vacate-options .warden-transfer-field { flex: 0 1 auto; }
+
+/* Batch transfer: From → To flow, room-handling option cards, labelled allocation rules. */
+.warden-transfer-arrow {
+  flex: none; align-self: flex-start; display: grid; place-items: center; margin-top: 28px;
+  width: 32px; height: 32px; border-radius: 999px;
+  background: #eef3ff; color: #2b5ce6;
+}
+@media (max-width: 640px) { .warden-transfer-arrow { display: none; } }
+.warden-transfer-options {
+  display: grid; gap: 14px; margin: 0 var(--workspace-table-edge-padding, 16px) 16px;
+  padding: 16px; border: 1px solid #e3e8f0; border-radius: var(--ui-radius-surface, 12px); background: #f8fafc;
+}
+.warden-transfer-options-title { display: block; font-size: 15px; }
+.warden-transfer-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.warden-option-card.ant-checkbox-wrapper {
+  margin: 0; padding: 12px 14px; align-items: flex-start; background: #fff;
+  border: 1px solid #e3e8f0; border-radius: var(--ui-radius-control, 10px);
+  transition: border-color .15s, box-shadow .15s;
+}
+.warden-option-card.ant-checkbox-wrapper:hover { border-color: #9db5f5; }
+.warden-option-card.is-checked { border-color: #2b5ce6; box-shadow: 0 0 0 3px rgba(43, 92, 230, .1); }
+.warden-option-card .ant-checkbox { align-self: flex-start; margin-top: 2px; }
+.warden-option-title { display: block; font-weight: 600; color: #172b4d; }
+.warden-option-desc { display: block; margin-top: 2px; font-size: 12px; line-height: 1.5; color: #52647d; }
+.warden-transfer-rules {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end;
+}
+.warden-transfer-rules .warden-transfer-field .ant-select { width: 100%; }
+.warden-transfer-preview { width: 100%; }
+.warden-transfer-plan {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px; border-radius: var(--ui-radius-control, 10px); background: #fff; border: 1px dashed #c7d4f2;
+}
+.warden-transfer-plan .ant-tag { margin: 0; }
+.warden-capacity { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: #52647d; }
+.warden-capacity strong { color: #172b4d; }
+.warden-capacity-sep { color: #b6c2d2; }
+.warden-capacity-warn.ant-tag { margin: 0; }
+.warden-capacity-bar { flex-basis: 100%; height: 6px; border-radius: 999px; background: #e3e8f0; overflow: hidden; }
+.warden-capacity-bar > span { display: block; height: 100%; border-radius: inherit; background: #2b5ce6; }
 .warden-admission-form .warden-table-title { margin-bottom: 18px; }
 .warden-admission-steps { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .warden-admission-steps li { display: flex; align-items: center; gap: 10px; color: #526681; }
@@ -66,3 +171,11 @@
   .warden-attendance-filters, .warden-dashboard-overview { grid-template-columns: minmax(0, 1fr); }
   .warden-panel-padded, .warden-table-toolbar { padding: 16px; }
 }
+
+/* Top-align the transfer row so the capacity line under the destination
+   doesn't push the source field and button out of line with the selects. */
+.workspace-toolbar.workspace-toolbar-labeled.warden-transfer-toolbar { align-items: flex-start; }
+.warden-transfer-toolbar .warden-transfer-field > .ant-typography { line-height: 22px; }
+.warden-transfer-toolbar .workspace-toolbar-actions { margin-top: 28px; }
+.warden-transfer-toolbar .warden-transfer-arrow { margin-top: 35px; }
+@media (max-width: 640px) { .warden-transfer-toolbar .workspace-toolbar-actions { margin-top: 0; } }

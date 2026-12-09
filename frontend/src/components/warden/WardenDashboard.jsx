@@ -9,7 +9,8 @@ import {
   Calendar, RefreshCw, UserPlus, DoorOpen, CheckSquare,
   Database, Sparkles, RefreshCcw
 } from 'lucide-react';
-import { Bar, Doughnut, Line } from 'react-chartjs-2';
+import { Bar, Line } from 'react-chartjs-2';
+import RoomOccupancyAnalysis from '../common/RoomOccupancyAnalysis';
 import { Card, ConfigProvider, Empty, Skeleton, Modal, Table, Tag, message, Tabs, Alert } from 'antd';
 
 import {
@@ -44,6 +45,14 @@ const SHARED_CHART_OPTIONS = {
   }
 };
 
+const wardenRoomAssignment = {
+  async loadResidents() {
+    const response = await wardenAPI.getStudents({ include: 'staff' });
+    return response.data?.data ?? [];
+  },
+  assign: (room, residentId) => wardenAPI.allotRoom({ student_id: residentId, room_id: room.id }),
+};
+
 const WardenDashboard = () => {
   const hostelName = useWardenHostelName();
   const { can } = usePermissions();
@@ -59,8 +68,8 @@ const WardenDashboard = () => {
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [dismissedBanner, setDismissedBanner] = useState(false);
 
-  const fetchDashboardStats = useCallback(async () => {
-    setLoading(true);
+  const fetchDashboardStats = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true);
     setStatsError('');
     try {
       const response = await wardenAPI.getDashboardStats();
@@ -68,7 +77,7 @@ const WardenDashboard = () => {
     } catch (error) {
       setStatsError(error.message || 'Could not load the dashboard.');
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, []);
 
@@ -107,7 +116,7 @@ const WardenDashboard = () => {
       }
     } catch (error) {
       console.error('Sync ERP Error:', error);
-      message.error(error.response?.data?.message || error.message || 'Failed to synchronize with ERP.');
+      message.error(error.response?.data?.message || error.message || 'Failed to synchronize with IMS.');
     } finally {
       setSyncing(false);
     }
@@ -121,7 +130,7 @@ const WardenDashboard = () => {
   }
 
   const newStudentsColumns = [
-    { title: 'ERP Batch Year', dataIndex: 'erp_batch_year', key: 'erp_batch_year' },
+    { title: 'Admission year', dataIndex: 'erp_batch_year', key: 'erp_batch_year' },
     { title: 'Assigned Hostel', dataIndex: 'assigned_hostel', key: 'assigned_hostel' },
     {
       title: 'Roll Number',
@@ -162,7 +171,7 @@ const WardenDashboard = () => {
   ];
 
   const updatedStudentsColumns = [
-    { title: 'ERP Batch Year', dataIndex: 'erp_batch_year', key: 'erp_batch_year' },
+    { title: 'Admission year', dataIndex: 'erp_batch_year', key: 'erp_batch_year' },
     { title: 'Assigned Hostel', dataIndex: 'assigned_hostel', key: 'assigned_hostel' },
     {
       title: 'Roll Number',
@@ -210,7 +219,7 @@ const WardenDashboard = () => {
       <div className="module-page warden-page">
         <WorkspaceContextHeader title="Hostel Overview" headingAs="h1" scope={hostelName}
           description="A clear view of your hostel, students, and daily priorities." actions={<>
-          <Button icon={<Database size={16} />} onClick={checkErpSyncStatus} loading={erpChecking}>Check ERP Status</Button>
+          <Button icon={<Database size={16} />} onClick={checkErpSyncStatus} loading={erpChecking}>Check IMS Status</Button>
           <Button icon={<RefreshCw size={16} />} onClick={() => { fetchDashboardStats(); checkErpSyncStatus(); }}>Refresh</Button>
         </>} />
 
@@ -240,14 +249,14 @@ const WardenDashboard = () => {
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="text-lg font-bold text-slate-800 m-0">
-                      ERP Hosteller Data Difference Detected
+                      IMS Hosteller Data Difference Detected
                     </h3>
                     <Tag color="gold" className="rounded-full px-3 font-semibold">
                       {erpSync.totalDifferences} Changes Found
                     </Tag>
                   </div>
                   <p className="mt-1 text-sm text-slate-600 max-w-2xl m-0 leading-relaxed">
-                    Live ERP API contains updated hosteller records that differ from your local enrollment database.
+                    Local IMS contains updated hosteller records that differ from your local enrollment database.
                     {erpSync.newCount > 0 && <span className="font-semibold text-slate-800"> {erpSync.newCount} new students</span>}
                     {erpSync.newCount > 0 && erpSync.updatedCount > 0 && <span> and </span>}
                     {erpSync.updatedCount > 0 && <span className="font-semibold text-slate-800">{erpSync.updatedCount} modified records</span>}
@@ -288,7 +297,7 @@ const WardenDashboard = () => {
         <div className="warden-stat-grid">
           {[
             ['Total students', stats.totalStudents, 'Students in the hostel'],
-            ['Occupied beds', stats.occupiedBeds, 'Current occupied beds'],
+            ['Occupied rooms', stats.occupiedRooms ?? 0, `${stats.availableRooms ?? 0} empty of ${stats.totalRooms ?? 0} active rooms`],
           ].map(([label, value, caption]) => <div key={label} className="warden-panel warden-stat">
             <span>{label}</span><strong>{value ?? '—'}</strong><small>{caption}</small>
           </div>)}
@@ -296,7 +305,7 @@ const WardenDashboard = () => {
 
         <nav className="warden-dashboard-shortcuts" aria-label="Hostel shortcuts">
           {[
-            { label: 'Admission', icon: UserPlus, view: 'enroll-student' },
+            { label: 'Enroll Resident', icon: UserPlus, view: 'enroll-student' },
             { label: 'Rooms', icon: DoorOpen, view: 'create-room' },
             { label: 'Attendance', icon: CheckSquare, view: 'attendance' },
             { label: 'Leaves', icon: Calendar, view: 'leave-requests' },
@@ -331,24 +340,29 @@ const WardenDashboard = () => {
               />
             </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No daily attendance recorded in the last seven days." />}
           </Card>
-          <Card className="warden-dashboard-chart" title="Bed Availability">
+          <Card className="warden-dashboard-chart" title="Today's Attendance">
             <div className="warden-chart-height">
-              <Doughnut aria-label="Occupied and available beds"
-                options={{ ...SHARED_CHART_OPTIONS, scales: {}, cutout: '72%' }}
-                data={{
-                  labels: ['Occupied', 'Available'],
-                  datasets: [{ data: [stats.occupiedBeds, stats.availableBeds], backgroundColor: ['#2c59d4', '#eef2f8'], borderWidth: 0 }],
-                }}
-              />
+              <Bar aria-label="Today's Attendance" options={{ ...SHARED_CHART_OPTIONS, plugins: { ...SHARED_CHART_OPTIONS.plugins, legend: { display: false } } }}
+                data={{ labels: ['Present', 'Absent', 'On duty'], datasets: [{ data: ['P', 'A', 'OD'].map(status => stats.attendanceStatus?.[status] ?? 0), backgroundColor: '#6591ef', borderRadius: 5 }] }} />
             </div>
           </Card>
         </div>
+
+        <RoomOccupancyAnalysis
+          stats={stats}
+          showHostelBreakdown={false}
+          fetchRoomDetails={wardenAPI.getRoomOccupancy}
+          setRoomAvailability={can('warden-rooms', 'edit') ? wardenAPI.setRoomAvailability : null}
+          setRoomCategories={can('warden-rooms', 'edit') ? wardenAPI.setRoomCategories : null}
+          assignment={can('room-allotment', 'create') ? wardenRoomAssignment : null}
+          onRoomsChanged={() => fetchDashboardStats({ quiet: true })}
+          title="Room Occupancy Analysis"
+        />
 
         <div className="warden-stat-grid">
           {[
             { title: 'Complaint Progress', labels: ['New', 'In progress', 'Resolved', 'Closed'], values: ['submitted', 'in_progress', 'resolved', 'closed'].map(status => stats.complaintStatus?.[status] ?? 0) },
             { title: 'Leave Requests Status', labels: ['Pending', 'Approved', 'Rejected'], values: ['pending', 'approved', 'rejected'].map(status => stats.leaveStatus?.[status] ?? 0) },
-            { title: "Today's Attendance", labels: ['Present', 'Absent', 'On duty'], values: ['P', 'A', 'OD'].map(status => stats.attendanceStatus?.[status] ?? 0) },
           ].map(chart => <Card key={chart.title} className="warden-dashboard-chart" title={chart.title}>
             <div className="warden-chart-height">
               <Bar aria-label={chart.title} options={{ ...SHARED_CHART_OPTIONS, plugins: { ...SHARED_CHART_OPTIONS.plugins, legend: { display: false } } }}
@@ -366,8 +380,8 @@ const WardenDashboard = () => {
                 <Database size={20} />
               </div>
               <div>
-                <span className="font-bold text-lg text-slate-800">ERP Hosteller Records Synchronization</span>
-                <p className="text-xs text-slate-500 font-normal m-0">Review differences between live ERP API and saved database enrollments</p>
+                <span className="font-bold text-lg text-slate-800">IMS Hosteller Records Synchronization</span>
+                <p className="text-xs text-slate-500 font-normal m-0">Review differences between local IMS and saved database enrollments</p>
               </div>
             </div>
           }
@@ -397,7 +411,7 @@ const WardenDashboard = () => {
               {/* Quick Summary Cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="bg-slate-50 p-4 rounded-surface border border-slate-100">
-                  <div className="text-xs uppercase font-bold text-slate-400">Total in ERP</div>
+                  <div className="text-xs uppercase font-bold text-slate-400">Total in IMS</div>
                   <div className="text-xl font-black text-slate-800 mt-1">{erpSync.totalErpCount}</div>
                 </div>
                 <div className="bg-slate-50 p-4 rounded-surface border border-slate-100">

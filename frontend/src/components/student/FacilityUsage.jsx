@@ -1,6 +1,7 @@
 import { PermissionNativeButton } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
 import { studentAPI } from '../../services/api';
+import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import { Wifi, Plus, Clock, DollarSign, CheckCircle, AlertCircle } from 'lucide-react';
 
 const FacilityUsage = () => {
@@ -97,10 +98,8 @@ const FacilityUsage = () => {
 
   return (
     <div>
-      <div className="module-page-heading mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Hostel Facilities</h1>
-        <p className="text-gray-600 mt-2">Use available facilities and track your usage</p>
-      </div>
+      <WorkspaceContextHeader headingAs="h1" title="Hostel Facilities"
+        description="Use available facilities and track your usage." />
 
       {message.text && (
         <div className={`mb-4 p-3 rounded-control flex items-center ${

@@ -5,22 +5,25 @@ import {
   Chart as ChartJS, ArcElement, Tooltip as ChartTooltip, Legend,
   CategoryScale, LinearScale, BarElement,
 } from 'chart.js';
-import { Bar, Doughnut } from 'react-chartjs-2';
+import { Bar } from 'react-chartjs-2';
 import { adminAPI } from '../../services/api';
 import DailyRateReport from '../mess/DailyRateReport';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import RoomOccupancyAnalysis from '../common/RoomOccupancyAnalysis';
 import './AdminWorkspace.css';
 
 ChartJS.register(ArcElement, ChartTooltip, Legend, CategoryScale, LinearScale, BarElement);
 
 const { Text } = Typography;
 const BLUE = '#2454ed';
-const GOLD = '#f4b544';
 const roleColors = { Student: BLUE, Warden: '#7652c6', Mess: '#147d71', Admin: '#c88013', Parent: '#7587a3' };
-const occupancyOptions = {
-  cutout: '76%',
-  maintainAspectRatio: false,
-  plugins: { legend: { display: false } },
+
+const adminRoomAssignment = {
+  async loadResidents(room) {
+    const response = await adminAPI.getAssignableStudents({ hostel_id: room.hostel_id });
+    return response.data?.data ?? [];
+  },
+  assign: (room, residentId) => adminAPI.assignRoomStudents(room.id, { student_ids: [residentId] }),
 };
 
 const AdminDashboard = () => {
@@ -34,8 +37,8 @@ const AdminDashboard = () => {
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
   // --- DATA FETCHING ---
-  const fetchDashboardData = useCallback(async () => {
-    setLoading(true);
+  const fetchDashboardData = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true);
     try {
       // Fetch stats (Critical)
       const statsRes = await adminAPI.getDashboardStats().catch(() => ({ data: { data: {} } }));
@@ -48,7 +51,7 @@ const AdminDashboard = () => {
     } catch (err) {
       console.error('Dashboard partially failed to load', err);
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, []);
 
@@ -97,21 +100,7 @@ const AdminDashboard = () => {
     notification.destroy(share.id);
   };
 
-  const hasBedCounts = stats?.totalBeds != null;
-  const capacity = hasBedCounts ? stats.totalBeds : stats?.totalRooms;
-  const unit = hasBedCounts ? 'beds' : 'rooms';
-  const occupancy = [
-    { label: `Occupied ${unit}`, count: hasBedCounts ? stats.occupiedBeds : stats?.occupiedRooms, color: BLUE },
-    { label: `Empty ${unit}`, count: hasBedCounts ? stats.availableBeds : stats?.availableRooms, color: GOLD },
-  ];
-  const occupancyData = {
-    labels: occupancy.map(item => item.label),
-    datasets: [{
-      data: occupancy.map(item => item.count ?? 0),
-      backgroundColor: occupancy.map(item => item.color),
-      borderWidth: 0,
-    }],
-  };
+  const totalRooms = stats?.totalRooms;
   const roles = (chartData?.userRoles?.labels ?? []).map((label, index) => ({
     label,
     count: chartData.userRoles.counts[index],
@@ -148,7 +137,7 @@ const AdminDashboard = () => {
           ['Active hostels', stats.totalHostels],
           ['Campus wardens', stats.totalWardens],
           ['Students', stats.totalStudents],
-          [hasBedCounts ? 'Bed capacity' : 'Rooms', capacity],
+          ['Total rooms', totalRooms],
         ].map(([label, value]) => (
           <div className="admin-surface admin-metric" key={label}>
             <dt>{label}</dt>
@@ -157,34 +146,18 @@ const AdminDashboard = () => {
         ))}
       </dl>
 
-      <div className="admin-overview-panels">
-        <section className="admin-surface admin-overview-panel" aria-labelledby="bed-occupancy-title">
-          <div className="admin-panel-heading">
-            <h3 id="bed-occupancy-title">{hasBedCounts ? 'Bed occupancy' : 'Room occupancy'}</h3>
-            <span className="admin-current-label">Current</span>
-          </div>
-          <p>Occupied and empty {unit} across your hostels</p>
-          <div className="admin-occupancy">
-            <div className="admin-occupancy-chart">
-              {capacity > 0 && <Doughnut data={occupancyData} options={occupancyOptions}
-                aria-label={occupancy.map(({ label, count }) => `${label}: ${count ?? 'unavailable'}`).join(', ')} role="img" />}
-              <div className="admin-occupancy-total">
-                <strong>{capacity ?? '—'}</strong>
-                <span>{hasBedCounts ? 'bed capacity' : 'total rooms'}</span>
-              </div>
-            </div>
-            <ul className="admin-legend">
-              {occupancy.map(({ label, color, count }) => (
-                <li key={label} title={`${label}: ${count ?? 'unavailable'}`}>
-                  <span className="admin-legend-dot" style={{ backgroundColor: color }} />
-                  {label}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <p className="admin-occupancy-note">Monitor available capacity before assigning rooms.</p>
-        </section>
+      <RoomOccupancyAnalysis
+        stats={stats}
+        showHostelBreakdown
+        fetchRoomDetails={adminAPI.getRoomOccupancy}
+        setRoomAvailability={adminAPI.setRoomAvailability}
+        setRoomCategories={adminAPI.setRoomCategories}
+        assignment={adminRoomAssignment}
+        onRoomsChanged={() => fetchDashboardData({ quiet: true })}
+        title="Room occupancy analysis"
+      />
 
+      <div className="admin-overview-panels">
         <section className="admin-surface admin-overview-panel" aria-labelledby="user-distribution-title">
           <h3 id="user-distribution-title">User distribution</h3>
           <p>Accounts by role</p>
@@ -200,13 +173,13 @@ const AdminDashboard = () => {
             </ul>
           ) : <p>No account counts available.</p>}
         </section>
-      </div>
 
-      <Card className="admin-surface admin-financial-panel" title="Monthly Financial Analysis">
-        <div className="h-96">
-          <Bar data={monthlyFinancialsData} options={{ responsive: true, maintainAspectRatio: false }} />
-        </div>
-      </Card>
+        <Card className="admin-surface admin-financial-panel" title="Monthly Financial Analysis">
+          <div className="h-72">
+            <Bar data={monthlyFinancialsData} options={{ responsive: true, maintainAspectRatio: false }} />
+          </div>
+        </Card>
+      </div>
 
         {/* --- LIVE SHARE MODAL --- */}
         <Modal

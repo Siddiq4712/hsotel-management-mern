@@ -1,14 +1,15 @@
 import { cornerRadius } from '../../theme/cornerRadius';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
+import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Card, Form, Input, Button, InputNumber,
   Typography, Row, Col, message,
   Space, Skeleton,
-  Tag, Empty, Modal, Switch, Alert, Tabs
+  Tag, Modal, Switch, Alert, Tabs, Table
 } from 'antd';
 import {
-  Building, MapPin, Phone, Mail, Users, RotateCcw, Plus
+  Building, Phone, Mail, Users, RotateCcw, Plus
 } from 'lucide-react';
 import { adminAPI } from '../../services/api';
 import HostelDetailsModal from './HostelDetailsModal';
@@ -204,21 +205,8 @@ const ManageHostelsSection = () => {
   });
 
   return (
-    <div className="hostel-directory" aria-busy={loading}>
-      <dl className="admin-metrics hostel-metrics">
-        {[
-          ['Hostels', stats.total],
-          ['Total beds', stats.capacity],
-          ['Total rooms', stats.rooms],
-        ].map(([label, value]) => (
-          <div className="admin-surface admin-metric" key={label}>
-            <dt>{label}</dt>
-            <dd>{loading && !hostels.length ? <Skeleton.Input active size="small" /> : value}</dd>
-          </div>
-        ))}
-      </dl>
-
-      <div className="admin-surface hostel-directory-toolbar">
+    <div className="workspace-data-panel" aria-busy={loading}>
+      <div className="hostel-directory-toolbar">
         <Input type="search" aria-label="Search hostels" placeholder="Search name or address" allowClear
           onPressEnter={event => setSearch(event.currentTarget.value)} onClear={() => setSearch('')} />
         <Space>
@@ -228,57 +216,31 @@ const ManageHostelsSection = () => {
         <Button loading={loading} onClick={fetchHostels}>Refresh</Button>
       </div>
 
-      {error && <Alert type="error" showIcon title={error} />}
-      <div className="hostel-directory-grid">
-        {loading ? (
-          Array.from({ length: 2 }, (_, index) => (
-            <div className="admin-surface hostel-directory-card" key={index}><Skeleton active /></div>
-          ))
-        ) : hostels.length > 0 ? hostels.map(hostel => {
-          const rooms = roomCount(hostel);
-          return (
-            <article className="admin-surface hostel-directory-card" key={hostel.id}>
-              <div className="admin-panel-heading">
-                <h3>{hostel.name}</h3>
-                <Tag className="hostel-status" variant="filled" color={hostel.is_active ? 'blue' : 'default'}>
-                  {hostel.is_active ? 'Active' : 'Inactive'}
-                </Tag>
-              </div>
-              <div className="hostel-card-capacity">
-                <span>{rooms} {rooms === 1 ? 'room' : 'rooms'}</span>
-                <span>{hostel.capacity} beds</span>
-              </div>
-              {(hostel.address || hostel.contact_number || hostel.email) && (
-                <div className="hostel-card-contact">
-                  {hostel.address && <span><MapPin size={14} aria-hidden="true" />{hostel.address}</span>}
-                  {hostel.contact_number && <span><Phone size={14} aria-hidden="true" />{hostel.contact_number}</span>}
-                  {hostel.email && <span><Mail size={14} aria-hidden="true" />{hostel.email}</span>}
-                </div>
-              )}
-              <div className="hostel-card-batches">
-                <p>Assigned batches</p>
-                {hostel.batches?.length ? (
-                  <ul>
-                    {hostel.batches.map(batch => <li key={batch.id}>
-                      {(batch.college ?? 'nec').toUpperCase()} — {batch.name} ({batch.gender || 'Gender needs setup'})
-                    </li>)}
-                  </ul>
-                ) : <span aria-label="No assigned batches">—</span>}
-              </div>
-              <div className="hostel-card-actions">
-                <Button onClick={() => setBatchHostel(hostel)} disabled={!hostel.is_active}>Assign batches</Button>
-                <Button onClick={() => setSelectedHostelId(hostel.id)} disabled={Boolean(deletingId)} aria-label={`Edit ${hostel.name}`}>Edit details</Button>
-                <Button danger loading={deletingId === hostel.id} disabled={Boolean(deletingId)} onClick={() => remove(hostel)}
-                  aria-label={`Delete ${hostel.name}`}>Delete</Button>
-              </div>
-            </article>
-          );
-        }) : !error && (
-          <div className="admin-surface hostel-directory-empty">
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search ? 'No hostels match your search.' : 'No hostels yet.'} />
-          </div>
-        )}
-      </div>
+      {error && <div className="workspace-data-content"><Alert type="error" showIcon title={error} /></div>}
+      {!loading && !error && <WorkspaceTableSummary entries={[
+        ['Hostels', stats.total], ['Total beds', stats.capacity], ['Total rooms', stats.rooms],
+      ]} />}
+      <Table rowKey="id" loading={loading} dataSource={error ? [] : hostels} scroll={{ x: 1220 }} pagination={{ pageSize: 10 }}
+        locale={{ emptyText: error ? 'Hostels could not be loaded.' : search ? 'No hostels match your search.' : 'No hostels yet.' }}
+        columns={[
+          { title: 'Hostel', key: 'name', width: 230, render: (_, hostel) => <><Text strong>{hostel.name}</Text>
+            {hostel.address && <div><Text type="secondary">{hostel.address}</Text></div>}</> },
+          { title: 'Status', key: 'status', render: (_, hostel) => <Tag variant="filled" color={hostel.is_active ? 'processing' : 'default'}>{hostel.is_active ? 'Active' : 'Inactive'}</Tag> },
+          { title: 'Rooms', key: 'rooms', align: 'right', render: (_, hostel) => roomCount(hostel) },
+          { title: 'Beds', dataIndex: 'capacity', align: 'right' },
+          { title: 'Student beds free', dataIndex: 'studentFreeBeds', align: 'right' },
+          { title: 'Staff beds free', dataIndex: 'staffFreeBeds', align: 'right' },
+          { title: 'Unavailable rooms', dataIndex: 'unavailableRooms', align: 'right' },
+          { title: 'Contact', key: 'contact', render: (_, hostel) => <>{hostel.contact_number || '—'}{hostel.email && <div>{hostel.email}</div>}</> },
+          { title: 'Assigned batches', key: 'batches', render: (_, hostel) => hostel.batches?.length ? hostel.batches.map(batch => (
+            <div key={batch.id}>{(batch.college ?? 'nec').toUpperCase()} · {batch.name} ({batch.gender || 'Gender needs setup'})</div>
+          )) : '—' },
+          { title: 'Actions', key: 'actions', width: 260, align: 'right', render: (_, hostel) => <Space wrap>
+            <Button size="small" onClick={() => setBatchHostel(hostel)} disabled={!hostel.is_active}>Assign batches</Button>
+            <Button size="small" onClick={() => setSelectedHostelId(hostel.id)} disabled={Boolean(deletingId)} aria-label={`Edit ${hostel.name}`}>Edit details</Button>
+            <Button size="small" danger loading={deletingId === hostel.id} disabled={Boolean(deletingId)} onClick={() => remove(hostel)} aria-label={`Delete ${hostel.name}`}>Delete</Button>
+          </Space> },
+        ]} />
       <HostelDetailsModal hostelId={selectedHostelId} onClose={() => setSelectedHostelId(null)}
         onSaved={() => { setSelectedHostelId(null); fetchHostels(); }} />
       <AssignHostelBatches hostel={batchHostel} onClose={() => setBatchHostel(null)} onSaved={fetchHostels} />

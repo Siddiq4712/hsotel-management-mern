@@ -17,15 +17,16 @@ export function useWardenHostelName() {
   const scope = useWorkspaceScope();
   const staff = useStaffWorkspace();
   const { user } = useAuth();
+  if (staff?.headerScope) return undefined;
   return scope?.name || staff?.hostel?.name || user?.hostel?.name || user?.Hostel?.name;
 }
 
-export default function WardenWorkspace({ children, batchRouted = false, showHostelCard = true }) {
+export default function WardenWorkspace({ children, batchRouted = false, showHostelCard = true, showInventoryDescription = true }) {
   const staff = useStaffWorkspace();
   if (!staff) return children;
   return (
     <WorkspaceScope label="Hostel" showBar={showHostelCard} scope={{ kind: 'hostel', id: staff.hostel.id, name: staff.hostel.name }}
-      description={batchRouted ? "Student enrollment follows the hostel assigned to each batch." : staff.inventory?.name}>
+      description={batchRouted ? "Student enrollment follows the hostel assigned to each batch." : showInventoryDescription ? staff.inventory?.name : undefined}>
       {children}
     </WorkspaceScope>
   );

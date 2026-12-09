@@ -32,10 +32,11 @@ describe('Shared workspace navigation', { timeout: 30000 }, () => {
 
     expect(sections).toEqual([
       ['Workspace', ['Overview']],
-      ['Hostel Operations', ['Manage Hostels', 'Manage Rooms', 'Manage Batches', 'Monthly Attendance Import']],
+      ['Hostel Operations', ['Manage Hostels', 'Manage Residents', 'Manage Inventories', 'Manage Rooms', 'Manage Batches', 'Monthly Attendance Import']],
       ['Requests', ['Mess Reductions', 'Gate Pass Logs']],
+      ['Reports', ['Mess Reports']],
       ['Administration', ['Manage Users', 'Screen Permissions', 'Activity Logs']],
-      ['Configuration', ['Income Types', 'Expense Types', 'Units of Measure']],
+      ['Configuration', ['Workflow Settings', 'Income Types', 'Expense Types', 'Units of Measure']],
     ]);
   });
 
@@ -48,13 +49,30 @@ describe('Shared workspace navigation', { timeout: 30000 }, () => {
     mount();
     expect(screen.getByRole('button', { name: 'Expand navigation' })).toBeInTheDocument();
   });
+  it.each([
+    ['admin', 'Overview'], ['warden', 'Dashboard'], ['mess', 'Dashboard'],
+    ['student', 'Dashboard'], ['parent', 'Overview'], ['security', 'Gate Console'],
+  ])('puts the %s desktop collapse control beside the sidebar search', (workspace, menuLabel) => {
+    useAuth.mockReturnValue({ user: { role: workspace }, logout: vi.fn() });
+    mount({ workspace });
+    const sidebar = screen.getByRole('complementary');
+    const search = within(sidebar).getByRole('textbox', { name: 'Search navigation' });
+    const toggle = within(sidebar).getByRole('button', { name: 'Collapse navigation' });
+    expect(within(sidebar).getByRole('menuitem', { name: menuLabel, exact: true })).toBeInTheDocument();
+    expect(toggle.parentElement).toContainElement(search);
+    expect(within(screen.getByRole('banner')).queryByRole('button', { name: 'Collapse navigation' })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(within(sidebar).getByRole('button', { name: 'Expand navigation' })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(sidebar).queryByRole('textbox', { name: 'Search navigation' })).toBeNull();
+  });
   it('filters navigation and preserves the admin workspace in the destination', () => {
     const select = vi.fn();
     mount({ workspace: 'mess', setCurrentView: select });
     fireEvent.change(screen.getByRole('textbox', { name: 'Search navigation' }), { target: { value: 'purchase orders' } });
     const nav = screen.getByRole('navigation', { name: 'Workspace navigation' });
     expect(within(nav).queryByText('Manage Menus')).not.toBeInTheDocument();
-    fireEvent.click(within(nav).getByText('Purchase Orders'));
+    fireEvent.click(within(nav).getByText('Purchases'));
     expect(select).toHaveBeenCalledWith('purchase-orders');
     expect(screen.getByTestId('location')).toHaveTextContent('/purchase-orders?workspace=mess');
   });
@@ -89,6 +107,22 @@ describe('Shared workspace navigation', { timeout: 30000 }, () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
     expect(useAuth().logout).toHaveBeenCalledOnce();
   });
+  it('groups admin reports under one navigation entry and highlights legacy report links', () => {
+    mount({ workspace: 'admin', currentView: 'admin-reports/daily-rate' });
+    const nav = screen.getByRole('navigation', { name: 'Workspace navigation' });
+    expect(within(nav).queryByText('Monthly Mess Report')).not.toBeInTheDocument();
+    expect(within(nav).queryByText('Daily Rate Report')).not.toBeInTheDocument();
+    expect(within(nav).queryByText('Mess Expense Details')).not.toBeInTheDocument();
+    expect(within(nav).queryByText('Additional Food Report')).not.toBeInTheDocument();
+    const reports = within(nav).getByRole('menuitem', { name: 'Mess Reports' });
+    expect(reports).toHaveClass('ant-menu-item-selected');
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search navigation' }), { target: { value: 'Additional Food' } });
+    expect(within(nav).getByRole('menuitem', { name: 'Mess Reports' })).toBeInTheDocument();
+    fireEvent.click(within(nav).getByRole('menuitem', { name: 'Mess Reports' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin-reports?workspace=admin');
+  });
+
   it('groups inventory tools under one navigation entry and highlights legacy stock links', () => {
     mount({ workspace: 'mess', currentView: 'stock' });
     const nav = screen.getByRole('navigation', { name: 'Workspace navigation' });

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { adminAPI } from '../../services/api';
-import { Wifi, Plus, CheckCircle, AlertCircle, Edit, Trash2 } from 'lucide-react';
+import { Plus, CheckCircle, AlertCircle } from 'lucide-react';
+import { Table } from 'antd';
 
 const ManageFacilityTypes = () => {
   const [facilityTypes, setFacilityTypes] = useState([]);
@@ -95,50 +96,15 @@ const ManageFacilityTypes = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {facilityTypes.map((facilityType) => (
-          <div key={facilityType.id} className="bg-white rounded-control shadow-md p-6">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center">
-                <div className="bg-blue-100 p-3 rounded-control">
-                  <Wifi className="text-blue-600" size={24} />
-                </div>
-                <div className="ml-3">
-                  <h3 className="text-lg font-semibold text-gray-900">{facilityType.name}</h3>
-                </div>
-              </div>
-              <div className="flex space-x-2">
-                <button className="text-blue-600 hover:text-blue-800 p-1">
-                  <Edit size={16} />
-                </button>
-                <button className="text-red-600 hover:text-red-800 p-1">
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            </div>
-
-            {facilityType.description && (
-              <div className="text-sm text-gray-600 mb-4">
-                <p>{facilityType.description}</p>
-              </div>
-            )}
-
-            <div className="text-sm text-gray-500 pt-2 border-t border-gray-200">
-              Created: {new Date(facilityType.createdAt).toLocaleDateString()}
-            </div>
-          </div>
-        ))}
+      <div className="workspace-data-panel">
+        <Table rowKey="id" dataSource={facilityTypes} scroll={{ x: 520 }} pagination={{ pageSize: 12, hideOnSinglePage: true }}
+          locale={{ emptyText: 'No facility types yet.' }}
+          columns={[
+            { title: 'Facility type', dataIndex: 'name' },
+            { title: 'Description', dataIndex: 'description', render: value => value || '—' },
+            { title: 'Created', dataIndex: 'createdAt', width: 140, render: value => value ? new Date(value).toLocaleDateString('en-IN') : '—' },
+          ]} />
       </div>
-
-      {facilityTypes.length === 0 && (
-        <div className="text-center py-12">
-          <Wifi className="mx-auto h-12 w-12 text-gray-400" />
-          <h3 className="mt-2 text-sm font-medium text-gray-900">No facility types</h3>
-          <p className="mt-1 text-sm text-gray-500">
-            Get started by creating your first facility type.
-          </p>
-        </div>
-      )}
 
       {/* Create Facility Type Modal */}
       {showCreateModal && (

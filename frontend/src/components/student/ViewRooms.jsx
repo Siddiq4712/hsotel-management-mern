@@ -1,11 +1,17 @@
 import React, { useEffect, useMemo, useState, useCallback } from "react";
+import { Empty, Spin, Table, Tag } from "antd";
+import moment from "moment";
 import {
   Bed, ShieldCheck, ShowerHead, Laptop,
-  Layers, Square, X, Home, 
+  Square, X, Home,
   Loader2, CheckCircle2, AlertCircle, Clock,
   ChevronRight, Users, User as UserIcon
 } from "lucide-react";
 import { studentAPI } from "../../services/api";
+import StudentRequestPage from "./StudentRequestPage";
+import { RequestPanel, requestPagination } from "../common/RequestQueue";
+
+const requestStatusColors = { pending: 'gold', approved: 'green', rejected: 'red' };
 
 /* ---------- ARCHITECTURAL CONSTANTS ---------- */
 const ROOM_TYPES = {
@@ -46,6 +52,7 @@ const ViewRooms = () => {
   const [blueprintData, setBlueprintData] = useState({});
   const [roomsLiveMap, setRoomsLiveMap] = useState({});
   const [myRequests, setMyRequests] = useState([]);
+  const [roomNumbers, setRoomNumbers] = useState({});
   const [hasActiveAllotment, setHasActiveAllotment] = useState(false);
  
   const [selectedRoom, setSelectedRoom] = useState(null);
@@ -76,8 +83,10 @@ const ViewRooms = () => {
 
       const liveRooms = roomsRes.data?.data || [];
       const liveMap = {};
+      const numbers = {};
       
-      liveRooms.forEach(room => { 
+      liveRooms.forEach(room => {
+        numbers[room.id] = room.room_number;
         if (room.layout_slot) {
           // NORMALIZATION: DB '0-1-0' (Floor-Row-Col) -> Grid '1-0' (Row-Col)
           const parts = room.layout_slot.split('-');
@@ -86,6 +95,7 @@ const ViewRooms = () => {
         }
       });
       setRoomsLiveMap(liveMap);
+      setRoomNumbers(numbers);
 
       setMyRequests(requestsRes.data?.data || []);
       const activeAllotment = profileRes.data?.data?.tbl_RoomAllotments?.[0];
@@ -142,33 +152,16 @@ const ViewRooms = () => {
     } finally { setRequestingRoomId(null); }
   };
 
-  if (loading) return (
-    <div className="flex h-screen items-center justify-center bg-white">
-      <div className="flex flex-col items-center gap-3">
-        <Loader2 className="animate-spin text-blue-900" size={32} />
-        <span className="text-[10px] font-black uppercase tracking-widest text-blue-900">Syncing Blueprint...</span>
-      </div>
-    </div>
-  );
-
-  return (
-    <div className="module-page min-h-screen bg-[#fcfdff] p-4 md:p-8 font-serif">
-      <header className="max-w-[1400px] mx-auto flex flex-col md:flex-row justify-between items-start md:items-end border-b-2 border-blue-900 pb-6 mb-8 gap-4">
-        <div className="flex items-center gap-4">
-          <div className="p-2 bg-blue-900 text-white rounded-control shadow-xl"><Layers size={24} /></div>
-          <div>
-            <h1 className="text-2xl font-black uppercase tracking-tighter text-blue-900 italic">Blueprint Explorer</h1>
-            <p className="text-[9px] font-bold text-blue-400 uppercase tracking-widest">Hover to see occupants • Click to initialize booking</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-4 bg-white p-3 border border-blue-50">
+  const requestForm = (
+      <RequestPanel title="Room layout" filters={<div className="flex flex-wrap gap-3" aria-label="Room status legend">
            <LegendItem icon={Bed} label="Available" color="text-blue-900" />
            <LegendItem icon={Clock} label="Requested" color="text-green-600" />
            <LegendItem icon={AlertCircle} label="Full" color="text-orange-500" />
-        </div>
-      </header>
-
-      <main className="max-w-[1400px] mx-auto bg-white p-4 md:p-12 border-2 border-blue-100 shadow-2xl relative overflow-auto">
+        </div>}>
+      {loading ? <div className="request-panel-body text-center"><Spin aria-label="Loading room layout" /></div> : !grid.length ? (
+        <div className="request-panel-body"><Empty description="Room layout is unavailable" /></div>
+      ) : (
+      <div className="student-room-map relative">
         <div className="absolute inset-0 opacity-[0.04] pointer-events-none" style={{ backgroundImage: 'linear-gradient(#1e3a8a 1px, transparent 1px), linear-gradient(90deg, #1e3a8a 1px, transparent 1px)', backgroundSize: '40px 40px' }} />
         <div className="relative z-10 flex flex-col items-center min-w-max">
           <EntranceLabel side={layoutConfig?.entrance_side} />
@@ -199,8 +192,33 @@ const ViewRooms = () => {
           </div>
           {layoutConfig?.entrance_side === 'b' && <EntranceLabel side="b" />}
         </div>
-      </main>
+      </div>
+      )}
+      </RequestPanel>
+  );
 
+  const requestHistory = (
+    <RequestPanel title="Room request history" count={myRequests.length}>
+      <Table rowKey="id" dataSource={myRequests} loading={loading} pagination={requestPagination} scroll={{ x: 560 }}
+        locale={{ emptyText: 'No room requests yet' }}
+        columns={[
+          { title: 'Request', dataIndex: 'id', render: id => `#${id}` },
+          { title: 'Room', dataIndex: 'room_id', render: id => roomNumbers[id] || `Room #${id}` },
+          { title: 'Requested on', dataIndex: 'requested_at', render: value => value ? moment(value).format('DD MMM YYYY') : '—' },
+          { title: 'Status', dataIndex: 'status', render: status => <Tag color={requestStatusColors[status]} className="capitalize">{status}</Tag> },
+          { title: 'Remarks', dataIndex: 'remarks', render: value => value || '—' },
+        ]}
+      />
+    </RequestPanel>
+  );
+
+  return (
+    <StudentRequestPage title="Hostel Rooms"
+      description="Explore available rooms and track your room requests."
+      tabs={[
+        { key: 'request', label: 'New request', children: requestForm },
+        { key: 'history', label: 'Request history', children: requestHistory },
+      ]}>
       {hoveredRoom && <OccupantTooltip occupants={hoverOccupants} pos={mousePos} roomNumber={hoveredRoom.room_number} />}
       
       {selectedRoom && (
@@ -215,7 +233,7 @@ const ViewRooms = () => {
           onConfirm={() => handleRequestRoom(selectedRoom.id)}
         />
       )}
-    </div>
+    </StudentRequestPage>
   );
 };
 
@@ -335,7 +353,11 @@ function RoomInteractionModal({ room, occupants, occupantsLoading, request, isRe
   );
 }
 
-function LegendItem({ icon: Icon, label, color }) { return (<div className="flex items-center gap-2"><Icon size={12} className={color} /><span className="text-[9px] font-black uppercase text-slate-500">{label}</span></div>); }
+function LegendItem({ icon: Icon, label, color }) {
+  return <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+    <Icon size={14} className={color} aria-hidden="true" />{label}
+  </span>;
+}
 function EntranceLabel({ side }) { if (!['t', 'b'].includes(side)) return null; return <div className={`bg-orange-600 text-white px-10 py-2 text-[10px] font-black uppercase tracking-[0.4em] shadow-xl ${side === 't' ? 'mb-6' : 'mt-6'}`}>Entrance</div>; }
 function SideEntranceLabel({ side }) { return <div className={`${side === 'l' ? 'mr-10 rotate-180' : 'ml-10'} bg-orange-600 text-white px-2 py-10 text-[10px] font-black uppercase tracking-[0.4em] [writing-mode:vertical-lr] shadow-xl`}>Entrance</div>; }
 

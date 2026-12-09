@@ -1,10 +1,22 @@
 import {
   User, ParentStudent, Enrollment, HostelRoom, RoomAllotment,
-  Attendance, StudentFee, MessBill, Leave, Outpass, Complaint,
-  HostelNotice, InAppNotification, Hostel
+  Attendance, GPSAttendance, StudentFee, MessBill, Leave, Outpass, Complaint,
+  HostelNotice, InAppNotification, Hostel, DayReductionRequest, ReductionDecision, sequelize
 } from '../models/index.js';
 import { Op } from 'sequelize';
 import bcrypt from 'bcryptjs';
+import { outpassConsentIncludes } from './outpassController.js';
+import { getHostelWorkflowSettings } from '../services/workflowSettingsService.js';
+import {
+  attachWorkflowSteps,
+  dispatchStageNotifications,
+  recordPreApprovalDecision,
+  workflowError,
+} from '../services/workflowEngine.js';
+import { PENDING_LEAVE_STATUSES } from '../../shared/workflowSettings.js';
+import { outpassClearanceAuditFields } from '../services/outpassRequests.js';
+import { getTimeZoneDateString } from '../utils/dateUtils.js';
+import { mergeRecordedAttendance } from '../utils/recordedAttendance.js';
 
 // Helper to verify parent-student link
 const verifyLink = async (parentId, studentId) => {
@@ -13,6 +25,23 @@ const verifyLink = async (parentId, studentId) => {
   });
   return !!link;
 };
+
+async function readAttendanceDays(studentId, today) {
+  const throughToday = { [Op.lte]: today };
+  const [manual, gps] = await Promise.all([
+    Attendance.findAll({
+      where: { student_id: studentId, date: throughToday, [Op.or]: [{ is_monthly: false }, { is_monthly: null }] },
+      attributes: ['student_id', 'date', 'status', 'reduction_request_id'],
+      order: [['date', 'DESC'], ['id', 'DESC']],
+    }),
+    GPSAttendance.findAll({
+      where: { user_id: studentId, attendance_date: throughToday },
+      attributes: ['id', 'user_id', 'attendance_date', 'status'],
+      order: [['marked_at', 'DESC'], ['id', 'DESC']],
+    }),
+  ]);
+  return mergeRecordedAttendance(manual, gps).map(({ date, status }) => ({ date, status }));
+}
 
 export const getLinkedStudents = async (req, res) => {
   try {
@@ -32,6 +61,59 @@ export const getLinkedStudents = async (req, res) => {
   } catch (error) {
     console.error('Get linked students error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+export const getStudentRequests = async (req, res) => {
+  try {
+    const studentId = Number(req.params.studentId);
+    const page = Number(req.query.page ?? 1);
+    const kind = req.query.kind;
+    const requestTypes = {
+      outpass: { model: Outpass, fields: ['purpose', 'destination', 'exit_time', 'return_time'], include: outpassConsentIncludes },
+      leave: { model: Leave, fields: ['leave_type', 'reason'] },
+      reduction: { model: DayReductionRequest, fields: ['category', 'reason', 'activity'] },
+    };
+    if (!Number.isSafeInteger(studentId) || studentId < 1 || !Number.isSafeInteger(page) ||
+        page < 1 || page > 100000 || typeof kind !== 'string' || !Object.hasOwn(requestTypes, kind)) {
+      return res.status(400).json({ success: false, message: 'Invalid request history filters.' });
+    }
+    if (!await verifyLink(req.user.userId, studentId)) {
+      return res.status(403).json({ success: false, message: 'Access denied: Student is not linked to this parent account' });
+    }
+
+    const { model, fields, include } = requestTypes[kind];
+    const pageSize = 20;
+    const rows = await model.findAll({
+      where: { student_id: studentId },
+      attributes: ['id', 'hostel_id', 'status', 'from_date', 'to_date', 'createdAt', ...fields],
+      ...(include ? { include: include() } : {}),
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+      limit: pageSize + 1,
+      offset: (page - 1) * pageSize,
+    });
+    const requests = await attachWorkflowSteps(rows.slice(0, pageSize), kind);
+    const data = requests.map(row => {
+      const item = typeof row.toJSON === 'function' ? row.toJSON() : row;
+      return {
+        id: item.id,
+        status: item.status,
+        from_date: item.from_date,
+        to_date: item.to_date,
+        createdAt: item.createdAt,
+        ...Object.fromEntries(fields.map(field => [field, item[field]])),
+        ApprovalSteps: (item.ApprovalSteps || []).map(({ stage, status }) => ({ stage, status })),
+        awaiting_stages: item.awaiting_stages || [],
+        ...(kind === 'outpass' ? {
+          Hostel: { parent_approval_required: Boolean(item.Hostel?.parent_approval_required) },
+          ParentDecision: item.ParentDecision ? { decision: item.ParentDecision.decision } : null,
+        } : {}),
+      };
+    });
+    res.json({ success: true, data, pagination: { hasMore: rows.length > pageSize } });
+  } catch (error) {
+    console.error('Get parent request history error:', error);
+    res.status(500).json({ success: false, message: 'Could not load request history.' });
   }
 };
 
@@ -61,12 +143,11 @@ export const getStudentDashboard = async (req, res) => {
       include: [{ model: HostelRoom, attributes: ['room_number', 'floor'] }]
     });
 
-    // Attendance summary (P vs A vs OD)
-    const attendanceStats = await Attendance.findAll({
-      where: { student_id: studentId },
-      attributes: ['status'],
-      raw: true
-    });
+    const includeAttendanceDays = req.query.includeAttendanceDays === '1';
+    const attendanceToday = includeAttendanceDays ? getTimeZoneDateString() : null;
+    const attendanceStats = includeAttendanceDays
+      ? await readAttendanceDays(studentId, attendanceToday)
+      : await Attendance.findAll({ where: { student_id: studentId }, attributes: ['status'], raw: true });
 
     const attendanceSummary = {
       present: attendanceStats.filter(a => a.status === 'P').length,
@@ -88,18 +169,36 @@ export const getStudentDashboard = async (req, res) => {
     });
 
     // Leave History
-    const leaves = await Leave.findAll({
+    const leavesRaw = await Leave.findAll({
       where: { student_id: studentId },
+      include: [{ model: Hostel, as: 'Hostel', attributes: ['id', 'name'], required: false }],
       order: [['createdAt', 'DESC']],
       limit: 10
     });
 
     // Outpass History
-    const outpasses = await Outpass.findAll({
+    const outpassesRaw = await Outpass.findAll({
       where: { student_id: studentId },
+      attributes: { exclude: ['qr_token', ...outpassClearanceAuditFields] },
+      include: outpassConsentIncludes(),
       order: [['createdAt', 'DESC']],
       limit: 10
     });
+
+    // Mess Reduction History
+    const reductionsRaw = await DayReductionRequest.findAll({
+      where: { student_id: studentId },
+      include: [{ model: Hostel, as: 'Hostel', attributes: ['id', 'name'], required: false }],
+      order: [['createdAt', 'DESC']],
+      limit: 10
+    });
+
+    const [leaves, outpasses, dayReductions, workflow] = await Promise.all([
+      attachWorkflowSteps(leavesRaw, 'leave'),
+      attachWorkflowSteps(outpassesRaw, 'outpass'),
+      attachWorkflowSteps(reductionsRaw, 'reduction'),
+      student.hostel_id ? getHostelWorkflowSettings(student.hostel_id) : Promise.resolve({ configuration: null }),
+    ]);
 
     // Complaint Status
     const complaints = await Complaint.findAll({
@@ -126,15 +225,27 @@ export const getStudentDashboard = async (req, res) => {
         student,
         room: allotment?.HostelRoom || null,
         attendanceSummary,
+        ...(includeAttendanceDays ? { attendanceDays: attendanceStats, attendanceToday } : {}),
         fees,
         messBills,
-        leaves,
+        leaves: leaves.map(row => ({
+          ...row,
+          document: row.document ? { name: row.document.name, mime: row.document.mime, size: row.document.size } : null,
+        })),
         outpasses,
+        dayReductions: dayReductions.map(row => ({
+          ...row,
+          document: row.document ? { name: row.document.name, mime: row.document.mime, size: row.document.size } : null,
+        })),
+        workflowSettings: workflow?.configuration || null,
         complaints,
         notices
       }
     });
   } catch (error) {
+    if (error.code === 'WORKFLOW_SETTINGS_UNAVAILABLE') {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Get student dashboard error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
@@ -168,7 +279,8 @@ export const updateProfile = async (req, res) => {
 
     await user.update({
       userName: username,
-      userMail: email
+      userMail: email,
+      ...(email !== user.userMail && { verified_email: null })
     });
 
     res.json({
@@ -216,6 +328,139 @@ export const markNotificationRead = async (req, res) => {
     res.json({ success: true, message: 'Notification marked as read' });
   } catch (error) {
     console.error('Mark notification read error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+export const decideParentLeave = async (req, res) => {
+  const { decision, remarks } = req.body || {};
+  if (!['approved', 'declined'].includes(decision)) {
+    return res.status(400).json({ success: false, message: 'Choose approve or decline.' });
+  }
+  try {
+    let postCommit = null;
+    await sequelize.transaction(async transaction => {
+      const leave = await Leave.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!leave) throw workflowError(404, 'Leave request not found.');
+      const linked = await verifyLink(req.user.userId, leave.student_id);
+      if (!linked) throw workflowError(404, 'Leave request not found.');
+      if (!PENDING_LEAVE_STATUSES.includes(leave.status)) {
+        throw workflowError(409, 'This leave request is no longer awaiting parent consent.');
+      }
+
+      const student = await User.findByPk(leave.student_id, {
+        attributes: ['userId', 'userName', 'roll_number', 'hostel_id'],
+        transaction,
+      });
+      const hostelId = leave.hostel_id || student?.hostel_id;
+      const { configuration: settings, hostel_name: hostelName } = await getHostelWorkflowSettings(hostelId, { transaction });
+
+      const result = await recordPreApprovalDecision({
+        entityType: 'leave',
+        entityId: leave.id,
+        stage: 'parent',
+        decision,
+        actor: req.user,
+        channel: 'portal',
+        remarks,
+        transaction,
+      });
+
+      if (!result.alreadyRecorded) {
+        await leave.update({ status: result.nextLeaveStatus }, { transaction });
+        postCommit = {
+          entityType: 'leave',
+          entityId: leave.id,
+          hostelName,
+          student,
+          steps: result.steps,
+          settings,
+          summaryLines: [
+            ['Leave Type', leave.leave_type],
+            ['From Date', String(leave.from_date).slice(0, 10)],
+            ['To Date', String(leave.to_date).slice(0, 10)],
+            ['Reason', leave.reason],
+          ],
+        };
+      }
+    });
+
+    if (postCommit) await dispatchStageNotifications(postCommit);
+    res.json({ success: true, message: 'Parent decision recorded for leave request.' });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
+    console.error('Parent leave decision error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+export const decideParentReduction = async (req, res) => {
+  const { decision, remarks } = req.body || {};
+  if (!['approved', 'declined'].includes(decision)) {
+    return res.status(400).json({ success: false, message: 'Choose approve or decline.' });
+  }
+  try {
+    let postCommit = null;
+    await sequelize.transaction(async transaction => {
+      const request = await DayReductionRequest.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!request) throw workflowError(404, 'Reduction request not found.');
+      const linked = await verifyLink(req.user.userId, request.student_id);
+      if (!linked) throw workflowError(404, 'Reduction request not found.');
+      if (!['pending_admin', 'needs_correction'].includes(request.status)) {
+        throw workflowError(409, 'This reduction request is no longer awaiting parent consent.');
+      }
+
+      const student = await User.findByPk(request.student_id, {
+        attributes: ['userId', 'userName', 'roll_number', 'hostel_id'],
+        transaction,
+      });
+      const { configuration: settings, hostel_name: hostelName } = await getHostelWorkflowSettings(request.hostel_id, { transaction });
+
+      const result = await recordPreApprovalDecision({
+        entityType: 'reduction',
+        entityId: request.id,
+        stage: 'parent',
+        decision,
+        actor: req.user,
+        channel: 'portal',
+        remarks,
+        transaction,
+      });
+
+      if (!result.alreadyRecorded) {
+        if (decision === 'declined') {
+          await request.update({ status: 'rejected_by_parent', decided_at: new Date() }, { transaction });
+        }
+        await ReductionDecision.create({
+          request_id: request.id,
+          actor_id: req.user.userId,
+          actor_role: 'parent',
+          action: decision === 'approved' ? 'parent_approved' : 'parent_rejected',
+          remarks: remarks || null,
+        }, { transaction });
+
+        postCommit = {
+          entityType: 'reduction',
+          entityId: request.id,
+          hostelName,
+          student,
+          steps: result.steps,
+          settings,
+          summaryLines: [
+            ['Category', request.category],
+            ['From Date', request.from_date],
+            ['To Date', request.to_date],
+            ['Reason', request.reason],
+          ],
+        };
+      }
+    });
+
+    if (postCommit) await dispatchStageNotifications(postCommit);
+    res.json({ success: true, message: 'Parent decision recorded for reduction request.' });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
+    console.error('Parent reduction decision error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };

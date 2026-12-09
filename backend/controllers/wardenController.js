@@ -1,4 +1,10 @@
-import { resolveStudentBatch, assertCanMove, listBatches, matchBatch } from '../services/batchAllocation.js';
+import { resolveStudentBatch, assertCanMove, listBatches } from '../services/batchAllocation.js';
+import {
+  getBatchTransferPreview,
+  promoteBatchWithinHostel,
+  transferBatchToHostel,
+  vacateStudents
+} from '../services/wardenBatchActions.js';
 import bcrypt from 'bcryptjs';
 import { Op } from 'sequelize';
 import moment from 'moment';
@@ -9,20 +15,58 @@ import {
   DayReductionRequest, ReductionDay, Rebate, DailyRateLog, HostelLayout, AdditionalCollection, AdditionalCollectionType, Role, sequelize,
   Outpass, StudentFee
 } from '../models/index.js';
-import { fetchStudentsFromERP } from '../services/erpStudentService.js';
+import { findImsStudent, findImsStudentsByRolls, getImsProfile, normalizeRoll } from '../services/imsStudentRecords.js';
+import { admissionScope, previewImsAdmissions, provisionImsStudent } from '../services/imsAdmission.js';
+import { decorateGuardianLoginOverrides, setGuardianLoginOverride } from '../services/parentPhoneLogin.js';
 import { importStudentRoom } from '../services/importStudentRoom.js';
+import { assertRoomOccupancy, assignStudentsToRoom, resolveRoomCategory } from '../services/roomAllotment.js';
+import { createStaffResident } from '../services/staffResidentEnrollment.js';
+
+const occupancyModels = { RoomAllotment, User };
 import { archiveRoomTemplate } from '../services/roomTemplates.js';
-import { passwordFromDob, readStudentDob } from '../../shared/studentDob.js';
+import {
+  computeHostelCapacity,
+  getDetailedRoomOccupancyAnalysis,
+  listRoomOccupancyDetails,
+  occupancyAllotments,
+  roomState,
+} from '../services/roomOccupancy.js';
 import { importedStudentPassword, studentImportSettings } from '../services/studentImportPassword.js';
 import { normalizeCollege, assertAdmissionSource } from '../../shared/colleges.js';
+import {
+  FILL_STRATEGIES,
+  DEPARTMENT_RULES,
+  BATCH_RULES,
+  RULE_ENFORCEMENTS,
+  normalizeDepartment,
+  normalizeAllocationPolicy,
+} from '../../shared/roomAllocationRules.js';
+import {
+  allocateStudentRoom,
+  bulkAutoAllocateRooms,
+  orderStudentsForAllocation,
+  transferStudentHostel,
+  transferStudentRoom,
+} from '../services/autoRoomAllocation.js';
 import { withBatchInventory } from '../services/batchInventory.js';
 import { readPermissionPolicy } from '../services/permissions.js';
+import { getHostelWorkflowSettings } from '../services/workflowSettingsService.js';
+import { createOutpassRequest, leaveOutpassRequest, OutpassPolicyError } from '../services/outpassRequests.js';
+import {
+  assertPreApprovalsSatisfied,
+  attachWorkflowSteps,
+  dispatchStageNotifications,
+  notifyOverrideParties,
+} from '../services/workflowEngine.js';
+import { isLeavePendingStatus, PENDING_LEAVE_STATUSES } from '../../shared/workflowSettings.js';
 import { can } from '../../shared/permissions.js';
 
-const getHostelId = (user) => {
+export const getHostelId = (user) => {
   const hId = user?.hostelId || user?.hostel_id;
   return (hId && hId !== 0) ? hId : null;
 };
+
+const canOverrideGuardianLogin = (role, grants) => role === 'admin' || (role === 'warden' && can(grants, role, 'students', 'edit'));
 
 const getStudentRoleIds = async (transaction = null) => {
   const roleRows = await Role.findAll({
@@ -45,6 +89,15 @@ const getStudentRoleIds = async (transaction = null) => {
 export const enrollStudent = async (req, res) => {
    const transaction = await sequelize.transaction();
    try {
+      if (req.body?.resident_type === 'staff') {
+         const resident = await createStaffResident({
+            input: req.body, hostelId: getHostelId(req.user), models: { Hostel, Role, User }, transaction,
+         });
+         await transaction.commit();
+         return res.status(201).json({
+            success: true, message: 'Staff resident enrolled successfully.', data: { resident_id: resident.userId },
+         });
+      }
       const { 
          userName: userNameRaw,
          username,
@@ -57,9 +110,21 @@ export const enrollStudent = async (req, res) => {
          create_with_default_password,
          student_type,
          studentType,
-         type
+         type,
+         department: departmentRaw,
+         department_name: departmentNameRaw,
+         auto_allocate_room,
+         room_id,
+         room_type_id,
+         preferred_floor,
+         strict_filter,
+         fill_strategy,
+         department_rule,
+         batch_rule,
+         rule_enforcement
       } = req.body;
       const userName = userNameRaw || username;
+      const studentDepartment = normalizeDepartment(departmentRaw ?? departmentNameRaw);
       const studentCollege = assertAdmissionSource(college, 'manual');
 
       const rawType = String(student_type || studentType || type || 'hosteller').trim().toLowerCase();
@@ -75,12 +140,18 @@ export const enrollStudent = async (req, res) => {
       if (!userName) throw new Error("Student name is required.");
       if (!normalizedEmail) throw new Error("Email is required (or provide roll number for auto-email).");
       if (!normalizedRollNumber) throw new Error("Roll number is required.");
+      if (studentCollege === 'nec' && (await findImsStudentsByRolls([normalizedRollNumber])).size) {
+         throw new Error('This roll number is in IMS. Use Student Register → Fetch from IMS to review and admit the student.');
+      }
 
       // ERP admission year is authoritative; roll numbers never determine the batch.
       const matchedBatch = await resolveStudentBatch(req.body.erp_batch_year ?? req.body.batch, req.user, transaction, req.body.gender, studentCollege);
       const studentGender = matchedBatch.gender;
       const resolvedSessionId = matchedBatch.id;
       const hostel_id = matchedBatch.hostel_id;
+      if (req.adminWorkspaceSelection && Number(req.staffWorkspace.hostel.id) !== Number(hostel_id)) {
+         throw new Error('This batch is assigned to a different hostel. Switch hostels before enrolling.');
+      }
 
       // DYNAMIC ROLE RETRIEVAL: Find 'student' role ID
       const studentRole = await Role.findOne({ 
@@ -108,7 +179,8 @@ export const enrollStudent = async (req, res) => {
             hostel_id: hostel_id, 
             roleId: studentRole.roleId, // Use dynamic ID
             status: true,
-            roll_number: normalizedRollNumber
+            roll_number: normalizedRollNumber,
+            ...(studentDepartment ? { department_name: studentDepartment } : {})
          }, { transaction });
       } else {
          const salt = await bcrypt.genSalt(10);
@@ -123,9 +195,11 @@ export const enrollStudent = async (req, res) => {
             userName,
             userMail: normalizedEmail,
             password: hashedPassword,
+            must_change_password: true,
             roleId: studentRole.roleId, // Use dynamic ID
             hostel_id: hostel_id,
             roll_number: normalizedRollNumber,
+            department_name: studentDepartment,
             status: true 
          }, { transaction });
       }
@@ -146,6 +220,7 @@ export const enrollStudent = async (req, res) => {
             erp_batch_year: matchedBatch.erp_batch_year,
             requires_bed: !!requires_bed,
             college: studentCollege,
+            department: studentDepartment,
             roll_number: normalizedRollNumber,
             status: 'active'
          }, { transaction });
@@ -157,13 +232,74 @@ export const enrollStudent = async (req, res) => {
             erp_batch_year: matchedBatch.erp_batch_year,
             requires_bed: !!requires_bed,
             college: studentCollege,
+            ...(studentDepartment ? { department: studentDepartment } : {}),
             roll_number: normalizedRollNumber,
             status: 'active'
          }, { transaction });
       }
 
+      let allottedRoom = null;
+      const hostelConfig = await Hostel.findByPk(hostel_id, {
+         attributes: ['id', 'auto_allocate_on_enroll'],
+         transaction
+      });
+      const shouldAutoAllocate = auto_allocate_room !== undefined
+         ? Boolean(auto_allocate_room)
+         : Boolean(hostelConfig?.auto_allocate_on_enroll);
+
+      if (room_id) {
+         const room = await HostelRoom.findOne({
+            where: { id: room_id, hostel_id, is_active: true },
+            include: [{ model: RoomType, attributes: ['id', 'name', 'capacity', 'is_active'], where: { is_active: true }, required: true }],
+            transaction,
+            lock: transaction.LOCK.UPDATE
+         });
+         if (!room) throw new Error('Selected room is not active in this hostel.');
+         const occupants = await RoomAllotment.count({ where: { room_id: room.id, is_active: true }, transaction });
+         const capacity = Number(room.RoomType?.capacity) || 0;
+         if (occupants >= capacity) throw new Error(`Room ${room.room_number} is already at full capacity.`);
+         await assertRoomOccupancy({ room, residents: [student], models: occupancyModels, transaction });
+         const existingAllotment = await RoomAllotment.findOne({ where: { student_id: student.userId, is_active: true }, transaction });
+         if (!existingAllotment) {
+            await RoomAllotment.create({
+               student_id: student.userId,
+               room_id: room.id,
+               allocation_source: 'manual',
+               allotted_by: req.user?.userId || null,
+               is_active: true
+            }, { transaction });
+            const nextCount = occupants + 1;
+            await room.update({ occupancy_count: nextCount, is_occupied: nextCount > 0 }, { transaction });
+            allottedRoom = { status: 'allotted', room_id: room.id, room_number: room.room_number, floor: room.floor ?? null, room_type_name: room.RoomType?.name || null };
+         }
+      } else if (shouldAutoAllocate) {
+         allottedRoom = await allocateStudentRoom({
+            studentId: student.userId,
+            hostelId: hostel_id,
+            sessionId: resolvedSessionId,
+            department: studentDepartment ?? student.department_name,
+            policyOverrides: { fill_strategy, department_rule, batch_rule, rule_enforcement },
+            roomTypeId: room_type_id,
+            preferredFloor: preferred_floor,
+            strictFilter: Boolean(strict_filter),
+            allocationSource: 'auto_enroll',
+            actorId: req.user?.userId || null,
+            capacityMode: 'best_effort',
+            transaction
+         });
+      }
+
       await transaction.commit();
-      res.status(201).json({ success: true, message: 'Student registered successfully' });
+      const message = allottedRoom?.status === 'allotted'
+         ? `Student registered and allotted Room ${allottedRoom.room_number}`
+         : allottedRoom?.status === 'unassigned'
+            ? `Student registered successfully (no room auto-assigned: ${allottedRoom.reason})`
+            : 'Student registered successfully';
+      res.status(201).json({
+         success: true,
+         message,
+         data: { student_id: student.userId, allotted_room: allottedRoom }
+      });
    } catch (error) {
       if (transaction) await transaction.rollback();
       res.status(400).json({ success: false, message: error.message });
@@ -174,48 +310,44 @@ export const enrollStudent = async (req, res) => {
 export const getStudents = async (req, res) => {
    try {
       const warden_hostel_id = getHostelId(req.user);
-      if (req.user.role !== 'admin' && !warden_hostel_id) return res.status(403).json({ success: false, message: 'Assign a hostel before fetching students.' });
-      if (req.user.role !== 'admin' && !warden_hostel_id) return res.status(403).json({ success: false, message: 'Assign a hostel before fetching students.' });
-      const enrollmentYear = req.query.enrollment_year?.toString().trim();
-      const authHeader = req.headers.authorization;
-      const hostellersOnly = req.query.all !== 'true';
-
-      // Local enrollments are the normal roster. ERP candidates are explicit and batch-scoped.
-      const erpStudents = req.query.source === 'erp' ? await fetchStudentsFromERP({
-         authHeader,
-         hostellersOnly,
-         hostelId: warden_hostel_id,
-         enrollmentYear: enrollmentYear || null
-      }) : [];
-
-      if (req.query.source === 'erp') {
-         const batches = await listBatches();
-         const scopedStudents = erpStudents.flatMap(student => {
-            try {
-               const batch = matchBatch(student.erp_batch_year ?? student.batch, batches, student.gender);
-               if (Number(batch.hostel_id) !== Number(warden_hostel_id)) return [];
-               return [{ ...student, batch_name: batch.name, assigned_hostel: batch.hostel_name }];
-            } catch { return []; } // Full ERP preview reports unmatched years separately.
+      if (['ims', 'erp'].includes(req.query.source)) {
+         const hostelId = admissionScope(req);
+         if (req.user.role !== 'admin' && !hostelId) return res.status(403).json({ success: false, message: 'Select a hostel before reviewing IMS admissions.' });
+         const candidates = await previewImsAdmissions(hostelId, {
+           includeRelatives: true, canOverrideGuardians: canOverrideGuardianLogin(req.user.role, req.screenPermissions?.grants),
          });
-         return res.status(200).json({
-            success: true,
-            data: scopedStudents
-         });
+         return res.json({ success: true, data: candidates });
       }
+      if (req.user.role !== 'admin' && !warden_hostel_id) return res.status(403).json({ success: false, message: 'Assign a hostel before fetching students.' });
 
       // Saved local enrollments provide stable user IDs and the current batch/hostel roster.
+      const enrollmentYear = req.query.enrollment_year?.toString().trim();
       const studentRoleIds = await getStudentRoleIds();
 
+      const numericYear = /^\d{4}$/.test(enrollmentYear || '') ? Number(enrollmentYear) : null;
+      // Staff residents have no academic enrollment; ?resident=staff lists them instead of students.
+      const staffOnly = req.query.resident === 'staff';
+      // ?include=staff lists enrolled students plus staff residents in one roster.
+      const withStaff = !staffOnly && req.query.include === 'staff';
       const enrollmentInclude = {
          model: Enrollment,
          as: 'tbl_Enrollment',
          where: { status: 'active', ...(warden_hostel_id ? { hostel_id: warden_hostel_id } : {}) },
-         required: true,
+         required: !staffOnly && !withStaff,
          include: [
             {
               model: Session,
-              attributes: ['name'],
-              where: enrollmentYear ? { name: enrollmentYear } : undefined,
+              attributes: ['name', 'erp_batch_year'],
+              where: enrollmentYear
+                ? {
+                    [Op.or]: [
+                      { name: enrollmentYear },
+                      ...(numericYear
+                        ? [{ erp_batch_year: numericYear }, { name: { [Op.like]: `${enrollmentYear}-%` } }]
+                        : [])
+                    ]
+                  }
+                : undefined,
               required: Boolean(enrollmentYear)
             }
          ]
@@ -226,7 +358,8 @@ export const getStudents = async (req, res) => {
          where: { 
             ...(warden_hostel_id ? { hostel_id: warden_hostel_id } : {}),
             status: true,
-            roleId: { [Op.in]: studentRoleIds } 
+            roleId: { [Op.in]: studentRoleIds },
+            ...(staffOnly ? { resident_type: 'staff' } : {})
          },
          attributes: { exclude: ['password'] },
          include: [
@@ -243,7 +376,10 @@ export const getStudents = async (req, res) => {
          order: [['userName', 'ASC']] 
       });
 
-      const formattedData = studentsWithModels.map(s => {
+      const roster = withStaff
+         ? studentsWithModels.filter(s => s.resident_type === 'staff' || s.tbl_Enrollment?.length)
+         : studentsWithModels;
+      const formattedData = roster.map(s => {
          const plain = s.get({ plain: true });
          const activeRoom = plain.tbl_RoomAllotments && plain.tbl_RoomAllotments.length > 0 
             ? plain.tbl_RoomAllotments[0].HostelRoom 
@@ -261,6 +397,7 @@ export const getStudents = async (req, res) => {
             session_id: plain.tbl_Enrollment?.[0]?.session_id || null,
             erp_batch_year: plain.tbl_Enrollment?.[0]?.erp_batch_year ?? null,
             college: plain.tbl_Enrollment?.[0]?.college || 'N/A',
+            department: plain.department_name || plain.tbl_Enrollment?.[0]?.department || null,
             room_number: activeRoom ? activeRoom.room_number : null
          };
       });
@@ -280,6 +417,91 @@ export const getStudents = async (req, res) => {
 // backend/controllers/wardenController.js
 
 export const bulkEnrollStudents = async (req, res) => {
+  const autoAllocateOverride = req.body.auto_allocate_room !== undefined ? Boolean(req.body.auto_allocate_room) : null;
+  const studentOrder = req.body.student_order ?? req.body.policy_overrides?.student_order ?? 'default';
+  const departmentOrder = req.body.department_order ?? req.body.policy_overrides?.department_order ?? 'none';
+  const ordering = { student_order: studentOrder, department_order: departmentOrder };
+  try {
+    normalizeAllocationPolicy(ordering);
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+  const policyOverrides = {
+    ...ordering,
+    fill_strategy: req.body.fill_strategy ?? req.body.policy_overrides?.fill_strategy,
+    department_rule: req.body.department_rule ?? req.body.policy_overrides?.department_rule,
+    batch_rule: req.body.batch_rule ?? req.body.policy_overrides?.batch_rule,
+    rule_enforcement: req.body.rule_enforcement ?? req.body.policy_overrides?.rule_enforcement,
+  };
+  if (['ims', 'api'].includes(req.body.import_source ?? 'ims')) {
+    const hostelId = admissionScope(req);
+    if (req.user.role !== 'admin' && !hostelId) return res.status(403).json({ success: false, message: 'Select a hostel before importing from IMS.' });
+    const overrideTutorApproval = req.user.role === 'admin' && Boolean(req.body.override_tutor_approval);
+    const { students } = req.body;
+    if (!Array.isArray(students) || !students.length || students.length > 250) {
+      return res.status(400).json({ success: false, message: 'Select between 1 and 250 students.' });
+    }
+    const results = { successful: 0, skipped: 0, roomsAllocated: 0, unassignedStudents: [], errors: [] };
+    let orderedStudents = students;
+    let imsRows;
+    if (studentOrder !== 'default' || departmentOrder !== 'none') {
+      try {
+        imsRows = await findImsStudentsByRolls(students.map(student => student?.roll_number));
+      } catch (error) {
+        console.error('Unable to load IMS students for room allocation:', error.message);
+        return res.status(500).json({ success: false, message: 'Unable to load IMS students for import.' });
+      }
+      orderedStudents = orderStudentsForAllocation(students.map((student, index) => {
+        const roll = normalizeRoll(student?.roll_number);
+        const row = imsRows.get(roll);
+        return { student, student_id: index + 1, roll_number: roll, name: row?.name, department: row?.department };
+      }), ordering).map(item => item.student);
+    }
+    for (const student of orderedStudents) {
+      const roll = normalizeRoll(student?.roll_number);
+      try {
+        const selections = student?.guardian_login_overrides ?? [];
+        const guardianOverridesOnly = student?.guardian_overrides_only === true;
+        if (!Array.isArray(selections) || selections.some(selection =>
+          (!Number.isSafeInteger(selection?.relation_id) && typeof selection?.relation_id !== 'string') ||
+          !/^\d{1,32}$/.test(String(selection.relation_id)) || typeof selection.phone !== 'string') ||
+          new Set(selections.map(selection => String(selection.relation_id))).size !== selections.length ||
+          (guardianOverridesOnly && !selections.length)) {
+          throw new Error('Select valid, distinct IMS guardian records to override.');
+        }
+        if (selections.length && !canOverrideGuardianLogin(req.user.role, req.screenPermissions?.grants)) {
+          throw new Error('Students edit permission is required to override guardian sign-in.');
+        }
+        const row = imsRows ? imsRows.get(roll) : await findImsStudent(roll);
+        const provisioned = await provisionImsStudent(row, {
+          hostelId: hostelId || (student?.hostel_id ? Number(student.hostel_id) : null),
+          sessionId: student?.session_id,
+          requiresBed: student?.requires_bed,
+          updateName: true,
+          overrideTutorApproval,
+          guardianLoginOverrides: selections.map(selection => ({ relationId: String(selection.relation_id), phone: selection.phone })),
+          guardianOverridesOnly,
+          allocateExistingRoom: req.body.import_source !== 'ims',
+          autoAllocateRoom: autoAllocateOverride,
+          roomTypeId: student?.room_type_id ?? req.body.room_type_id ?? null,
+          preferredFloor: student?.preferred_floor ?? req.body.preferred_floor ?? null,
+          policyOverrides,
+          actorId: req.user?.userId || null,
+        });
+        results.successful++;
+        if (provisioned.guardianOverrideIds?.length) {
+          (results.guardianOverrides ??= []).push({ roll_number: roll, relation_ids: provisioned.guardianOverrideIds });
+        }
+        if (provisioned?.allottedRoom?.status === 'allotted') results.roomsAllocated++;
+        else if (provisioned?.allottedRoom?.status === 'unassigned') {
+          results.unassignedStudents.push({ roll_number: roll, reason: provisioned.allottedRoom.reason });
+        }
+      } catch (error) {
+        results.errors.push({ name: roll, error: error.name?.startsWith('Sequelize') ? 'Unable to save admission.' : error.message });
+      }
+    }
+    return res.json({ success: true, data: results });
+  }
   const transaction = await sequelize.transaction();
   try {
     const { students = [], college: defaultCollege } = req.body;
@@ -288,6 +510,11 @@ export const bulkEnrollStudents = async (req, res) => {
     if (!Array.isArray(students) || students.length === 0) {
       throw new Error("No student records provided for bulk enrollment.");
     }
+
+    const necRolls = students.filter(student => {
+      try { return normalizeCollege(student.college ?? defaultCollege) === 'nec'; } catch { return false; }
+    }).map(student => student.roll_number || student.roll);
+    const imsCandidates = await findImsStudentsByRolls(necRolls);
 
     // Get Student Role ID dynamically
     const studentRole = await Role.findOne({ 
@@ -299,20 +526,42 @@ export const bulkEnrollStudents = async (req, res) => {
     const studentRoleIds = await getStudentRoleIds(transaction);
     if (studentRoleIds.length === 0) throw new Error("Student/LAPC roles not defined in roles table.");
 
-    const results = { successful: 0, skipped: 0, errors: [] };
-    for (const studentData of students) {
+    const actorHostelId = getHostelId(req.user);
+    const actorHostel = actorHostelId
+      ? await Hostel.findByPk(actorHostelId, { transaction })
+      : null;
+    const effectiveBulkPolicy = (() => {
+      try { return normalizeAllocationPolicy(policyOverrides, actorHostel); }
+      catch { return {}; }
+    })();
+    const orderedStudents = orderStudentsForAllocation(
+      students.map((s, idx) => ({
+        ...s,
+        student_id: idx + 1,
+        department: normalizeDepartment(s.department ?? s.department_name),
+        session_id: s.session_id ?? null,
+      })),
+      effectiveBulkPolicy
+    );
+
+    const results = { successful: 0, skipped: 0, roomsAllocated: 0, unassignedStudents: [], errors: [] };
+    for (const studentData of orderedStudents) {
       try {
-        const imported = await sequelize.transaction({ transaction }, async transaction => {
+        const outcome = await sequelize.transaction({ transaction }, async transaction => {
           const rawType = String(studentData.student_type || studentData.studentType || studentData.type || 'hosteller').trim().toLowerCase();
           if (rawType && rawType !== 'hosteller') {
             results.skipped++;
-            return false;
+            return { imported: false };
           }
 
           const rawName = studentData.userName || studentData.name || '';
           const studentName = rawName.trim().toUpperCase();
           const normalizedRollNumber = String(studentData.roll_number || studentData.roll || '').trim();
+          const studentDepartment = normalizeDepartment(studentData.department ?? studentData.department_name);
           const studentCollege = assertAdmissionSource(studentData.college ?? defaultCollege, importSettings.source);
+          if (studentCollege === 'nec' && imsCandidates.has(normalizeRoll(normalizedRollNumber))) {
+            throw new Error('This roll number is in IMS. Review and admit the student from Student Register → Fetch from IMS.');
+          }
           const defaultDomain = studentCollege === 'lapc' ? 'lapc.edu.in' : 'nec.edu.in';
           const generatedEmail = normalizedRollNumber ? `${normalizedRollNumber}@${defaultDomain}`.toLowerCase() : '';
           const normalizedEmail = String(studentData.email || studentData.userMail || generatedEmail).trim().toLowerCase();
@@ -320,6 +569,9 @@ export const bulkEnrollStudents = async (req, res) => {
           const studentGender = matchedBatch.gender;
           const resolvedSessionId = matchedBatch.id;
           const hostel_id = matchedBatch.hostel_id;
+          if (req.adminWorkspaceSelection && Number(req.staffWorkspace.hostel.id) !== Number(hostel_id)) {
+             throw new Error('This batch is assigned to a different hostel. Switch hostels before enrolling.');
+          }
           const roomNumber = String(studentData.room_number ?? '').trim();
           const requiresBed = Boolean(studentData.requires_bed) || Boolean(roomNumber);
 
@@ -343,9 +595,11 @@ export const bulkEnrollStudents = async (req, res) => {
               userName: studentName,
               userMail: normalizedEmail,
               password: studentPass,
+              must_change_password: true,
               roleId: studentRole.roleId,
               hostel_id,
               roll_number: normalizedRollNumber,
+              department_name: studentDepartment,
               status: true
             }, { transaction });
           } else if (!studentRoleIds.includes(Number(user.roleId))) {
@@ -358,7 +612,8 @@ export const bulkEnrollStudents = async (req, res) => {
               hostel_id,
               roleId: studentRole.roleId,
               status: true,
-              roll_number: normalizedRollNumber
+              roll_number: normalizedRollNumber,
+              ...(studentDepartment ? { department_name: studentDepartment } : {})
             }, { transaction });
           }
 
@@ -376,6 +631,7 @@ export const bulkEnrollStudents = async (req, res) => {
               erp_batch_year: matchedBatch.erp_batch_year,
               roll_number: normalizedRollNumber,
               college: studentCollege || 'nec',
+              department: studentDepartment,
               requires_bed: requiresBed,
               status: 'active'
             }, { transaction });
@@ -387,17 +643,55 @@ export const bulkEnrollStudents = async (req, res) => {
               erp_batch_year: matchedBatch.erp_batch_year,
               requires_bed: requiresBed,
               college: studentCollege || 'nec',
+              ...(studentDepartment ? { department: studentDepartment } : {}),
               roll_number: normalizedRollNumber,
               status: 'active'
             }, { transaction });
           }
-          await importStudentRoom({
-            studentId: user.userId, hostelId: hostel_id, roomNumber, transaction,
-            HostelRoom, RoomType, RoomAllotment
-          });
-          return true;
+          let roomResult = null;
+          if (roomNumber) {
+            await importStudentRoom({
+              studentId: user.userId,
+              hostelId: hostel_id,
+              roomNumber,
+              transaction,
+              HostelRoom,
+              RoomType,
+              RoomAllotment,
+              User
+            });
+          } else {
+            const targetHostel = Number(hostel_id) === Number(actorHostel?.id)
+              ? actorHostel
+              : await Hostel.findByPk(hostel_id, { attributes: ['id', 'auto_allocate_on_enroll'], transaction });
+            const shouldAuto = autoAllocateOverride !== null
+              ? autoAllocateOverride
+              : Boolean(targetHostel?.auto_allocate_on_enroll);
+            if (shouldAuto) {
+              roomResult = await allocateStudentRoom({
+                studentId: user.userId,
+                hostelId: hostel_id,
+                sessionId: resolvedSessionId,
+                department: studentDepartment ?? user.department_name,
+                policyOverrides,
+                roomTypeId: studentData.room_type_id ?? req.body.room_type_id ?? null,
+                preferredFloor: studentData.preferred_floor ?? req.body.preferred_floor ?? null,
+                allocationSource: 'auto_enroll',
+                actorId: req.user?.userId || null,
+                capacityMode: 'best_effort',
+                transaction
+              });
+            }
+          }
+          return { imported: true, roomResult, roll: normalizedRollNumber };
         });
-        if (imported) results.successful++;
+        if (outcome?.imported) {
+          results.successful++;
+          if (outcome.roomResult?.status === 'allotted') results.roomsAllocated++;
+          else if (outcome.roomResult?.status === 'unassigned') {
+            results.unassignedStudents.push({ roll_number: outcome.roll, reason: outcome.roomResult.reason });
+          }
+        }
       } catch (err) {
         results.errors.push({ name: studentData.userName || studentData.name || studentData.roll_number, error: err.message });
       }
@@ -458,26 +752,21 @@ export const getAvailableRooms = async (req, res) => {
       }
 
       const rooms = await HostelRoom.findAll({
-         where: {
-            hostel_id,
-            is_active: true,
-            [Op.where]: sequelize.where(
-               sequelize.col('occupancy_count'),
-               Op.lt,
-               sequelize.col('RoomType.capacity')
-            )
-         },
-         include: [{
-            model: RoomType,
-            attributes: ['name', 'capacity'],
-            required: true
-         }],
+         where: { hostel_id, is_active: true, availability: 'available' },
+         include: [
+            { model: RoomType, attributes: ['name', 'capacity'], required: true },
+            occupancyAllotments({ RoomAllotment, User }),
+         ],
          order: [
             [sequelize.literal('`HostelRoom`.`occupancy_count` > 0'), 'DESC'], // Use direct column reference for literal
             ['room_number', 'ASC']
          ]
       });
-      res.json({ success: true, data: rooms });
+      const data = rooms.map(room => {
+         const { tbl_RoomAllotments, ...plain } = room.toJSON();
+         return { ...plain, occupancy: roomState(room) };
+      }).filter(room => room.occupancy.openSlots > 0);
+      res.json({ success: true, data });
    } catch (error) {
       console.error('Error fetching rooms for allotment:', error);
       res.status(500).json({ success: false, message: 'Server error: ' + error.message });
@@ -485,43 +774,16 @@ export const getAvailableRooms = async (req, res) => {
 };
 
 export const allotRoom = async (req, res) => {
-   const transaction = await sequelize.transaction();
    try {
       const { student_id, room_id } = req.body;
-      const hostel_id = getHostelId(req.user);
-      
-      if (!hostel_id) {
-        throw new Error('Hostel binding missing.');
-      }
-
-      const student = await User.findOne({ 
-         where: { userId: student_id, hostel_id, roleId: { [Op.in]: await getStudentRoleIds() }, status: 'Active' }
+      const hostelId = getHostelId(req.user);
+      if (!hostelId) throw new Error('Hostel binding missing.');
+      await assignStudentsToRoom({
+         roomId: room_id, studentIds: [student_id], hostelId, actorId: req.user?.userId || null,
+         models: { HostelRoom, RoomType, RoomAllotment, RoomRequest, User, Role, sequelize },
       });
-      if (!student) throw new Error('Student not found in this hostel.');
-      
-      const existingAllotment = await RoomAllotment.findOne({ 
-         where: { student_id, is_active: true } 
-      });
-      if (existingAllotment) throw new Error('Student already has an active room allotment.');
-      
-      const room = await HostelRoom.findOne({
-         where: { id: room_id, hostel_id },
-         include: [{ model: RoomType, attributes: ['capacity'] }],
-         transaction,
-         lock: true
-      });
-      if (!room) throw new Error('Room not found or does not belong to this hostel.');
-      if (room.occupancy_count >= room.RoomType.capacity) {
-         throw new Error('This room is already at full capacity.');
-      }
-      
-      await RoomAllotment.create({ student_id, room_id, is_active: true }, { transaction });
-      await room.increment('occupancy_count', { by: 1, transaction });
-      
-      await transaction.commit();
       res.status(201).json({ success: true, message: 'Room allotted successfully.' });
    } catch (error) {
-      if (transaction) await transaction.rollback();
       console.error('Error in room allotment:', error);
       res.status(400).json({ success: false, message: error.message });
    }
@@ -530,6 +792,8 @@ export const allotRoom = async (req, res) => {
 export const getRoomOccupants = async (req, res) => {
    try {
       const { id } = req.params;
+      const hostel_id = getHostelId(req.user);
+      if (!hostel_id) return res.status(403).json({ success: false, message: 'Hostel binding missing.' });
 
       const roomAllotments = await RoomAllotment.findAll({
          where: { 
@@ -537,9 +801,12 @@ export const getRoomOccupants = async (req, res) => {
             is_active: true 
          },
          include: [
+            { model: HostelRoom, where: { hostel_id }, attributes: [], required: true },
             {
                model: User,
                as: 'AllotmentStudent',
+               where: { hostel_id },
+               required: true,
                attributes: ['userId', 'userName', 'userMail', 'profile_picture', 'roll_number']
             }
          ]
@@ -846,7 +1113,15 @@ export const createRoomWarden = async (req, res) => {
       });
     }
 
+    let roomCategory;
+    try {
+      roomCategory = await resolveRoomCategory({ value: req.body.room_category, models: occupancyModels });
+    } catch (error) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+
     const room = await HostelRoom.create({
+      ...(roomCategory ? { room_category: roomCategory } : {}),
       hostel_id,
       room_type_id,
       room_number,
@@ -892,12 +1167,17 @@ export const getRoomsWarden = async (req, res) => {
       where: whereClause,
       include: [
         { model: Hostel, attributes: ['id', 'name'] },
-        { model: RoomType, attributes: ['id', 'name', 'capacity'] }
+        { model: RoomType, attributes: ['id', 'name', 'capacity'] },
+        occupancyAllotments({ RoomAllotment, User }),
       ],
       order: [['createdAt', 'DESC']]
     });
 
-    res.json({ success: true, data: rooms });
+    const data = rooms.map(room => {
+      const { tbl_RoomAllotments, ...plain } = room.toJSON();
+      return { ...plain, occupancy: roomState(room) };
+    });
+    res.json({ success: true, data });
   } catch (error) {
     console.error('Warden rooms fetch error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
@@ -966,12 +1246,20 @@ export const updateRoomWarden = async (req, res) => {
       }
     }
 
+    let roomCategory;
+    try {
+      roomCategory = await resolveRoomCategory({ value: req.body.room_category, room, models: occupancyModels });
+    } catch (error) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+
     await room.update({
       room_type_id,
       room_number,
       floor,
       layout_slot,
       is_active: is_active ?? room.is_active,
+      ...(roomCategory ? { room_category: roomCategory } : {}),
     });
 
     const updatedRoom = await HostelRoom.findByPk(id, {
@@ -1046,15 +1334,30 @@ export const getDashboardStats = async (req, res) => {
       });
 
       // Room Occupancy Stats
-      const totalCapacityResult = await HostelRoom.findOne({
-         attributes: [[sequelize.fn('SUM', sequelize.col('RoomType.capacity')), 'totalCapacity']],
-         include: [{ model: RoomType, attributes: [], required: true }],
-         where: { hostel_id, is_active: true },
-         raw: true
+      const roomAnalysis = await getDetailedRoomOccupancyAnalysis({
+        Hostel,
+        HostelRoom,
+        RoomType,
+        Enrollment,
+        RoomAllotment,
+        User,
+        RoomRequest,
+        Session,
+        hostelId: hostel_id,
       });
-      const totalCapacity = totalCapacityResult ? Number(totalCapacityResult.totalCapacity) : 0;
-      const occupiedBeds = await HostelRoom.sum('occupancy_count', { where: { hostel_id, is_active: true } }) || 0;
-      const availableBeds = totalCapacity - occupiedBeds;
+      const {
+        totalRooms,
+        occupiedRooms,
+        availableRooms,
+        emptyRooms,
+        fullRooms,
+        partiallyOccupiedRooms,
+        roomsWithVacancy,
+        roomOccupancyRate,
+        totalBeds: totalCapacity,
+        occupiedBeds,
+        availableBeds,
+      } = roomAnalysis.summary;
 
       // Leave Request Stats for Chart
       const leaveCounts = await Leave.findAll({
@@ -1095,7 +1398,7 @@ export const getDashboardStats = async (req, res) => {
       const totalComplaints = complaintCounts.reduce((sum, curr) => sum + (parseInt(curr.count) || 0), 0);
 
       // Quick Actions
-      const pendingLeaves = leaveStatus.pending || 0;
+      const pendingLeaves = PENDING_LEAVE_STATUSES.reduce((sum, key) => sum + (leaveStatus[key] || 0), 0);
       const pendingComplaints = (complaintStatus.submitted || 0) + (complaintStatus.in_progress || 0);
 
       const recentLeaves = await Leave.findAll({
@@ -1183,9 +1486,18 @@ export const getDashboardStats = async (req, res) => {
          success: true,
          data: {
             totalStudents,
+            totalRooms,
+            occupiedRooms,
+            availableRooms,
+            emptyRooms,
+            fullRooms,
+            partiallyOccupiedRooms,
+            roomsWithVacancy,
+            roomOccupancyRate,
+            roomAnalysis,
             totalCapacity,
             occupiedBeds,
-            availableBeds: Math.max(0, availableBeds),
+            availableBeds,
             
             pendingLeaves,
             pendingReductions,
@@ -1213,6 +1525,35 @@ export const getDashboardStats = async (req, res) => {
       });
    } catch (error) {
       console.error('Dashboard stats error:', error);
+      res.status(500).json({ success: false, message: 'Server error: ' + error.message });
+   }
+};
+
+export const getWardenRoomOccupancyDetails = async (req, res) => {
+   try {
+      const hostel_id = getHostelId(req.user);
+      if (!hostel_id) {
+         return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+      }
+      const { floor, room_type_id, status, search, category, availability } = req.query;
+      const result = await listRoomOccupancyDetails({
+         Hostel,
+         HostelRoom,
+         RoomType,
+         RoomAllotment,
+         User,
+         hostelId: hostel_id,
+         floor,
+         roomTypeId: room_type_id,
+         status,
+         search,
+         category,
+         availability,
+      });
+      res.json({ success: true, data: result.rooms, summary: result.summary });
+   } catch (error) {
+      if (error.status === 400) return res.status(400).json({ success: false, message: error.message });
+      console.error('Warden room occupancy details error:', error);
       res.status(500).json({ success: false, message: 'Server error: ' + error.message });
    }
 };
@@ -1383,7 +1724,7 @@ export const getLeaveRequests = async (req, res) => {
 
       let whereClause = {};
       if (status && status !== 'all') {
-         whereClause.status = status;
+         whereClause.status = status === 'pending' ? { [Op.in]: PENDING_LEAVE_STATUSES } : status;
       }
       if (from_date && to_date) {
          whereClause.createdAt = {
@@ -1408,12 +1749,15 @@ export const getLeaveRequests = async (req, res) => {
             }
          ],
          order: [
-            ['status', 'ASC'],
             ['createdAt', 'DESC']
          ]
       });
 
-      res.json({ success: true, data: leaveRequests });
+      const withSteps = (await attachWorkflowSteps(leaveRequests, 'leave')).map(row => ({
+         ...row,
+         document: row.document ? { name: row.document.name, mime: row.document.mime, size: row.document.size } : null
+      }));
+      res.json({ success: true, data: withSteps });
    } catch (error) {
       console.error('Leave requests fetch error:', error);
       res.status(500).json({ success: false, message: 'Server error' });
@@ -1429,19 +1773,23 @@ export const getPendingLeaves = async (req, res) => {
       }
 
       const leaves = await Leave.findAll({
-         where: { status: 'pending' },
+         where: { status: { [Op.in]: PENDING_LEAVE_STATUSES } },
          include: [
             {
                model: User,
                as: 'Student',
-               attributes: ['userId', 'userName', 'userMail', 'hostel_id'],
+               attributes: ['userId', 'userName', 'userMail', 'roll_number', 'hostel_id'],
                where: { hostel_id }
             }
          ],
          order: [['createdAt', 'ASC']]
       });
 
-      res.json({ success: true, data: leaves });
+      const withSteps = (await attachWorkflowSteps(leaves, 'leave')).map(row => ({
+         ...row,
+         document: row.document ? { name: row.document.name, mime: row.document.mime, size: row.document.size } : null
+      }));
+      res.json({ success: true, data: withSteps });
    } catch (error) {
       console.error('Pending leaves fetch error:', error);
       res.status(500).json({ success: false, message: 'Server error' });
@@ -1465,37 +1813,89 @@ export const approveLeave = async (req, res) => {
          });
       }
 
-      const leave = await Leave.findOne({
-         where: { id },
-         include: [
-            {
-               model: User,
-               as: 'Student',
-               where: { hostel_id }
+      let overrideInfo = null;
+      let studentRecord = null;
+      let gatePassNotification = null;
+      let gatePassMessage = null;
+      await sequelize.transaction(async transaction => {
+         const leave = await Leave.findOne({
+            where: { id },
+            include: [
+               {
+                  model: User,
+                  as: 'Student',
+                  attributes: ['userId', 'userName', 'userMail', 'roll_number', 'hostel_id', 'resident_type'],
+                  where: { hostel_id }
+               }
+            ],
+            transaction,
+            lock: transaction.LOCK.UPDATE
+         });
+
+         if (!leave) {
+            throw Object.assign(new Error('Leave request not found'), { status: 404 });
+         }
+
+         if (!isLeavePendingStatus(leave.status)) {
+            throw Object.assign(new Error('Leave request has already been processed'), { status: 400 });
+         }
+
+         studentRecord = leave.Student;
+         const { configuration: settings, hostel_name: hostelName } = await getHostelWorkflowSettings(hostel_id, { transaction });
+         if (status === 'approved') {
+            overrideInfo = await assertPreApprovalsSatisfied({
+               entityType: 'leave',
+               entityId: leave.id,
+               settings,
+               reqBody: req.body,
+               actor: req.user,
+               transaction
+            });
+         }
+
+         let linkedOutpassId = leave.linked_outpass_id || null;
+         if (status === 'approved' && settings.leave.auto_create_outpass_on_approve && !linkedOutpassId) {
+            try {
+               const { outpass, notification } = await createOutpassRequest({
+                  values: leaveOutpassRequest(leave, settings.outpass),
+                  student: studentRecord,
+                  settings,
+                  hostelName,
+                  transaction,
+                  leaveApproval: { leaveId: leave.id, wardenId: req.user.userId }
+               });
+               linkedOutpassId = outpass.id;
+               gatePassNotification = notification;
+               gatePassMessage = outpass.status === 'pending' ? 'Gate Pass is awaiting its required approvals.' : 'Gate Pass approved.';
+            } catch (error) {
+               if (!(error instanceof OutpassPolicyError)) throw error;
+               gatePassMessage = `Gate Pass could not be created. ${error.message}`;
             }
-         ]
+         }
+
+         const finalRemarks = overrideInfo?.overridden
+            ? `${remarks ? `${remarks} — ` : ''}[Override: ${overrideInfo.overrideReason}]`
+            : remarks;
+
+         await leave.update({
+            status,
+            approved_by: req.user.userId,
+            approved_date: new Date(),
+            remarks: finalRemarks,
+            linked_outpass_id: linkedOutpassId
+         }, { transaction });
       });
 
-      if (!leave) {
-         return res.status(404).json({ 
-            success: false, 
-            message: 'Leave request not found' 
+      if (gatePassNotification) await dispatchStageNotifications(gatePassNotification);
+      if (overrideInfo?.overridden && studentRecord) {
+         await notifyOverrideParties({
+            student: studentRecord,
+            entityType: 'leave',
+            entityId: Number(id),
+            overriddenStages: overrideInfo.overriddenStages,
+            reason: overrideInfo.overrideReason
          });
       }
-
-      if (leave.status !== 'pending') {
-         return res.status(400).json({ 
-            success: false, 
-            message: 'Leave request has already been processed' 
-         });
-      }
-
-      await leave.update({
-         status,
-         approved_by: req.user.userId,
-         approved_date: new Date(),
-         remarks
-      });
 
       const updatedLeave = await Leave.findByPk(id, {
          include: [
@@ -1514,10 +1914,12 @@ export const approveLeave = async (req, res) => {
 
       res.json({ 
          success: true, 
-         data: updatedLeave,
-         message: `Leave request ${status} successfully` 
+         data: await attachWorkflowSteps(updatedLeave, 'leave'),
+         gate_pass_message: gatePassMessage,
+         message: [`Leave request ${status} successfully.`, gatePassMessage].filter(Boolean).join(' ')
       });
    } catch (error) {
+      if (error.status) return res.status(error.status).json({ success: false, message: error.message });
       console.error('Leave approval error:', error);
       res.status(500).json({ success: false, message: 'Server error' });
    }
@@ -1777,7 +2179,8 @@ export const updateSuspension = async (req, res) => {
          include: [{
             model: User,
             as: 'Student',
-            where: { hostel_id }
+            where: { hostel_id },
+            attributes: ['userId', 'userName', 'roll_number']
          }]
       });
 
@@ -2040,29 +2443,23 @@ export const getMessBills = async (req, res) => {
          order: [['status', 'ASC'], ['createdAt', 'DESC']]
       });
 
-      const erpStudents = await fetchStudentsFromERP({
-        authHeader: req.headers.authorization,
-        hostelId: hostel_id,
-        hostellersOnly: false
-      });
-
-      const erpMap = new Map();
-      (erpStudents || []).forEach(s => {
-        erpMap.set(String(s.id), s);
-        erpMap.set(String(s.userId), s);
-        if (s.roll_number) erpMap.set(String(s.roll_number).trim().toUpperCase(), s);
-      });
-
+      const missingStudentIds = bills.filter(bill => !bill.MessBillStudent?.userName).map(bill => bill.student_id);
+      const missingEnrollments = missingStudentIds.length ? await Enrollment.findAll({
+        where: { student_id: { [Op.in]: missingStudentIds }, hostel_id, college: 'nec' },
+        attributes: ['student_id', 'roll_number'], raw: true
+      }) : [];
+      const rolls = new Map(missingEnrollments.map(row => [String(row.student_id), normalizeRoll(row.roll_number)]));
+      const imsStudents = await findImsStudentsByRolls([...rolls.values()]).catch(() => new Map());
       const enrichedBills = bills.map(b => {
         const plain = b.get({ plain: true });
         if (!plain.MessBillStudent || !plain.MessBillStudent.userName) {
-          const erpStudent = erpMap.get(String(plain.student_id));
+          const erpStudent = imsStudents.get(rolls.get(String(plain.student_id)));
           if (erpStudent) {
             plain.MessBillStudent = {
-              userId: erpStudent.id,
-              userName: erpStudent.userName || erpStudent.username,
-              userMail: erpStudent.userMail || erpStudent.email,
-              roll_number: erpStudent.roll_number || erpStudent.registerNumber
+              userId: plain.student_id,
+              userName: erpStudent.name,
+              userMail: erpStudent.email,
+              roll_number: erpStudent.roll_number
             };
           }
         }
@@ -2316,6 +2713,12 @@ export const decideRoomRequest = async (req, res) => {
 
     if (decision === "approved") {
       const { room_id, student_id } = request;
+      const student = await User.findOne({
+        where: { userId: student_id, hostel_id, status: true },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!student) throw new Error("This student is no longer active in this hostel.");
       const room = request.Room;
       if (!room) throw new Error("Room no longer exists.");
 
@@ -2327,6 +2730,7 @@ export const decideRoomRequest = async (req, res) => {
       });
 
       if (activeAllotments >= capacity) throw new Error("Cannot approve. Room is already full.");
+      await assertRoomOccupancy({ room, residents: [student], models: occupancyModels, transaction });
 
       const existingAllotment = await RoomAllotment.findOne({
         where: { student_id, is_active: true },
@@ -2339,13 +2743,16 @@ export const decideRoomRequest = async (req, res) => {
           student_id,
           room_id,
           allotment_date: new Date(),
+          allocation_source: "student_request",
+          allotted_by: req.user.userId,
           is_active: true,
         },
         { transaction },
       );
 
-      await HostelRoom.increment(
-        { occupancy_count: 1 },
+      const nextCount = activeAllotments + 1;
+      await HostelRoom.update(
+        { occupancy_count: nextCount, is_occupied: nextCount > 0 },
         { where: { id: room_id }, transaction },
       );
 
@@ -2491,6 +2898,30 @@ export const getLatestDailyRate = async (req, res) => {
 // ==========================================
 // CHATBOT SUMMARY (INDIVIDUAL STUDENT)
 // ==========================================
+export async function updateGuardianLoginOverride(req, res) {
+  if (!['warden', 'admin'].includes(req.user.role)) {
+    return res.status(403).json({ message: 'Only a warden or administrator can override guardian sign-in.' });
+  }
+  const hostelId = Number(getHostelId(req.user));
+  const studentId = Number(req.params.student_id);
+  const relationId = req.params.relation_id;
+  const { enabled, phone } = req.body ?? {};
+  if (!hostelId || !Number.isSafeInteger(studentId) || studentId < 1 || !/^\d{1,32}$/.test(relationId) || typeof enabled !== 'boolean') {
+    return res.status(400).json({ message: 'A valid student, guardian and override decision are required.' });
+  }
+  try {
+    const loginOverride = await setGuardianLoginOverride({
+      studentId, hostelId, studentRoleIds: await getStudentRoleIds(), relationId, expectedPhone: phone,
+      enabled, actorId: req.user.userId,
+    });
+    return res.json({ success: true, data: { loginOverride } });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+    console.error('Guardian sign-in override failed:', error.name);
+    return res.status(500).json({ message: 'Could not save the guardian sign-in override.' });
+  }
+}
+
 export async function getStudentProfileRecords(req, res) {
   const hostel_id = Number(getHostelId(req.user));
   const student_id = Number(req.params.student_id);
@@ -2501,7 +2932,7 @@ export async function getStudentProfileRecords(req, res) {
     const { grants } = req.user.role === 'admin' ? {} : await readPermissionPolicy();
     const allowed = screen => req.user.role === 'admin' || can(grants, req.user.role, screen);
     if (!allowed('students')) return res.status(403).json({ message: 'Student profiles are unavailable to this account.' });
-    const student = await User.findOne({ where: { userId: student_id, hostel_id, roleId: { [Op.in]: await getStudentRoleIds() } }, attributes: ['userId'] });
+    const student = await User.findOne({ where: { userId: student_id, hostel_id, roleId: { [Op.in]: await getStudentRoleIds() } }, attributes: ['userId', 'status'] });
     if (!student) return res.status(404).json({ message: 'Student not found in this hostel.' });
 
     const schoolDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -2513,7 +2944,7 @@ export async function getStudentProfileRecords(req, res) {
     const billingPeriod = { ...scoped, year: today.year(), month: today.month() + 1 };
     const lookups = [
       ['leaves', 'leave-approvals', Leave, { student_id }, ['id', 'status', 'leave_type', 'from_date', 'to_date']],
-      ['outpasses', 'outpass-approvals', Outpass, scoped, ['id', 'status', 'destination', 'from_date', 'to_date', 'exit_time', 'return_time']],
+      ['outpasses', 'outpass-approvals', Outpass, scoped, ['id', 'status', 'purpose', 'destination', 'from_date', 'to_date', 'exit_time', 'return_time']],
       ['suspensions', 'suspensions', Suspension, { student_id }, ['id', 'status', 'start_date', 'end_date']],
       ['complaints', 'complaint-management', Complaint, { student_id }, ['id', 'status', 'subject', 'createdAt']],
       ['roomRequests', 'room-requests', RoomRequest, scoped, ['id', 'status', 'requested_at']],
@@ -2521,7 +2952,7 @@ export async function getStudentProfileRecords(req, res) {
       ['messBills', 'mess-fees', MessBill, billingPeriod, ['id', 'status', 'amount', 'due_date']],
     ];
     const metrics = [
-      ['pendingLeaves', 'leave-approvals', () => Leave.count({ where: { student_id, status: 'pending' } })],
+      ['pendingLeaves', 'leave-approvals', () => Leave.count({ where: { student_id, status: { [Op.in]: PENDING_LEAVE_STATUSES } } })],
       ['pendingGatePasses', 'outpass-approvals', () => Outpass.count({ where: { ...scoped, status: 'pending' } })],
       ['openComplaints', 'complaint-management', () => Complaint.count({ where: { student_id, status: { [Op.in]: ['submitted', 'in_progress'] } } })],
       ['pendingRoomRequests', 'room-requests', () => RoomRequest.count({ where: { ...scoped, status: 'pending' } })],
@@ -2530,7 +2961,7 @@ export async function getStudentProfileRecords(req, res) {
       ['approvedReductionDaysThisMonth', 'warden-reductions', () => ReductionDay.count({ distinct: true, col: 'date',
         where: { ...scoped, active: true, date: { [Op.gte]: monthStart.format('YYYY-MM-DD'), [Op.lt]: nextMonth.format('YYYY-MM-DD') } } })],
       ['currentGatePass', 'outpass-approvals', () => Outpass.findOne({ where: { ...scoped, status: 'outside' },
-        attributes: ['to_date'], order: [['exit_time', 'DESC']], raw: true })],
+        attributes: ['purpose', 'to_date'], order: [['exit_time', 'DESC']], raw: true })],
       ['currentLeave', 'leave-approvals', () => Leave.findOne({ where: { student_id, status: 'approved',
         from_date: { [Op.lt]: tomorrow }, to_date: { [Op.gte]: today.toDate() } }, attributes: ['to_date'], order: [['to_date', 'DESC']], raw: true })],
       ['currentSuspension', 'suspensions', () => Suspension.findOne({ where: { student_id, status: 'active', start_date: { [Op.lt]: tomorrow },
@@ -2546,14 +2977,27 @@ export async function getStudentProfileRecords(req, res) {
         attributes: ['fee_type', 'status', [sequelize.fn('SUM', sequelize.col('StudentFee.amount')), 'amount']],
         group: ['StudentFee.fee_type', 'StudentFee.status'], order: [['fee_type', 'ASC'], ['status', 'ASC']], raw: true }),
     ]).then(([hostel, hostelCharges, messCharges]) => ({ annualHostelRate: hostel?.annual_fee_amount, hostelCharges, messCharges })) : null;
-    const [data, computed, feeRecords] = await Promise.all([
+    const imsProfile = Enrollment.findOne({
+      where: { student_id, hostel_id, college: { [Op.or]: ['nec', null] }, status: { [Op.in]: ['active', 'suspended'] } },
+      attributes: ['roll_number', 'status']
+    }).then(async enrollment => {
+      const profile = await getImsProfile(enrollment?.roll_number, 'warden');
+      return decorateGuardianLoginOverrides(profile, {
+        studentId: student_id, hostelId: hostel_id,
+        canEdit: student.status && enrollment?.status === 'active' && canOverrideGuardianLogin(req.user.role, grants),
+      });
+    }).catch(error => {
+      console.warn('IMS Warden profile unavailable:', error.name);
+      return null;
+    });
+    const [data, computed, feeRecords, ims] = await Promise.all([
       Promise.all(lookups.filter(([, screen]) => allowed(screen)).map(async ([key, , model, where, attributes]) => [
         key, await model.findAll({ where, attributes, order: [['id', 'DESC']], limit: key === 'messBills' ? 1 : 3, raw: true }),
       ])),
       Promise.all(metrics.filter(([, screen]) => allowed(screen)).map(async ([key, , read]) => [key, await read()])),
-      fees,
+      fees, imsProfile,
     ]);
-    return res.json({ success: true, data: { ...Object.fromEntries(data), metrics: Object.fromEntries(computed), ...(feeRecords && { fees: feeRecords }) } });
+    return res.json({ success: true, data: { ...Object.fromEntries(data), metrics: Object.fromEntries(computed), ...(feeRecords && { fees: feeRecords }), ...(ims && { ims }) } });
   } catch {
     return res.status(500).json({ message: 'Could not load student activity.' });
   }
@@ -2609,8 +3053,9 @@ export const getStudentSummaryForWarden = async (req, res) => {
     const pendingComplaints = await Complaint.count({ where: { student_id, hostel_id, status: 'Pending' } });
     
     // 3. Leaves / Outpasses
-    const totalLeaves = await Leave.count({ where: { student_id, hostel_id } });
-    const pendingLeaves = await Leave.count({ where: { student_id, hostel_id, status: 'Pending' } });
+    const leaveScope = { student_id, [Op.or]: [{ hostel_id }, { hostel_id: null }] };
+    const totalLeaves = await Leave.count({ where: leaveScope });
+    const pendingLeaves = await Leave.count({ where: { ...leaveScope, status: { [Op.in]: PENDING_LEAVE_STATUSES } } });
 
     // 4. Room
     const activeRoomAllotment = await RoomAllotment.findOne({
@@ -2637,312 +3082,428 @@ export const getStudentSummaryForWarden = async (req, res) => {
   }
 };
 
-/**
- * Compares live ERP hosteller records against local DB enrollments
- * and reports whether there are new or modified records.
- */
 export const getErpSyncStatus = async (req, res) => {
+  const hostelId = admissionScope(req);
+  if (!hostelId) return res.status(403).json({ success: false, message: 'Select a hostel to review IMS admissions.' });
   try {
-    const warden_hostel_id = getHostelId(req.user);
-    if (!warden_hostel_id) {
-      return res.status(400).json({ success: false, message: 'Hostel ID not found.' });
-    }
-
-    const campusWide = req.user.role === 'admin' && !req.staffWorkspace;
-
-    // 1. Fetch live hosteller students from ERP API
-    const erpStudents = await fetchStudentsFromERP({
-      authHeader: req.headers.authorization,
-      hostellersOnly: true,
-      hostelId: campusWide ? null : warden_hostel_id
-    });
-
-    if (!erpStudents || erpStudents.length === 0) {
-      return res.json({
-        success: true,
-        data: {
-          hasDifferences: false,
-          totalDifferences: 0,
-          newCount: 0,
-          updatedCount: 0,
-          newStudents: [],
-          updatedStudents: [],
-          totalErpCount: 0,
-          totalDbCount: 0
-        }
-      });
-    }
-
-    // 2. Fetch local students enrolled in this hostel
-    const localEnrollments = await Enrollment.findAll({
-      where: {
-        hostel_id: warden_hostel_id,
-        status: 'active'
-      },
-      include: [
-        {
-          model: User,
-          as: 'Student',
-          attributes: ['userId', 'userName', 'roll_number', 'userMail', 'status'],
-          required: false
-        },
-        {
-          model: Session,
-          attributes: ['id', 'name'],
-          required: false
-        }
-      ]
-    });
-
-    // Create lookup maps by roll number and email
-    const localByRoll = new Map();
-    const localByEmail = new Map();
-
-    localEnrollments.forEach(enroll => {
-      const plain = enroll.get({ plain: true });
-      const roll = (plain.roll_number || plain.Student?.roll_number || '').trim().toUpperCase();
-      const email = (plain.Student?.userMail || '').trim().toLowerCase();
-      if (roll) localByRoll.set(roll, { enroll: plain, user: plain.Student, session: plain.Session });
-      if (email) localByEmail.set(email, { enroll: plain, user: plain.Student, session: plain.Session });
-    });
-
-    const newStudents = [];
-    const updatedStudents = [];
-    const allocationConflicts = [];
-    const configuredBatches = await listBatches();
-    const hostelsById = new Map((await Hostel.findAll()).map(hostel => [hostel.id, hostel]));
-
-    erpStudents.forEach(erp => {
-      const erpRoll = String(erp.roll_number || erp.registerNumber || '').trim().toUpperCase();
-      const erpEmail = String(erp.email || erp.userMail || '').trim().toLowerCase();
-      const erpName = String(erp.userName || erp.username || '').trim();
-      const erpCollege = String(erp.college || 'NEC').trim().toUpperCase();
-      let matchedBatch;
-      try {
-        matchedBatch = matchBatch(erp.erp_batch_year ?? erp.batch, configuredBatches, erp.gender);
-        if (!campusWide && matchedBatch.hostel_id !== Number(warden_hostel_id)) return;
-        const targetHostel = hostelsById.get(matchedBatch.hostel_id);
-        if (!targetHostel?.is_active) throw new Error('The assigned hostel is inactive.');
-      } catch (error) {
-        allocationConflicts.push({ id: erp.id || erpRoll, name: erpName, roll_number: erpRoll, reason: error.message });
-        return;
-      }
-      const erpBatch = matchedBatch.name;
-
-      const existing = (erpRoll ? localByRoll.get(erpRoll) : null) || (erpEmail ? localByEmail.get(erpEmail) : null);
-
-      if (!existing || !existing.user) {
-        newStudents.push({
-          id: erp.id,
-          name: erpName,
-          roll_number: erpRoll,
-          email: erpEmail,
-          college: erpCollege,
-          gender: erp.gender,
-          department: erp.course || erp.session,
-          batch: erpBatch,
-          erp_batch_year: matchedBatch.erp_batch_year,
-          assigned_hostel: matchedBatch.hostel_name
-        });
-      } else {
-        const dbName = String(existing.user.userName || '').trim();
-        const dbRoll = String(existing.user.roll_number || existing.enroll.roll_number || '').trim().toUpperCase();
-        const dbCollege = String(existing.enroll.college || 'NEC').trim().toUpperCase();
-        const dbBatch = String(existing.session?.name || existing.enroll.Session?.name || '').trim();
-
-        const nameDiffers = erpName.toLowerCase() !== dbName.toLowerCase();
-        const rollDiffers = erpRoll && dbRoll && erpRoll !== dbRoll;
-        const collegeDiffers = erpCollege !== dbCollege;
-        const batchDiffers = erpBatch !== dbBatch || Number(existing.enroll.erp_batch_year) !== Number(matchedBatch.erp_batch_year);
-
-        if (nameDiffers || rollDiffers || collegeDiffers || batchDiffers) {
-          updatedStudents.push({
-            id: erp.id,
-            roll_number: erpRoll,
-            oldName: dbName,
-            newName: erpName,
-            oldCollege: dbCollege,
-            newCollege: erpCollege,
-            oldBatch: dbBatch,
-            newBatch: erpBatch,
-            erp_batch_year: matchedBatch.erp_batch_year,
-            assigned_hostel: matchedBatch.hostel_name,
-            diffSummary: [
-              nameDiffers ? `Name: "${dbName}" → "${erpName}"` : null,
-              collegeDiffers ? `College: "${dbCollege}" → "${erpCollege}"` : null,
-              batchDiffers ? `Batch: "${dbBatch}" → "${erpBatch}"` : null
-            ].filter(Boolean).join(', ')
-          });
-        }
-      }
-    });
-
+    const [candidates, totalDbCount] = await Promise.all([
+      previewImsAdmissions(hostelId), Enrollment.count({ where: { hostel_id: hostelId, status: 'active' } })
+    ]);
+    const newStudents = candidates.filter(row => !row.blocked && !row.existing);
+    const updatedStudents = candidates.filter(row => !row.blocked && row.existing && row.oldName?.trim() !== row.name?.trim())
+      .map(row => ({ ...row, newName: row.name, diffSummary: 'Name changed in IMS' }));
+    const allocationConflicts = candidates.filter(row => row.blocked && row.blocked !== 'Waiting for tutor approval')
+      .map(row => ({ ...row, reason: row.blocked }));
     const totalDifferences = newStudents.length + updatedStudents.length + allocationConflicts.length;
-
-    res.json({
-      success: true,
-      data: {
-        hasDifferences: totalDifferences > 0,
-        totalDifferences,
-        newCount: newStudents.length,
-        updatedCount: updatedStudents.length,
-        newStudents,
-        updatedStudents,
-        allocationConflicts,
-        totalErpCount: erpStudents.length,
-        totalDbCount: localEnrollments.length
-      }
-    });
+    return res.json({ success: true, data: {
+      hasDifferences: totalDifferences > 0, totalDifferences, totalDbCount, totalErpCount: candidates.length,
+      newCount: newStudents.length, updatedCount: updatedStudents.length, newStudents, updatedStudents, allocationConflicts
+    } });
   } catch (error) {
-    console.error('getErpSyncStatus Error:', error);
+    console.error('IMS admission preview failed:', error.name);
+    return res.status(503).json({ success: false, message: 'Unable to read IMS admissions.' });
+  }
+};
+
+export const syncErpRecords = async (req, res) => {
+  const hostelId = admissionScope(req);
+  if (!hostelId) return res.status(403).json({ success: false, message: 'Select a hostel to import from IMS.' });
+  try {
+    const candidates = await previewImsAdmissions(hostelId);
+    const results = { successful: 0, errors: [] };
+    for (const candidate of candidates.filter(row => !row.blocked)) {
+      try {
+        await provisionImsStudent(await findImsStudent(candidate.roll_number), {
+          hostelId, sessionId: candidate.session_id, updateName: true
+        });
+        results.successful++;
+      } catch (error) {
+        results.errors.push({ roll_number: candidate.roll_number, error: error.name?.startsWith('Sequelize') ? 'Unable to save admission.' : error.message });
+      }
+    }
+    return res.json({ success: !results.errors.length, message: 'IMS admissions reviewed.', data: results });
+  } catch (error) {
+    console.error('IMS admission sync failed:', error.name);
+    return res.status(503).json({ success: false, message: 'Unable to read IMS admissions.' });
+  }
+};
+
+// Hostels have no gender column, so infer it from active batches and active residents.
+// A hostel with neither stays unrestricted (empty set).
+async function getHostelGenders(hostelIds, transaction) {
+  const genders = new Map(hostelIds.map(id => [Number(id), new Set()]));
+  const add = (hostelId, gender) => {
+    const g = String(gender || '').trim().toLowerCase();
+    if (g && genders.has(Number(hostelId))) genders.get(Number(hostelId)).add(g);
+  };
+  const [batches, residents] = await Promise.all([
+    Session.findAll({ where: { is_active: true, hostel_id: hostelIds }, attributes: ['hostel_id', 'gender'], raw: true, transaction }),
+    User.findAll({
+      where: { status: true, hostel_id: hostelIds, gender: { [Op.ne]: null } },
+      attributes: ['hostel_id', 'gender'], group: ['hostel_id', 'gender'], raw: true, transaction,
+    }),
+  ]);
+  batches.forEach(b => add(b.hostel_id, b.gender));
+  residents.forEach(u => add(u.hostel_id, u.gender));
+  return genders;
+}
+
+export const getTransferTargetHostels = async (req, res) => {
+  try {
+    const hostels = await Hostel.findAll({
+      where: { is_active: true },
+      attributes: ['id', 'name'],
+      order: [['name', 'ASC']]
+    });
+    const rooms = await HostelRoom.findAll({
+      where: { is_active: true, hostel_id: hostels.map(h => h.id) },
+      attributes: ['id', 'hostel_id', 'occupancy_count', 'is_occupied', 'availability', 'room_category'],
+      include: [
+        { model: RoomType, attributes: ['capacity'], required: true },
+        occupancyAllotments({ RoomAllotment, User }),
+      ],
+    });
+    const roomsByHostel = new Map(hostels.map(hostel => [Number(hostel.id), []]));
+    for (const room of rooms) {
+      roomsByHostel.get(Number(room.hostel_id)).push(room);
+    }
+    const genders = await getHostelGenders(hostels.map(h => h.id));
+    const data = hostels.map(h => {
+      const capacity = computeHostelCapacity(roomsByHostel.get(Number(h.id)), { for: 'student' });
+      return { id: h.id, name: h.name, genders: [...(genders.get(Number(h.id)) || [])], ...capacity };
+    });
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error('getTransferTargetHostels Error:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-/**
- * Automatically syncs hosteller records from ERP API into tbl_users & tbl_Enrollment,
- * matching ERP admission years to configured batches and hostels.
- */
-export const syncErpRecords = async (req, res) => {
+export const getWardenBatchPreview = async (req, res) => {
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+    const batchId = Number(req.query.batch_id);
+    if (!Number.isInteger(batchId) || batchId <= 0) {
+      return res.status(400).json({ success: false, message: 'A valid batch_id is required.' });
+    }
+    const preview = await getBatchTransferPreview({ batchId, hostelId });
+    res.json({ success: true, data: preview });
+  } catch (error) {
+    console.error('getWardenBatchPreview Error:', error);
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const transferWardenBatch = async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
-    const warden_hostel_id = getHostelId(req.user);
-    if (!warden_hostel_id) throw new Error("Hostel ID not found.");
-
-    const campusWide = req.user.role === 'admin' && !req.staffWorkspace;
-
-    // 1. Fetch live hostellers from ERP
-    const erpStudents = await fetchStudentsFromERP({
-      authHeader: req.headers.authorization,
-      hostellersOnly: true,
-      hostelId: campusWide ? null : warden_hostel_id
-    });
-
-    if (!erpStudents || erpStudents.length === 0) {
-      await transaction.rollback();
-      return res.json({ success: true, message: 'No hosteller students found in ERP to sync.', added: 0, updated: 0 });
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) throw new Error('Hostel binding missing.');
+    const dryRun = Boolean(req.body?.dry_run);
+    const batch = await Session.findByPk(req.params.id, { attributes: ['gender'], transaction });
+    const batchGender = String(batch?.gender || '').trim().toLowerCase();
+    if (batchGender && req.body?.target_hostel_id) {
+      const targetId = Number(req.body.target_hostel_id);
+      const targetGenders = (await getHostelGenders([targetId], transaction)).get(targetId);
+      if (targetGenders?.size && !targetGenders.has(batchGender)) {
+        throw new Error(`This ${batchGender} batch cannot be moved to a hostel for ${[...targetGenders].join('/')} residents.`);
+      }
     }
-
-    // 2. Get student Role
-    const studentRole = await Role.findOne({
-      where: { roleName: { [Op.like]: 'student' } },
+    const result = await transferBatchToHostel({
+      batchId: req.params.id,
+      fromHostelId: hostelId,
+      targetHostelId: req.body?.target_hostel_id,
+      vacateRooms: Boolean(req.body?.vacate_rooms),
+      autoAllocateRooms: req.body?.auto_allocate_rooms ?? null,
+      policyOverrides: req.body?.policy_overrides || {
+        fill_strategy: req.body?.fill_strategy,
+        department_rule: req.body?.department_rule,
+        batch_rule: req.body?.batch_rule,
+        rule_enforcement: req.body?.rule_enforcement,
+      },
+      roomTypeId: req.body?.room_type_id ?? null,
+      preferredFloor: req.body?.preferred_floor ?? null,
+      strictFilter: Boolean(req.body?.strict_filter),
+      dryRun,
+      actorId: req.user?.userId || null,
       transaction
     });
-    if (!studentRole) throw new Error("Role 'student' not found in roles table.");
-
-    const studentRoleIds = await getStudentRoleIds(transaction);
-    const configuredBatches = await listBatches(transaction);
-    let addedCount = 0;
-    let updatedCount = 0;
-    const errors = [];
-
-    for (const erp of erpStudents) {
-      const rawName = erp.userName || erp.username || erp.name || '';
-      const studentName = rawName.trim().toUpperCase();
-      const normalizedRollNumber = String(erp.roll_number || erp.registerNumber || '').trim();
-      const studentCollege = assertAdmissionSource(erp.college, 'api');
-      const defaultDomain = studentCollege === 'lapc' ? 'lapc.edu.in' : 'nec.edu.in';
-      const generatedEmail = normalizedRollNumber ? `${normalizedRollNumber}@${defaultDomain}`.toLowerCase() : '';
-      const normalizedEmail = String(erp.email || erp.userMail || generatedEmail).trim().toLowerCase();
-
-      if (!studentName || !normalizedRollNumber) continue;
-
-      // Resolve batch and hostel using the configured ERP batch year.
-      const configured = matchBatch(erp.erp_batch_year ?? erp.batch, configuredBatches, erp.gender);
-      if (!campusWide && configured.hostel_id !== Number(warden_hostel_id)) continue;
-      const matchedBatch = await resolveStudentBatch(erp.erp_batch_year ?? erp.batch, req.user, transaction, erp.gender);
-      const studentGender = matchedBatch.gender;
-      const resolvedSessionId = matchedBatch.id;
-      const assignedHostel = matchedBatch.hostel_id;
-
-      // Find or create User
-      let user = await User.findOne({
-        where: {
-          [Op.or]: [
-            { roll_number: normalizedRollNumber },
-            ...(normalizedEmail ? [{ userMail: normalizedEmail }] : [])
-          ]
-        },
-        transaction
-      });
-
-      if (!user) {
-        let initialPassword;
-        try { initialPassword = passwordFromDob(readStudentDob(erp)); }
-        catch (error) { errors.push({ roll_number: normalizedRollNumber, error: error.message }); continue; }
-        user = await User.create({
-          gender: studentGender,
-          userName: studentName,
-          userMail: normalizedEmail,
-          password: await bcrypt.hash(initialPassword, 10),
-          roleId: studentRole.roleId,
-          hostel_id: assignedHostel,
-          roll_number: normalizedRollNumber,
-          status: true
-        }, { transaction });
-        addedCount++;
-      } else {
-        if (!studentRoleIds.includes(Number(user.roleId))) throw new Error(`Roll ${normalizedRollNumber} belongs to a non-student account.`);
-        await assertCanMove(user.userId, assignedHostel, transaction);
-        await user.update({
-          gender: studentGender,
-          userName: studentName,
-          hostel_id: assignedHostel,
-          roleId: studentRole.roleId,
-          roll_number: normalizedRollNumber,
-          status: true
-        }, { transaction });
-      }
-
-      // Find or create Enrollment
-      let existingEnrollment = await Enrollment.findOne({
-        where: {
-          student_id: user.userId
-        },
-        transaction
-      });
-
-      if (!existingEnrollment) {
-        await Enrollment.create({
-          student_id: user.userId,
-          hostel_id: assignedHostel,
-          session_id: resolvedSessionId,
-          erp_batch_year: matchedBatch.erp_batch_year,
-          roll_number: normalizedRollNumber,
-          college: studentCollege === 'lapc' ? 'lapc' : 'nec',
-          requires_bed: true,
-          status: 'active'
-        }, { transaction });
-      } else {
-        if (normalizeCollege(existingEnrollment.college) !== studentCollege) throw new Error('This enrollment belongs to LAPC. Maintain LAPC students through Excel.');
-        await existingEnrollment.update({
-          hostel_id: assignedHostel,
-          session_id: resolvedSessionId,
-          erp_batch_year: matchedBatch.erp_batch_year,
-          roll_number: normalizedRollNumber,
-          college: studentCollege === 'lapc' ? 'lapc' : 'nec',
-          status: 'active'
-        }, { transaction });
-        updatedCount++;
-      }
+    if (dryRun) {
+      await transaction.rollback();
+      return res.json({ success: true, data: result });
     }
-
     await transaction.commit();
-
     res.json({
       success: true,
-      message: `Sync complete! Added ${addedCount} new students and updated ${updatedCount} existing enrollment records.`,
-      data: {
-        added: addedCount,
-        updated: updatedCount,
-        totalSynced: erpStudents.length - errors.length,
-        errors
-      }
+      data: result,
+      message: `Transferred batch ${result.batchName} (${result.studentsTransferred} student(s)) from ${result.fromHostelName} to ${result.targetHostelName}.${result.roomsVacated ? ` Vacated ${result.roomsVacated} room allotment(s).` : ''}${result.roomsAllocated ? ` Auto-allotted ${result.roomsAllocated} room(s).` : ''}`
     });
-
   } catch (error) {
     if (transaction) await transaction.rollback();
-    console.error('syncErpRecords Error:', error);
+    console.error('transferWardenBatch Error:', error);
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const promoteWardenBatch = async (req, res) => {
+  const transaction = await sequelize.transaction();
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) throw new Error('Hostel binding missing.');
+    const dryRun = Boolean(req.body?.dry_run);
+    const result = await promoteBatchWithinHostel({
+      batchId: req.params.id,
+      hostelId,
+      startRoomId: req.body?.start_room_id,
+      endRoomId: req.body?.end_room_id ?? null,
+      policyOverrides: {
+        // Sequential keeps the batch together, starting exactly at the start room.
+        fill_strategy: req.body?.fill_strategy ?? 'sequential',
+        department_rule: req.body?.department_rule,
+        batch_rule: req.body?.batch_rule,
+        rule_enforcement: req.body?.rule_enforcement,
+      },
+      roomTypeId: req.body?.room_type_id ?? null,
+      dryRun,
+      actorId: req.user?.userId || null,
+      transaction
+    });
+    // A preview runs the real move so the plan is exact, then discards it.
+    if (dryRun) {
+      await transaction.rollback();
+      return res.json({ success: true, data: result });
+    }
+    await transaction.commit();
+    res.json({
+      success: true,
+      data: result,
+      message: `Promoted batch ${result.batchName}: ${result.summary.assignedCount} student(s) moved to new rooms.`
+    });
+  } catch (error) {
+    if (!transaction.finished) await transaction.rollback();
+    console.error('promoteWardenBatch Error:', error);
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const vacateWardenStudents = async (req, res) => {
+  const transaction = await sequelize.transaction();
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) throw new Error('Hostel binding missing.');
+    const result = await vacateStudents({
+      hostelId,
+      mode: req.body?.mode,
+      studentIds: req.body?.student_ids,
+      batchId: req.body?.batch_id,
+      vacateScope: req.body?.vacate_scope || 'hostel',
+      transaction
+    });
+    await transaction.commit();
+    const actionLabel = result.vacateScope === 'room_only'
+      ? `Vacated ${result.roomsReleased} room allotment(s)`
+      : `Vacated ${result.studentsAffected} student(s) from hostel (released ${result.roomsReleased} room(s))`;
+    res.json({
+      success: true,
+      data: result,
+      message: `${actionLabel}. Historical bills and records were preserved.`
+    });
+  } catch (error) {
+    if (transaction) await transaction.rollback();
+    console.error('vacateWardenStudents Error:', error);
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const getHostelAllocationPolicy = async (req, res) => {
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+    const hostel = await Hostel.findByPk(hostelId, {
+      attributes: [
+        'id', 'name', 'auto_allocate_on_enroll', 'auto_allocate_on_transfer',
+        'room_allocation_strategy', 'room_department_rule', 'room_batch_rule', 'room_rule_enforcement'
+      ]
+    });
+    if (!hostel) return res.status(404).json({ success: false, message: 'Hostel not found.' });
+    res.json({ success: true, data: hostel });
+  } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateHostelAllocationPolicy = async (req, res) => {
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+    const hostel = await Hostel.findByPk(hostelId);
+    if (!hostel) return res.status(404).json({ success: false, message: 'Hostel not found.' });
+
+    const updates = {};
+    if (Object.hasOwn(req.body, 'auto_allocate_on_enroll')) {
+      updates.auto_allocate_on_enroll = Boolean(req.body.auto_allocate_on_enroll);
+    }
+    if (Object.hasOwn(req.body, 'auto_allocate_on_transfer')) {
+      updates.auto_allocate_on_transfer = Boolean(req.body.auto_allocate_on_transfer);
+    }
+    if (Object.hasOwn(req.body, 'room_allocation_strategy')) {
+      if (!FILL_STRATEGIES.includes(req.body.room_allocation_strategy)) {
+        return res.status(400).json({ success: false, message: 'Invalid room allocation strategy.' });
+      }
+      updates.room_allocation_strategy = req.body.room_allocation_strategy;
+    }
+    if (Object.hasOwn(req.body, 'room_department_rule')) {
+      if (!DEPARTMENT_RULES.includes(req.body.room_department_rule)) {
+        return res.status(400).json({ success: false, message: 'Invalid room department rule.' });
+      }
+      updates.room_department_rule = req.body.room_department_rule;
+    }
+    if (Object.hasOwn(req.body, 'room_batch_rule')) {
+      if (!BATCH_RULES.includes(req.body.room_batch_rule)) {
+        return res.status(400).json({ success: false, message: 'Invalid room batch rule.' });
+      }
+      updates.room_batch_rule = req.body.room_batch_rule;
+    }
+    if (Object.hasOwn(req.body, 'room_rule_enforcement')) {
+      if (!RULE_ENFORCEMENTS.includes(req.body.room_rule_enforcement)) {
+        return res.status(400).json({ success: false, message: 'Invalid rule enforcement mode.' });
+      }
+      updates.room_rule_enforcement = req.body.room_rule_enforcement;
+    }
+    await hostel.update(updates);
+    res.json({ success: true, data: hostel, message: 'Room allocation policy updated.' });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const previewBulkAutoAllot = async (req, res) => {
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+    const plan = await bulkAutoAllocateRooms({
+      hostelId,
+      studentIds: req.body?.student_ids || null,
+      sessionId: req.body?.session_id || null,
+      policyOverrides: req.body?.policy_overrides || {
+        student_order: req.body?.student_order,
+        department_order: req.body?.department_order,
+        department_order_seed: req.body?.department_order_seed,
+        fill_strategy: req.body?.fill_strategy,
+        department_rule: req.body?.department_rule,
+        batch_rule: req.body?.batch_rule,
+        rule_enforcement: req.body?.rule_enforcement,
+      },
+      roomTypeId: req.body?.room_type_id || null,
+      preferredFloor: req.body?.preferred_floor ?? null,
+      strictFilter: Boolean(req.body?.strict_filter),
+      startRoomId: req.body?.start_room_id ?? null,
+      endRoomId: req.body?.end_room_id ?? null,
+      residentType: req.body?.resident_type === 'staff' ? 'staff' : 'student',
+      dryRun: true,
+    });
+    res.json({ success: true, data: plan });
+  } catch (error) {
+    res.status(error.status || 400).json({ success: false, message: error.message });
+  }
+};
+
+export const applyBulkAutoAllot = async (req, res) => {
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+    const result = await bulkAutoAllocateRooms({
+      hostelId,
+      studentIds: req.body?.student_ids || null,
+      sessionId: req.body?.session_id || null,
+      policyOverrides: req.body?.policy_overrides || {
+        student_order: req.body?.student_order,
+        department_order: req.body?.department_order,
+        department_order_seed: req.body?.department_order_seed,
+        fill_strategy: req.body?.fill_strategy,
+        department_rule: req.body?.department_rule,
+        batch_rule: req.body?.batch_rule,
+        rule_enforcement: req.body?.rule_enforcement,
+      },
+      roomTypeId: req.body?.room_type_id || null,
+      preferredFloor: req.body?.preferred_floor ?? null,
+      strictFilter: Boolean(req.body?.strict_filter),
+      startRoomId: req.body?.start_room_id ?? null,
+      endRoomId: req.body?.end_room_id ?? null,
+      residentType: req.body?.resident_type === 'staff' ? 'staff' : 'student',
+      allocationSource: 'bulk_auto',
+      actorId: req.user?.userId || null,
+      dryRun: false,
+    });
+    res.json({
+      success: true,
+      data: result,
+      message: `Auto-allotted ${result.summary.assignedCount} ${req.body?.resident_type === 'staff' ? 'staff member' : 'student'}(s).${result.summary.unassignedCount ? ` ${result.summary.unassignedCount} remained unassigned.` : ''}`,
+    });
+  } catch (error) {
+    res.status(error.status || 400).json({ success: false, message: error.message });
+  }
+};
+
+export const transferWardenStudentRoom = async (req, res) => {
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+    const result = await transferStudentRoom({
+      studentId: req.params.id,
+      hostelId,
+      targetRoomId: req.body?.target_room_id || null,
+      autoAllocate: Boolean(req.body?.auto_allocate),
+      policyOverrides: req.body?.policy_overrides || {
+        fill_strategy: req.body?.fill_strategy,
+        department_rule: req.body?.department_rule,
+        batch_rule: req.body?.batch_rule,
+        rule_enforcement: req.body?.rule_enforcement,
+      },
+      roomTypeId: req.body?.room_type_id || null,
+      preferredFloor: req.body?.preferred_floor ?? null,
+      strictFilter: Boolean(req.body?.strict_filter),
+      actorId: req.user?.userId || null,
+    });
+    res.json({
+      success: true,
+      data: result,
+      message: `Transferred ${result.userName} to Room ${result.newRoom.room_number}.`,
+    });
+  } catch (error) {
+    res.status(error.status || 400).json({ success: false, message: error.message });
+  }
+};
+
+export const transferWardenStudentHostel = async (req, res) => {
+  try {
+    const hostelId = getHostelId(req.user);
+    if (!hostelId) return res.status(400).json({ success: false, message: 'Hostel binding missing.' });
+    const result = await transferStudentHostel({
+      studentId: req.params.id,
+      fromHostelId: hostelId,
+      targetHostelId: req.body?.target_hostel_id,
+      targetSessionId: req.body?.target_session_id || null,
+      autoAllocateRoom: req.body?.auto_allocate_room !== undefined ? Boolean(req.body.auto_allocate_room) : null,
+      targetRoomId: req.body?.target_room_id || null,
+      policyOverrides: req.body?.policy_overrides || {
+        fill_strategy: req.body?.fill_strategy,
+        department_rule: req.body?.department_rule,
+        batch_rule: req.body?.batch_rule,
+        rule_enforcement: req.body?.rule_enforcement,
+      },
+      roomTypeId: req.body?.room_type_id || null,
+      preferredFloor: req.body?.preferred_floor ?? null,
+      strictFilter: Boolean(req.body?.strict_filter),
+      actorId: req.user?.userId || null,
+    });
+    res.json({
+      success: true,
+      data: result,
+      message: `Transferred ${result.userName} to ${result.targetHostelName}.${result.newRoom?.status === 'allotted' ? ` Assigned Room ${result.newRoom.room_number}.` : ''}`,
+    });
+  } catch (error) {
+    res.status(error.status || 400).json({ success: false, message: error.message });
   }
 };

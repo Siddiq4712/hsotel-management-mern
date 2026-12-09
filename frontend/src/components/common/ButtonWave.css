@@ -10,7 +10,11 @@
 
 @keyframes button-wave-spread {
   from { box-shadow: 0 0 0 0 currentColor; }
-  to { box-shadow: 0 0 0 6px currentColor; }
+  to { box-shadow: 0 0 0 3px currentColor; }
+}
+
+.ant-wave.wave-motion-appear-active {
+  box-shadow: 0 0 0 3px currentColor !important;
 }
 
 @keyframes button-wave-fade {

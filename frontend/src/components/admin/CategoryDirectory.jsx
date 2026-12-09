@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Card, Empty, Form, Input, Modal, Skeleton, Space, Typography } from 'antd';
+import { Alert, Empty, Form, Input, Modal, Skeleton, Table, Typography } from 'antd';
 import { Archive, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
@@ -89,47 +89,43 @@ export default function CategoryDirectory({ title, description, categoryLabel, i
         <Alert type="success" showIcon title={notice} closable={{ 'aria-label': 'Dismiss confirmation' }} onClose={() => setNotice('')} />
       </div>}
 
-      <Card title={`${categoryLabel[0].toUpperCase()}${categoryLabel.slice(1)} categories`}>
-        <WorkspaceToolbar className="mb-4">
+      <section className="workspace-data-panel configuration-table" aria-label={`${categoryLabel} categories`}>
+        <WorkspaceToolbar className="workspace-data-toolbar">
           <Input aria-label={`Search ${categoryLabel} categories`} className="workspace-search" prefix={<Search size={16} aria-hidden="true" />}
             placeholder="Search by name or description" allowClear value={search} onChange={event => setSearch(event.target.value)} />
           <Button icon={<RefreshCw size={16} />} loading={loading} disabled={saving} onClick={load}>Refresh</Button>
-          {!loadError && !loading && <Text type="secondary" aria-live="polite" className="sm:ml-auto">
+          {!loadError && !loading && <Text type="secondary" aria-live="polite" className="configuration-table-count">
             {query ? `${visible.length} of ` : ''}{categories.length} {categories.length === 1 ? 'category' : 'categories'}
           </Text>}
         </WorkspaceToolbar>
         {loadError ? (
-          <Alert type="error" showIcon title={`Could not load ${categoryLabel} categories`} description={loadError}
-            action={<Button onClick={load}>Retry</Button>} />
+          <div className="workspace-data-content"><Alert type="error" showIcon title={`Could not load ${categoryLabel} categories`} description={loadError}
+            action={<Button onClick={load}>Retry</Button>} /></div>
         ) : loading ? (
-          <div role="status" aria-label={`Loading ${categoryLabel} categories`}><Skeleton active paragraph={{ rows: 4 }} /></div>
+          <div className="workspace-data-content" role="status" aria-label={`Loading ${categoryLabel} categories`}><Skeleton active paragraph={{ rows: 4 }} /></div>
         ) : !visible.length ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? 'No categories match your search.' : `No ${categoryLabel} categories yet.`}>
             {query ? <Button onClick={() => setSearch('')}>Clear search</Button>
               : <Button permissionAction="create" onClick={() => open('create')}>Create category</Button>}
           </Empty>
         ) : (
-          <ul aria-label={`${categoryLabel} categories`} className="m-0 list-none divide-y divide-slate-200 border-y border-slate-200 p-0">
-            {visible.map(category => (
-              <li key={category.id} className="grid gap-3 px-2 py-4 sm:px-3 lg:grid-cols-[minmax(0,1fr)_8rem_auto] lg:items-center lg:gap-5">
-                <div className="min-w-0">
-                  <Text strong className="block break-words">{category.name}</Text>
-                  {category.description && <Text type="secondary" className="mt-1 block whitespace-pre-wrap break-words">{category.description}</Text>}
-                </div>
-                {category.createdAt && Number.isFinite(Date.parse(category.createdAt)) ? (
-                  <Text type="secondary"><time dateTime={category.createdAt}>{dateFormat.format(new Date(category.createdAt))}</time></Text>
-                ) : <span aria-hidden="true" />}
-                <Space wrap size={4} className="lg:justify-self-end">
-                  <Button permissionAction="edit" type="text" icon={<Pencil size={15} />} aria-label={`Edit ${category.name}`}
-                    onClick={() => open('edit', category)}>Edit</Button>
-                  <Button permissionAction="delete" type="text" danger icon={<Archive size={15} />} aria-label={`Deactivate ${category.name}`}
-                    onClick={() => open('deactivate', category)}>Deactivate</Button>
-                </Space>
-              </li>
-            ))}
-          </ul>
+          <Table size="small" tableLayout="fixed" rowKey="id" dataSource={visible} scroll={{ x: 580 }} pagination={{ pageSize: 12, hideOnSinglePage: true }}
+            columns={[
+              { title: 'Category', key: 'category', className: 'configuration-table-name', render: (_, category) => <>
+                <Text strong>{category.name}</Text>
+                {category.description && <Text type="secondary" className="configuration-table-description">{category.description}</Text>}
+              </> },
+              { title: 'Created', key: 'created', width: 128, className: 'configuration-table-date', render: (_, category) => Number.isFinite(Date.parse(category.createdAt))
+                ? <time dateTime={category.createdAt}>{dateFormat.format(new Date(category.createdAt))}</time> : '—' },
+              { title: 'Actions', key: 'actions', align: 'right', width: 216, render: (_, category) => <div className="configuration-table-actions">
+                <Button permissionAction="edit" size="small" type="text" icon={<Pencil size={15} />} aria-label={`Edit ${category.name}`}
+                  onClick={() => open('edit', category)}>Edit</Button>
+                <Button permissionAction="delete" size="small" type="text" danger icon={<Archive size={15} />} aria-label={`Deactivate ${category.name}`}
+                  onClick={() => open('deactivate', category)}>Deactivate</Button>
+              </div> },
+            ]} />
         )}
-      </Card>
+      </section>
 
       <Modal
         open={Boolean(dialog)}

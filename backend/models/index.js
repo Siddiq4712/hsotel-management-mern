@@ -1,7 +1,12 @@
 import { DataTypes } from 'sequelize';
 import sequelize from '../config/database.js';
+import { RESIDENT_TYPES } from '../services/residentSchema.js';
+import { HostelWorkflowSettings } from './workflow.js';
 export { MenuPlanningSettings, WeeklyMenuPlan, PlannedDailyMeal, MenuPlanningChange } from './menuPlanning.js';
 export { Inventory, InventoryHostel } from './inventory.js';
+export { HostelWorkflowSettings };
+export { WorkflowApprovalStep, WorkflowSettingsChange } from './workflow.js';
+export { StaffAttendanceGrant, GuestMobileAccount } from './mobileAccess.js';
 
 // ==========================================
 // 1. IDENTITY & STAFF MODELS
@@ -37,11 +42,13 @@ export const User = sequelize.define('User', {
   userName: { type: DataTypes.STRING(255), allowNull: false, field: 'username' },
   userMail: {
     type: DataTypes.STRING(255),
-    allowNull: false,
+    allowNull: true,
     unique: true,
     field: 'email'
   },
   password: { type: DataTypes.STRING(255), allowNull: false },
+  must_change_password: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  verified_email: { type: DataTypes.STRING(255), allowNull: true },
   roleId: {
     type: DataTypes.INTEGER,
     allowNull: false,
@@ -49,9 +56,10 @@ export const User = sequelize.define('User', {
     references: { model: 'roles', key: 'roleId' }
   },
   gender: { type: DataTypes.STRING(16), allowNull: true },
-  resident_type: { type: DataTypes.ENUM('student', 'staff'), allowNull: false, defaultValue: 'student' },
+  resident_type: { type: DataTypes.ENUM(...RESIDENT_TYPES), allowNull: false, defaultValue: 'student' },
   roll_number: { type: DataTypes.STRING(50), allowNull: true, unique: true },
   hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
+  department_name: { type: DataTypes.STRING(100), allowNull: true },
   google_id: { type: DataTypes.STRING(255), allowNull: true, unique: true },
   profile_picture: { type: DataTypes.STRING(500), defaultValue: '/uploads/default.jpg' },
   
@@ -93,8 +101,10 @@ const normalizeStatusInWhere = (where) => {
 
   if (Object.prototype.hasOwnProperty.call(where, 'status')) {
     const statusFilter = where.status;
-    if (statusFilter && typeof statusFilter === 'object') {
-      Object.keys(statusFilter).forEach((opKey) => {
+    if (Array.isArray(statusFilter)) {
+      where.status = statusFilter.map(normalizeStatusValue);
+    } else if (statusFilter && typeof statusFilter === 'object') {
+      Reflect.ownKeys(statusFilter).forEach((opKey) => {
         const opValue = statusFilter[opKey];
         statusFilter[opKey] = Array.isArray(opValue)
           ? opValue.map(normalizeStatusValue)
@@ -105,7 +115,8 @@ const normalizeStatusInWhere = (where) => {
     }
   }
 
-  Object.keys(where).forEach((key) => {
+  Reflect.ownKeys(where).forEach((key) => {
+    if (key === 'status') return;
     const nested = where[key];
     if (Array.isArray(nested)) nested.forEach(normalizeStatusInWhere);
     else if (nested && typeof nested === 'object') normalizeStatusInWhere(nested);
@@ -133,6 +144,12 @@ export const Hostel = sequelize.define('Hostel', {
   annual_fee_amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0.00 },
   show_fee_reminder: { type: DataTypes.BOOLEAN, defaultValue: false },
   parent_approval_required: { type: DataTypes.BOOLEAN, defaultValue: false, allowNull: false },
+  auto_allocate_on_enroll: { type: DataTypes.BOOLEAN, defaultValue: false, allowNull: false },
+  auto_allocate_on_transfer: { type: DataTypes.BOOLEAN, defaultValue: false, allowNull: false },
+  room_allocation_strategy: { type: DataTypes.ENUM('fill_first', 'spread_even', 'sequential'), defaultValue: 'fill_first', allowNull: false },
+  room_department_rule: { type: DataTypes.ENUM('any', 'same_department', 'different_departments'), defaultValue: 'any', allowNull: false },
+  room_batch_rule: { type: DataTypes.ENUM('any', 'same_batch', 'different_batches'), defaultValue: 'same_batch', allowNull: false },
+  room_rule_enforcement: { type: DataTypes.ENUM('prefer', 'strict'), defaultValue: 'prefer', allowNull: false },
   is_active: { type: DataTypes.BOOLEAN, defaultValue: true }
 }, { tableName: 'tbl_Hostel', timestamps: true });
 
@@ -143,6 +160,7 @@ export const Session = sequelize.define('Session', {
   name: { type: DataTypes.STRING, allowNull: false },
   erp_batch_year: { type: DataTypes.INTEGER, allowNull: true },
   hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
+  default_room_type_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_RoomType', key: 'id' } },
   start_date: { type: DataTypes.DATE, allowNull: false },
   end_date: { type: DataTypes.DATE, allowNull: false },
   is_active: { type: DataTypes.BOOLEAN, defaultValue: true }
@@ -162,6 +180,7 @@ export const Enrollment = sequelize.define('Enrollment', {
   enrollment_date: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
   requires_bed: { type: DataTypes.BOOLEAN, defaultValue: false },
   college: { type: DataTypes.ENUM('nec', 'lapc'), allowNull: true },
+  department: { type: DataTypes.STRING(100), allowNull: true },
   remaining_dues: { type: DataTypes.INTEGER, defaultValue: 0 },
   status: { type: DataTypes.ENUM('active', 'inactive', 'suspended'), defaultValue: 'active' }
 }, { tableName: 'tbl_Enrollment', timestamps: true });
@@ -197,9 +216,29 @@ export const HostelRoom = sequelize.define('HostelRoom', {
   room_number: { type: DataTypes.STRING, allowNull: false },
   floor: { type: DataTypes.INTEGER, allowNull: true },
   occupancy_count: { type: DataTypes.INTEGER, defaultValue: 0, allowNull: false },
+  // Who the room is meant for. Students never go into staff rooms; staff may use student rooms.
+  room_category: { type: DataTypes.ENUM('student', 'staff'), defaultValue: 'student', allowNull: false },
+  // Temporary out-of-service state (defect, repair). Separate from is_active, which means the room was removed.
+  availability: { type: DataTypes.ENUM('available', 'unavailable'), defaultValue: 'available', allowNull: false },
+  unavailable_reason: { type: DataTypes.STRING(255), allowNull: true },
+  unavailable_since: { type: DataTypes.DATE, allowNull: true },
+  unavailable_by: { type: DataTypes.INTEGER, allowNull: true },
+  expected_available_on: { type: DataTypes.DATEONLY, allowNull: true },
   is_active: { type: DataTypes.BOOLEAN, defaultValue: true },
   is_occupied: { type: DataTypes.BOOLEAN, defaultValue: false }
 }, { tableName: 'tbl_HostelRoom', timestamps: true });
+
+// History of each time a room was taken out of service or brought back.
+export const RoomAvailabilityLog = sequelize.define('RoomAvailabilityLog', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  room_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_HostelRoom', key: 'id' } },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } },
+  availability: { type: DataTypes.ENUM('available', 'unavailable'), allowNull: false },
+  reason: { type: DataTypes.STRING(255), allowNull: true },
+  expected_available_on: { type: DataTypes.DATEONLY, allowNull: true },
+  occupant_handling: { type: DataTypes.ENUM('none', 'moved', 'kept'), allowNull: false, defaultValue: 'none' },
+  changed_by: { type: DataTypes.INTEGER, allowNull: true }
+}, { tableName: 'tbl_RoomAvailabilityLog', timestamps: true, indexes: [{ fields: ['room_id'] }] });
 
 // ✅ FIX: All user references updated
 export const RoomAllotment = sequelize.define('RoomAllotment', {
@@ -211,6 +250,8 @@ export const RoomAllotment = sequelize.define('RoomAllotment', {
   room_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_HostelRoom', key: 'id' } },
   allotment_date: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
   vacation_date: { type: DataTypes.DATE, allowNull: true },
+  allocation_source: { type: DataTypes.STRING(32), allowNull: false, defaultValue: 'manual' },
+  allotted_by: { type: DataTypes.INTEGER, allowNull: true },
   is_active: { type: DataTypes.BOOLEAN, defaultValue: true }
 }, { tableName: 'tbl_RoomAllotment', timestamps: true });
 
@@ -333,17 +374,33 @@ export const GPSAttendanceSession = sequelize.define('GPSAttendanceSession', {
   }]
 });
 
+export const GPSAttendanceClaim = sequelize.define('GPSAttendanceClaim', {
+  session_id: { type: DataTypes.INTEGER, primaryKey: true },
+  user_id: { type: DataTypes.INTEGER, primaryKey: true },
+  latitude: { type: DataTypes.DOUBLE, allowNull: false },
+  longitude: { type: DataTypes.DOUBLE, allowNull: false },
+  distance: { type: DataTypes.DOUBLE, allowNull: false },
+  submitted_at: { type: DataTypes.DATE, allowNull: false },
+  verified_by: { type: DataTypes.INTEGER, allowNull: true },
+}, { tableName: 'tbl_GPS_Attendance_Claim', timestamps: false });
+
 export const Leave = sequelize.define('Leave', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   student_id: { 
     type: DataTypes.INTEGER, 
     allowNull: false
   },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: true },
   leave_type: { type: DataTypes.ENUM('casual', 'sick', 'emergency', 'vacation', 'other'), allowNull: false },
   from_date: { type: DataTypes.DATE, allowNull: false },
   to_date: { type: DataTypes.DATE, allowNull: false },
   reason: { type: DataTypes.TEXT, allowNull: false },
-  status: { type: DataTypes.ENUM('pending', 'approved', 'rejected'), defaultValue: 'pending' },
+  document: { type: DataTypes.JSON, allowNull: true },
+  linked_outpass_id: { type: DataTypes.INTEGER, allowNull: true },
+  status: {
+    type: DataTypes.ENUM('pending', 'pending_parent', 'pending_tutor', 'pending_warden', 'approved', 'rejected', 'cancelled'),
+    defaultValue: 'pending'
+  },
   approved_by: { 
     type: DataTypes.INTEGER, 
     allowNull: true, 
@@ -386,7 +443,7 @@ export const DayReductionRequest = sequelize.define('DayReductionRequest', {
   document: { type: DataTypes.JSON, allowNull: true },
   decided_at: { type: DataTypes.DATE, allowNull: true },
   workflow_version: { type: DataTypes.INTEGER, allowNull: true },
-  status: { type: DataTypes.ENUM('pending_admin', 'approved_by_admin', 'rejected_by_admin', 'approved_by_warden', 'rejected_by_warden', 'needs_correction', 'cancelled'), defaultValue: 'pending_admin', allowNull: false },
+  status: { type: DataTypes.ENUM('pending_admin', 'approved_by_admin', 'rejected_by_admin', 'approved_by_warden', 'rejected_by_warden', 'rejected_by_parent', 'rejected_by_tutor', 'needs_correction', 'cancelled'), defaultValue: 'pending_admin', allowNull: false },
   admin_id: { 
     type: DataTypes.INTEGER, 
     allowNull: true, 
@@ -459,7 +516,8 @@ export const Complaint = sequelize.define('Complaint', {
     references: { model: 'tbl_users', key: 'id' }  // ✅ FIX
   },
   resolution: { type: DataTypes.TEXT, allowNull: true },
-  resolved_date: { type: DataTypes.DATE, allowNull: true }
+  resolved_date: { type: DataTypes.DATE, allowNull: true },
+  photos: { type: DataTypes.JSON, allowNull: true }
 }, { tableName: 'tbl_Complaint', timestamps: true });
 
 // ==========================================
@@ -579,7 +637,8 @@ export const RestockPlan = sequelize.define('RestockPlan', {
 
 export const Menu = sequelize.define('Menu', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  hostel_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } },
+  inventory_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
   name: { type: DataTypes.STRING, allowNull: false },
   meal_type: { type: DataTypes.ENUM('breakfast', 'lunch', 'dinner', 'snacks'), allowNull: false },
   date: { type: DataTypes.DATE, allowNull: false },
@@ -599,7 +658,8 @@ export const MenuItem = sequelize.define('MenuItem', {
 
 export const MenuSchedule = sequelize.define('MenuSchedule', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  hostel_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } },
+  inventory_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
   menu_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Menu', key: 'id' } },
   scheduled_date: { type: DataTypes.DATEONLY, allowNull: false },
   meal_time: { type: DataTypes.ENUM('breakfast', 'lunch', 'dinner', 'snacks'), allowNull: false },
@@ -611,7 +671,8 @@ export const MenuSchedule = sequelize.define('MenuSchedule', {
 
 export const Recipe = sequelize.define('Recipe', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  hostel_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } },
+  inventory_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
   name: { type: DataTypes.STRING, allowNull: false },
   description: { type: DataTypes.TEXT, allowNull: true }
 }, { tableName: 'tbl_Recipe', timestamps: true });
@@ -632,7 +693,7 @@ export const DailyConsumption = sequelize.define('DailyConsumption', {
   consumption_date: { type: DataTypes.DATEONLY, allowNull: false },
   quantity_consumed: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
   unit: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_UOM', key: 'id' } },
-  meal_type: { type: DataTypes.ENUM('breakfast', 'lunch', 'dinner', 'snacks'), allowNull: false },
+  meal_type: { type: DataTypes.ENUM('breakfast', 'lunch', 'dinner', 'snacks', 'daily_total'), allowNull: false },
   recorded_by: { 
     type: DataTypes.INTEGER, 
     allowNull: false, 
@@ -651,7 +712,7 @@ export const ConsumptionLog = sequelize.define('ConsumptionLog', {
   batch_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_InventoryBatch', key: 'id' } },
   quantity_consumed: { type: DataTypes.DECIMAL(18, 8), allowNull: false },
   cost: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
-  meal_type: { type: DataTypes.ENUM('breakfast', 'lunch', 'dinner', 'snacks'), allowNull: false }
+  meal_type: { type: DataTypes.ENUM('breakfast', 'lunch', 'dinner', 'snacks', 'daily_total'), allowNull: false }
 }, {
   tableName: 'tbl_ConsumptionLog',
   timestamps: true,
@@ -676,7 +737,8 @@ export const DailyConsumptionReturn = sequelize.define('DailyConsumptionReturn',
 
 export const SpecialConsumption = sequelize.define('SpecialConsumption', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  hostel_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
+  inventory_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } },
   name: { type: DataTypes.STRING, allowNull: false },
   description: { type: DataTypes.TEXT, allowNull: true },
   consumption_date: { type: DataTypes.DATEONLY, allowNull: false },
@@ -841,7 +903,8 @@ export const Concern = sequelize.define('Concern', {
 
 export const CreditToken = sequelize.define('CreditToken', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  hostel_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } },
+  inventory_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
   concern_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Concern', key: 'id' } },
   amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
   date: { type: DataTypes.DATEONLY, allowNull: false },
@@ -880,7 +943,8 @@ export const AdditionalCollection = sequelize.define('AdditionalCollection', {
 
 export const AdditionalIncome = sequelize.define('AdditionalIncome', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  hostel_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } },
+  inventory_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } },
+  hostel_id: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Hostel', key: 'id' } },
   income_type_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_IncomeType', key: 'id' } },
   amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
   description: { type: DataTypes.TEXT, allowNull: true },
@@ -1157,12 +1221,21 @@ export const Outpass = sequelize.define('Outpass', {
   to_date: { type: DataTypes.DATE, allowNull: false },
   exit_time: { type: DataTypes.DATE, allowNull: true },
   return_time: { type: DataTypes.DATE, allowNull: true },
+  late_return_cleared_at: { type: DataTypes.DATE, allowNull: true },
+  late_return_cleared_by: { type: DataTypes.INTEGER, allowNull: true },
+  late_return_clearance_reason: { type: DataTypes.TEXT, allowNull: true },
   status: { type: DataTypes.ENUM('pending', 'approved', 'rejected', 'cancelled', 'outside', 'completed', 'expired', 'late_return'), defaultValue: 'pending', allowNull: false },
   qr_token: { type: DataTypes.STRING, allowNull: true, unique: true },
   approved_by: { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_users', key: 'id' } },
   approved_date: { type: DataTypes.DATE, allowNull: true },
   remarks: { type: DataTypes.TEXT, allowNull: true }
 }, { tableName: 'tbl_Outpass', timestamps: true });
+
+export const OutpassParentDecision = sequelize.define('OutpassParentDecision', {
+  outpass_id: { type: DataTypes.INTEGER, primaryKey: true },
+  parent_id: { type: DataTypes.INTEGER, allowNull: false },
+  decision: { type: DataTypes.ENUM('approved', 'declined'), allowNull: false },
+}, { tableName: 'tbl_OutpassParentDecision', timestamps: true });
 
 export const HostelNotice = sequelize.define('HostelNotice', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
@@ -1206,6 +1279,7 @@ export const initAssociations = () => {
   Hostel.hasMany(HostelRoom, { foreignKey: 'hostel_id' });
 
   HostelRoom.belongsTo(RoomType, { foreignKey: 'room_type_id' });
+  HostelRoom.belongsTo(User, { foreignKey: 'unavailable_by', as: 'UnavailableMarkedBy', targetKey: 'userId', constraints: false });
   RoomType.hasMany(HostelRoom, { foreignKey: 'room_type_id' });
 
   RoomType.belongsTo(Hostel, { foreignKey: 'hostel_id' });
@@ -1232,6 +1306,7 @@ export const initAssociations = () => {
 
   Enrollment.belongsTo(Hostel, { foreignKey: 'hostel_id' });
   Enrollment.belongsTo(Session, { foreignKey: 'session_id' });
+  Session.belongsTo(RoomType, { foreignKey: 'default_room_type_id', as: 'DefaultRoomType' });
 
   RoomAllotment.belongsTo(User, { foreignKey: 'student_id', as: 'AllotmentStudent', targetKey: 'userId', constraints: false });
   User.hasMany(RoomAllotment, { foreignKey: 'student_id', as: 'tbl_RoomAllotments', sourceKey: 'userId', constraints: false });
@@ -1245,6 +1320,8 @@ export const initAssociations = () => {
   RoomRequest.belongsTo(Hostel, { foreignKey: 'hostel_id' });
   User.hasMany(RoomRequest, { foreignKey: 'student_id', as: 'RoomRequests', sourceKey: 'userId', constraints: false });
   HostelRoom.hasMany(RoomRequest, { foreignKey: 'room_id', as: 'RoomRequests' });
+  RoomAvailabilityLog.belongsTo(HostelRoom, { foreignKey: 'room_id' });
+  HostelRoom.hasMany(RoomAvailabilityLog, { foreignKey: 'room_id', as: 'AvailabilityLogs' });
   Hostel.hasMany(RoomRequest, { foreignKey: 'hostel_id', as: 'RoomRequests' });
 
   // ==========================================
@@ -1267,6 +1344,8 @@ export const initAssociations = () => {
 
   Leave.belongsTo(User, { foreignKey: 'student_id', as: 'Student', targetKey: 'userId', constraints: false });
   Leave.belongsTo(User, { foreignKey: 'approved_by', as: 'ApprovedBy', targetKey: 'userId' });
+  Leave.belongsTo(Hostel, { foreignKey: 'hostel_id', as: 'Hostel', constraints: false });
+  Leave.belongsTo(Outpass, { foreignKey: 'linked_outpass_id', as: 'LinkedOutpass', constraints: false });
   User.hasMany(Leave, { foreignKey: 'student_id', as: 'StudentLeaves', sourceKey: 'userId', constraints: false });
   User.hasMany(Leave, { foreignKey: 'approved_by', as: 'ApprovedLeaves', sourceKey: 'userId' });
 
@@ -1459,9 +1538,12 @@ export const initAssociations = () => {
   User.hasMany(ParentStudent, { foreignKey: 'parent_id', as: 'ParentLinks', sourceKey: 'userId' });
   User.hasMany(ParentStudent, { foreignKey: 'student_id', as: 'StudentLinks', sourceKey: 'userId', constraints: false });
 
-  // Outpass associations
+  // Outpass & Workflow associations
+  Hostel.hasOne(HostelWorkflowSettings, { foreignKey: 'hostel_id', as: 'WorkflowSettings' });
+  HostelWorkflowSettings.belongsTo(Hostel, { foreignKey: 'hostel_id', as: 'Hostel' });
   Outpass.belongsTo(User, { foreignKey: 'student_id', as: 'Student', targetKey: 'userId', constraints: false });
   Outpass.belongsTo(Hostel, { foreignKey: 'hostel_id', as: 'Hostel' });
+  Outpass.hasOne(OutpassParentDecision, { foreignKey: 'outpass_id', as: 'ParentDecision', constraints: false });
   Outpass.belongsTo(User, { foreignKey: 'approved_by', as: 'Approver', targetKey: 'userId' });
   User.hasMany(Outpass, { foreignKey: 'student_id', as: 'Outpasses', sourceKey: 'userId', constraints: false });
 
@@ -1479,3 +1561,4 @@ export const initAssociations = () => {
 
 // Export sequelize instance
 export { sequelize };
+export { MonthlyConsumption } from './inventoryBilling.js';
