@@ -1,11 +1,12 @@
 import { DataTypes } from 'sequelize';
+import { findExistingTable } from './userTable.js';
 
 export async function ensureComplaintSchema(sequelize) {
   const query = sequelize.getQueryInterface();
-  const tables = (await query.showAllTables()).map(t => typeof t === 'string' ? t : t.tableName);
-  if (!tables.some(table => table.toLowerCase() === 'tbl_complaint')) return;
-  const columns = await query.describeTable('tbl_Complaint');
+  const tableName = findExistingTable(await query.showAllTables(), 'tbl_complaint');
+  if (!tableName) return;
+  const columns = await query.describeTable(tableName);
   if (!columns.photos) {
-    await query.addColumn('tbl_Complaint', 'photos', { type: DataTypes.JSON, allowNull: true });
+    await query.addColumn(tableName, 'photos', { type: DataTypes.JSON, allowNull: true });
   }
 }

@@ -12,7 +12,7 @@ export const ParentPhoneAccount = sequelize.define('ParentPhoneAccount', {
     type: DataTypes.INTEGER, allowNull: true, unique: true,
     references: { model: 'tbl_users', key: 'id' }, onDelete: 'SET NULL',
   },
-}, { tableName: 'tbl_ParentPhoneAccount', timestamps: false });
+}, { tableName: 'tbl_parentphoneaccount', timestamps: false });
 
 User.hasOne(ParentPhoneAccount, { as: 'PhoneLoginAccount', foreignKey: 'parent_id', constraints: false });
 
@@ -26,4 +26,4 @@ export const GuardianLoginOverride = sequelize.define('GuardianLoginOverride', {
   phone: { type: DataTypes.STRING(10), allowNull: false },
   enabled: { type: DataTypes.BOOLEAN, allowNull: false },
   updated_by: { type: DataTypes.INTEGER, allowNull: false },
-}, { tableName: 'tbl_GuardianLoginOverride' });
+}, { tableName: 'tbl_guardianloginoverride' });

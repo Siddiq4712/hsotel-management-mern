@@ -68,6 +68,45 @@ export async function findImsStudentsByRolls(rolls) {
   return matches;
 }
 
+export async function readImsAcademicOverview(rolls, start, through) {
+  const keys = [...new Set(rolls.map(normalizeRoll).filter(Boolean))];
+  if (!keys.length) return { students: [], attendance: [] };
+  // Only academic fields for the students included in the caller's scoped roster.
+  const candidates = await select(`
+    SELECT s.registerNumber AS roll, s.course, d.departmentName AS department, s.batch AS admissionYear
+    FROM ${ims}.student_details s
+    LEFT JOIN ${ims}.departments d ON d.departmentId = s.departmentId
+    WHERE UPPER(TRIM(s.registerNumber)) IN (:keys)
+  `, { keys });
+  const matches = new Map();
+  for (const student of candidates) {
+    const key = normalizeRoll(student.roll);
+    matches.set(key, matches.has(key) ? null : student);
+  }
+  const students = [...matches.values()].filter(Boolean);
+  if (!students.length) return { students, attendance: [] };
+
+  const attendance = await select(`
+    SELECT roll, SUM(dayStatus = 'P') AS present, SUM(dayStatus = 'A') AS absent,
+      DATE_FORMAT(MAX(day), '%Y-%m-%d') AS latest
+    FROM (
+      SELECT UPPER(TRIM(regno)) AS roll, DATE(attendanceDate) AS day, MIN(status) AS dayStatus
+      FROM ${ims}.dayattendance
+      WHERE regno IN (:registeredRolls)
+        AND attendanceDate >= :start AND attendanceDate < DATE_ADD(:through, INTERVAL 1 DAY)
+        AND status IN ('P', 'A')
+      GROUP BY UPPER(TRIM(regno)), DATE(attendanceDate)
+      HAVING COUNT(DISTINCT status) = 1
+    ) confirmed
+    GROUP BY roll
+  `, { registeredRolls: students.map(student => student.roll.trim()), start, through })
+    .catch(error => {
+      console.warn('IMS campus attendance overview unavailable:', error.name);
+      return null;
+    });
+  return { students, attendance };
+}
+
 export function listImsRelatives(userIds) {
   if (!userIds.length) return [];
   return select(`SELECT id, Userid AS ims_user_id, relationship, relation_name AS name,

@@ -107,6 +107,7 @@ api.interceptors.response.use(
     const status = error.response?.status;
     const backendMessage = String(error.response?.data?.message || '').toLowerCase();
     const requestUrl = String(error.config?.url || '');
+    if (status === 400 && requestUrl === '/auth/login') throw error;
     const isLoginCall = requestUrl.includes('/auth/login') || requestUrl.includes('/auth/google/');
     const isTokenProblem =
       error.response?.data?.code === 'ACCOUNT_INACTIVE' ||
@@ -123,6 +124,7 @@ api.interceptors.response.use(
       return Promise.reject(new Error('Unauthorized: Please log in again'));
     }
     const message = error.response?.data?.message || error.message || 'An unexpected error occurred';
+    if (requestUrl.startsWith('/oversight/') || requestUrl.startsWith('/outpass/')) return Promise.reject(Object.assign(new Error(message), { status }));
     // Don't add "API Error:" prefix if it's just a 404 (Not Found)
     if (status === 404) {
       return Promise.reject(new Error(message));
@@ -660,13 +662,14 @@ export const outpassAPI = {
   getCurrentOutpass: () => api.get('/outpass/current'),
   cancelOutpass: (id) => api.delete(`/outpass/cancel/${id}`),
   getWardenOutpasses: (params) => api.get('/outpass/warden', { params }),
+  getWardenOutpass: (id, signal) => api.get(`/outpass/warden/${id}`, { signal }),
   approveOutpass: (id, remarksOrPayload) => api.put(
     `/outpass/approve/${id}`,
     typeof remarksOrPayload === 'object' && remarksOrPayload !== null
       ? remarksOrPayload
       : { remarks: remarksOrPayload }
   ),
-  rejectOutpass: (id, remarks) => api.put(`/outpass/reject/${id}`, { remarks }),
+  rejectOutpass: (id, remarks, version) => api.put(`/outpass/reject/${id}`, { remarks, version }),
   clearLateReturn: (id, reason) => api.put(`/outpass/clear-late-return/${id}`, { reason }),
   scanOutpassQR: (qrToken) => api.post('/outpass/scan', { qrToken }),
   getTodayGateActivity: () => api.get('/outpass/today-activity'),

@@ -1,4 +1,4 @@
-import { Enrollment, Outpass, OutpassParentDecision, ParentStudent, Session, User, Hostel } from '../models/index.js';
+import { Enrollment, Outpass, OutpassParentDecision, ParentStudent, Session, User, Hostel, HostelRoom, RoomAllotment } from '../models/index.js';
 import sequelize from '../config/database.js';
 import { Op } from 'sequelize';
 import crypto from 'crypto';
@@ -164,6 +164,37 @@ export const cancelOutpass = async (req, res) => {
 // WARDEN FUNCTIONS
 // ==================================================================
 
+async function attachResidentDetails(records, hostelId) {
+  const ids = [...new Set(records.filter(row => row.Student).map(row => row.student_id))];
+  if (!ids.length) return records;
+  const [rooms, enrollments] = await Promise.all([
+    RoomAllotment.findAll({
+      where: { student_id: ids, is_active: true }, attributes: ['student_id'],
+      include: [{ model: HostelRoom, attributes: ['room_number'], where: { hostel_id: hostelId } }],
+      raw: true,
+    }),
+    Enrollment.findAll({
+      where: { student_id: ids, hostel_id: hostelId, status: ['active', 'suspended'] },
+      attributes: ['student_id', 'department', 'erp_batch_year'],
+      include: [{ model: Session, attributes: ['erp_batch_year'], required: false }],
+      order: [['id', 'ASC']], raw: true,
+    }),
+  ]);
+  const roomById = new Map(rooms.map(row => [row.student_id, row['HostelRoom.room_number']]));
+  const enrollmentById = new Map(enrollments.map(row => [row.student_id, row]));
+  return records.map(record => {
+    const pass = record.toJSON ? record.toJSON() : record;
+    if (!pass.Student) return pass;
+    const enrollment = enrollmentById.get(pass.student_id);
+    return { ...pass, Student: {
+      ...pass.Student,
+      room_number: roomById.get(pass.student_id) || null,
+      department: enrollment?.department || pass.Student.department_name || null,
+      batch_year: enrollment?.erp_batch_year || enrollment?.["Session.erp_batch_year"] || null,
+    } };
+  });
+}
+
 export const getWardenOutpasses = async (req, res) => {
   try {
     const hostelId = req.user.hostel_id;
@@ -171,7 +202,11 @@ export const getWardenOutpasses = async (req, res) => {
     const { status, search } = req.query;
 
     const whereClause = { hostel_id: hostelId };
-    if (status && status !== 'all') {
+    const id = req.params?.id;
+    if (id) {
+      if (!/^[1-9]\d*$/.test(id)) return res.status(404).json({ message: 'Gate pass unavailable.' });
+      whereClause.id = id;
+    } else if (status && status !== 'all') {
       whereClause.status = status;
     }
 
@@ -185,16 +220,35 @@ export const getWardenOutpasses = async (req, res) => {
 
     const outpasses = await Outpass.findAll({
       where: whereClause,
+      attributes: { exclude: ['qr_token'] },
       include: [{
         model: User,
         as: 'Student',
-        attributes: ['userId', 'userName', 'roll_number', 'profile_picture'],
-        where: search ? studentWhere : undefined,
+        attributes: ['userId', 'userName', 'roll_number', 'profile_picture', 'department_name'],
+        where: !id && search ? studentWhere : undefined,
       }, { model: User, as: 'Approver', attributes: ['userId', 'userName'], required: false }, ...outpassConsentIncludes()],
       order: [['createdAt', 'DESC']],
     });
 
-    const withSteps = await attachWorkflowSteps(outpasses, 'outpass');
+    const withSteps = await attachResidentDetails(await attachWorkflowSteps(outpasses, 'outpass'), hostelId);
+    if (id) {
+      const pass = withSteps[0];
+      if (!pass) return res.status(404).json({ message: 'Gate pass unavailable.' });
+      const previous = { hostel_id: hostelId, student_id: pass.student_id, id: { [Op.ne]: id } };
+      const now = new Date();
+      const [recent, lateReturns, overdue] = await Promise.all([
+        Outpass.findAll({
+          where: previous, attributes: ['id', 'from_date', 'destination', 'status'],
+          order: [['createdAt', 'DESC']], limit: 5,
+        }),
+        Outpass.count({ where: { ...previous, status: 'late_return',
+          return_time: { [Op.gte]: new Date(now.getTime() - 30 * 86400000) } } }),
+        Outpass.count({ where: { ...previous, status: 'outside', to_date: { [Op.lt]: now } } }),
+      ]);
+      return res.json({ success: true, data: {
+        ...(pass.toJSON ? pass.toJSON() : pass), recent, lateReturns, overdue,
+      } });
+    }
     res.json({ success: true, data: withSteps });
   } catch (error) {
     console.error('Get warden outpasses error:', error);
@@ -214,6 +268,12 @@ const wardenDecision = approved => async (req, res) => {
       });
       if (!request) throw consentError(404, 'Outpass not found');
       if (request.status !== 'pending') throw consentError(409, 'Outpass is not in pending status');
+      if (req.body?.version != null && new Date(req.body.version).getTime() !== request.updatedAt.getTime()) {
+        throw consentError(409, 'This gate pass changed. Review the latest details.');
+      }
+      if (!approved && req.body?.version != null && !String(req.body.remarks || '').trim()) {
+        throw consentError(400, 'Enter a reason for declining.');
+      }
       if (approved) {
         const { configuration: settings } = await getHostelWorkflowSettings(request.hostel_id, { transaction });
         overrideInfo = await requireParentConsent(request, transaction, settings, req.body, req.user);
@@ -478,8 +538,8 @@ async function findGateActivity(options) {
   return records.map(record => {
     const pass = record.toJSON();
     if (pass.Student) {
-      const { userName, roll_number, profile_picture, department_name, tbl_Enrollment } = pass.Student;
-      const enrollment = tbl_Enrollment?.[0];
+      const { userName, roll_number, profile_picture, department_name, tbl_enrollment } = pass.Student;
+      const enrollment = tbl_enrollment?.[0];
       pass.Student = {
         userName,
         roll_number,

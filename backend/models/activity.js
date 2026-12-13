@@ -17,7 +17,7 @@ export const ActivityOperation = sequelize.define('ActivityOperation', {
   http_status: { type: DataTypes.INTEGER, allowNull: true },
   change_count: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   search_text: { type: DataTypes.TEXT, allowNull: true },
-}, { tableName: 'tbl_ActivityOperation', indexes: [
+}, { tableName: 'tbl_activityoperation', indexes: [
   { fields: ['createdAt', 'id'] }, { fields: ['actor_id', 'createdAt'] },
   { fields: ['workspace', 'createdAt'] }, { fields: ['related_operation_id'] },
 ] });
@@ -33,7 +33,7 @@ export const ActivityChange = sequelize.define('ActivityChange', {
   before_values: { type: DataTypes.JSON, allowNull: true },
   after_values: { type: DataTypes.JSON, allowNull: true },
   changed_fields: { type: DataTypes.JSON, allowNull: false },
-}, { tableName: 'tbl_ActivityChange', updatedAt: false, indexes: [
+}, { tableName: 'tbl_activitychange', updatedAt: false, indexes: [
   { fields: ['operation_id', 'id'] }, { fields: ['model_name', 'record_key'] },
 ] });
 
@@ -41,7 +41,7 @@ export const ActivityReversal = sequelize.define('ActivityReversal', {
   operation_id: { type: DataTypes.UUID, primaryKey: true },
   reversal_id: { type: DataTypes.UUID, allowNull: false },
   reason: { type: DataTypes.STRING(500), allowNull: false },
-}, { tableName: 'tbl_ActivityReversal', updatedAt: false });
+}, { tableName: 'tbl_activityreversal', updatedAt: false });
 
 export const ActivityDelivery = sequelize.define('ActivityDelivery', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
@@ -50,4 +50,4 @@ export const ActivityDelivery = sequelize.define('ActivityDelivery', {
   recipient: { type: DataTypes.STRING, allowNull: false },
   subject: { type: DataTypes.STRING, allowNull: false },
   status: { type: DataTypes.STRING(20), allowNull: false },
-}, { tableName: 'tbl_ActivityDelivery', updatedAt: false, indexes: [{ fields: ['operation_id'] }] });
+}, { tableName: 'tbl_activitydelivery', updatedAt: false, indexes: [{ fields: ['operation_id'] }] });

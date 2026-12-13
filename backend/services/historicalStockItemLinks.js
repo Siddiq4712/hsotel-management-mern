@@ -6,13 +6,13 @@ export async function loadHistoricalStockItemLinks(inventoryId, transaction) {
     [rows] = await sequelize.query(`
       SELECT DISTINCT receipt.item_id AS receiptItemId, batch.item_id AS stockItemId,
              item.name AS stockItemName, uom.abbreviation AS stockUnit
-      FROM tbl_HistoricalPurchaseReceipt receipt
-      JOIN tbl_InventoryBatch batch
+      FROM tbl_historicalpurchasereceipt receipt
+      JOIN tbl_inventorybatch batch
         ON batch.id = JSON_EXTRACT(receipt.provenance, '$.live_batch_id')
         AND batch.inventory_id = receipt.inventory_id
         AND batch.item_id = JSON_EXTRACT(receipt.provenance, '$.live_stock_item_id')
-      JOIN tbl_Item item ON item.id = batch.item_id
-      LEFT JOIN tbl_UOM uom ON uom.id = item.unit_id
+      JOIN tbl_item item ON item.id = batch.item_id
+      LEFT JOIN tbl_uom uom ON uom.id = item.unit_id
       WHERE receipt.inventory_id = :inventoryId AND receipt.item_id <> batch.item_id
     `, { replacements: { inventoryId }, transaction });
   } catch (error) {

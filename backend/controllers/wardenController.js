@@ -2935,72 +2935,81 @@ export async function getStudentProfileRecords(req, res) {
     const student = await User.findOne({ where: { userId: student_id, hostel_id, roleId: { [Op.in]: await getStudentRoleIds() } }, attributes: ['userId', 'status'] });
     if (!student) return res.status(404).json({ message: 'Student not found in this hostel.' });
 
-    const schoolDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const today = moment.parseZone(`${schoolDate}T00:00:00+05:30`);
-    const tomorrow = today.clone().add(1, 'day').toDate();
-    const monthStart = today.clone().startOf('month');
-    const nextMonth = monthStart.clone().add(1, 'month');
-    const scoped = { hostel_id, student_id };
-    const billingPeriod = { ...scoped, year: today.year(), month: today.month() + 1 };
-    const lookups = [
-      ['leaves', 'leave-approvals', Leave, { student_id }, ['id', 'status', 'leave_type', 'from_date', 'to_date']],
-      ['outpasses', 'outpass-approvals', Outpass, scoped, ['id', 'status', 'purpose', 'destination', 'from_date', 'to_date', 'exit_time', 'return_time']],
-      ['suspensions', 'suspensions', Suspension, { student_id }, ['id', 'status', 'start_date', 'end_date']],
-      ['complaints', 'complaint-management', Complaint, { student_id }, ['id', 'status', 'subject', 'createdAt']],
-      ['roomRequests', 'room-requests', RoomRequest, scoped, ['id', 'status', 'requested_at']],
-      ['rebates', 'rebate-approvals', Rebate, { student_id, status: 'approved' }, ['id', 'rebate_type', 'amount', 'from_date', 'to_date']],
-      ['messBills', 'mess-fees', MessBill, billingPeriod, ['id', 'status', 'amount', 'due_date']],
-    ];
-    const metrics = [
-      ['pendingLeaves', 'leave-approvals', () => Leave.count({ where: { student_id, status: { [Op.in]: PENDING_LEAVE_STATUSES } } })],
-      ['pendingGatePasses', 'outpass-approvals', () => Outpass.count({ where: { ...scoped, status: 'pending' } })],
-      ['openComplaints', 'complaint-management', () => Complaint.count({ where: { student_id, status: { [Op.in]: ['submitted', 'in_progress'] } } })],
-      ['pendingRoomRequests', 'room-requests', () => RoomRequest.count({ where: { ...scoped, status: 'pending' } })],
-      ['lateReturnsThisMonth', 'outpass-approvals', () => Outpass.count({ where: { ...scoped, status: 'late_return',
-        return_time: { [Op.gte]: monthStart.toDate(), [Op.lt]: nextMonth.toDate() } } })],
-      ['approvedReductionDaysThisMonth', 'warden-reductions', () => ReductionDay.count({ distinct: true, col: 'date',
-        where: { ...scoped, active: true, date: { [Op.gte]: monthStart.format('YYYY-MM-DD'), [Op.lt]: nextMonth.format('YYYY-MM-DD') } } })],
-      ['currentGatePass', 'outpass-approvals', () => Outpass.findOne({ where: { ...scoped, status: 'outside' },
-        attributes: ['purpose', 'to_date'], order: [['exit_time', 'DESC']], raw: true })],
-      ['currentLeave', 'leave-approvals', () => Leave.findOne({ where: { student_id, status: 'approved',
-        from_date: { [Op.lt]: tomorrow }, to_date: { [Op.gte]: today.toDate() } }, attributes: ['to_date'], order: [['to_date', 'DESC']], raw: true })],
-      ['currentSuspension', 'suspensions', () => Suspension.findOne({ where: { student_id, status: 'active', start_date: { [Op.lt]: tomorrow },
-        [Op.or]: [{ end_date: null }, { end_date: { [Op.gte]: today.toDate() } }] }, attributes: ['end_date'], order: [['start_date', 'DESC']], raw: true })],
-    ];
-    const fees = allowed('mess-fees') ? Promise.all([
-      Hostel.findByPk(hostel_id, { attributes: ['annual_fee_amount'], raw: true }),
-      Fee.findAll({ where: { student_id, fee_type: { [Op.in]: ['hostel', 'security'] } },
-        include: [{ model: Enrollment, as: 'Enrollment', attributes: [], required: true, where: { hostel_id, student_id, status: 'active' } }],
-        attributes: ['fee_type', 'status', [sequelize.fn('SUM', sequelize.col('Fee.amount')), 'amount']],
-        group: ['Fee.fee_type', 'Fee.status'], raw: true }),
-      StudentFee.findAll({ where: billingPeriod,
-        attributes: ['fee_type', 'status', [sequelize.fn('SUM', sequelize.col('StudentFee.amount')), 'amount']],
-        group: ['StudentFee.fee_type', 'StudentFee.status'], order: [['fee_type', 'ASC'], ['status', 'ASC']], raw: true }),
-    ]).then(([hostel, hostelCharges, messCharges]) => ({ annualHostelRate: hostel?.annual_fee_amount, hostelCharges, messCharges })) : null;
-    const imsProfile = Enrollment.findOne({
-      where: { student_id, hostel_id, college: { [Op.or]: ['nec', null] }, status: { [Op.in]: ['active', 'suspended'] } },
-      attributes: ['roll_number', 'status']
-    }).then(async enrollment => {
-      const profile = await getImsProfile(enrollment?.roll_number, 'warden');
-      return decorateGuardianLoginOverrides(profile, {
-        studentId: student_id, hostelId: hostel_id,
-        canEdit: student.status && enrollment?.status === 'active' && canOverrideGuardianLogin(req.user.role, grants),
-      });
-    }).catch(error => {
-      console.warn('IMS Warden profile unavailable:', error.name);
-      return null;
+    const data = await readStudentProfileRecords({
+      hostel_id, student_id, allowed, guardianEdit: student.status && canOverrideGuardianLogin(req.user.role, grants),
     });
-    const [data, computed, feeRecords, ims] = await Promise.all([
-      Promise.all(lookups.filter(([, screen]) => allowed(screen)).map(async ([key, , model, where, attributes]) => [
-        key, await model.findAll({ where, attributes, order: [['id', 'DESC']], limit: key === 'messBills' ? 1 : 3, raw: true }),
-      ])),
-      Promise.all(metrics.filter(([, screen]) => allowed(screen)).map(async ([key, , read]) => [key, await read()])),
-      fees, imsProfile,
-    ]);
-    return res.json({ success: true, data: { ...Object.fromEntries(data), metrics: Object.fromEntries(computed), ...(feeRecords && { fees: feeRecords }), ...(ims && { ims }) } });
+    return res.json({ success: true, data });
   } catch {
     return res.status(500).json({ message: 'Could not load student activity.' });
   }
+}
+
+export async function readStudentProfileRecords({ hostel_id, student_id, allowed, guardianEdit = false, enrollment }) {
+  const schoolDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const today = moment.parseZone(`${schoolDate}T00:00:00+05:30`);
+  const tomorrow = today.clone().add(1, 'day').toDate();
+  const monthStart = today.clone().startOf('month');
+  const nextMonth = monthStart.clone().add(1, 'month');
+  const scoped = { hostel_id, student_id };
+  const billingPeriod = { ...scoped, year: today.year(), month: today.month() + 1 };
+  const leaveScope = enrollment ? { student_id, hostel_id } : { student_id };
+  const lookups = [
+    ['leaves', 'leave-approvals', Leave, leaveScope, ['id', 'status', 'leave_type', 'from_date', 'to_date']],
+    ['outpasses', 'outpass-approvals', Outpass, scoped, ['id', 'status', 'purpose', 'destination', 'from_date', 'to_date', 'exit_time', 'return_time']],
+    ['suspensions', 'suspensions', Suspension, { student_id }, ['id', 'status', 'start_date', 'end_date']],
+    ['complaints', 'complaint-management', Complaint, { student_id }, ['id', 'status', 'subject', 'createdAt']],
+    ['roomRequests', 'room-requests', RoomRequest, scoped, ['id', 'status', 'requested_at']],
+    ['rebates', 'rebate-approvals', Rebate, { student_id, status: 'approved' }, ['id', 'rebate_type', 'amount', 'from_date', 'to_date']],
+    ['messBills', 'mess-fees', MessBill, billingPeriod, ['id', 'status', 'amount', 'due_date']],
+  ];
+  const metrics = [
+    ['pendingLeaves', 'leave-approvals', () => Leave.count({ where: { ...leaveScope, status: { [Op.in]: PENDING_LEAVE_STATUSES } } })],
+    ['pendingGatePasses', 'outpass-approvals', () => Outpass.count({ where: { ...scoped, status: 'pending' } })],
+    ['openComplaints', 'complaint-management', () => Complaint.count({ where: { student_id, status: { [Op.in]: ['submitted', 'in_progress'] } } })],
+    ['pendingRoomRequests', 'room-requests', () => RoomRequest.count({ where: { ...scoped, status: 'pending' } })],
+    ['lateReturnsThisMonth', 'outpass-approvals', () => Outpass.count({ where: { ...scoped, status: 'late_return',
+      return_time: { [Op.gte]: monthStart.toDate(), [Op.lt]: nextMonth.toDate() } } })],
+    ['approvedReductionDaysThisMonth', 'warden-reductions', () => ReductionDay.count({ distinct: true, col: 'date',
+      where: { ...scoped, active: true, date: { [Op.gte]: monthStart.format('YYYY-MM-DD'), [Op.lt]: nextMonth.format('YYYY-MM-DD') } } })],
+    ['currentGatePass', 'outpass-approvals', () => Outpass.findOne({ where: { ...scoped, status: 'outside' },
+      attributes: ['purpose', 'to_date'], order: [['exit_time', 'DESC']], raw: true })],
+    ['currentLeave', 'leave-approvals', () => Leave.findOne({ where: { ...leaveScope, status: 'approved',
+      from_date: { [Op.lt]: tomorrow }, to_date: { [Op.gte]: today.toDate() } }, attributes: ['to_date'], order: [['to_date', 'DESC']], raw: true })],
+    ['currentSuspension', 'suspensions', () => Suspension.findOne({ where: { student_id, status: 'active', start_date: { [Op.lt]: tomorrow },
+      [Op.or]: [{ end_date: null }, { end_date: { [Op.gte]: today.toDate() } }] }, attributes: ['end_date'], order: [['start_date', 'DESC']], raw: true })],
+  ];
+  const fees = allowed('mess-fees') ? Promise.all([
+    Hostel.findByPk(hostel_id, { attributes: ['annual_fee_amount'], raw: true }),
+    Fee.findAll({ where: { student_id, fee_type: { [Op.in]: ['hostel', 'security'] } },
+      include: [{ model: Enrollment, as: 'Enrollment', attributes: [], required: true, where: { hostel_id, student_id, status: 'active' } }],
+      attributes: ['fee_type', 'status', [sequelize.fn('SUM', sequelize.col('Fee.amount')), 'amount']],
+      group: ['Fee.fee_type', 'Fee.status'], raw: true }),
+    StudentFee.findAll({ where: billingPeriod,
+      attributes: ['fee_type', 'status', [sequelize.fn('SUM', sequelize.col('StudentFee.amount')), 'amount']],
+      group: ['StudentFee.fee_type', 'StudentFee.status'], order: [['fee_type', 'ASC'], ['status', 'ASC']], raw: true }),
+  ]).then(([hostel, hostelCharges, messCharges]) => ({ annualHostelRate: hostel?.annual_fee_amount, hostelCharges, messCharges })) : null;
+  const imsEnrollment = enrollment ? Promise.resolve(enrollment.college === 'nec' ? enrollment : null) : Enrollment.findOne({
+    where: { student_id, hostel_id, college: { [Op.or]: ['nec', null] }, status: { [Op.in]: ['active', 'suspended'] } },
+    attributes: ['roll_number', 'status']
+  });
+  const imsProfile = imsEnrollment.then(async entry => {
+    const profile = await getImsProfile(entry?.roll_number, 'warden');
+    return decorateGuardianLoginOverrides(profile, {
+      studentId: student_id, hostelId: hostel_id,
+      canEdit: guardianEdit && entry?.status === 'active',
+    });
+  }).catch(error => {
+    console.warn('IMS Warden profile unavailable:', error.name);
+    return null;
+  });
+  const [data, computed, feeRecords, ims] = await Promise.all([
+    Promise.all(lookups.filter(([, screen]) => allowed(screen)).map(async ([key, , model, where, attributes]) => [
+      key, await model.findAll({ where, attributes, order: [['id', 'DESC']], limit: key === 'messBills' ? 1 : 3, raw: true }),
+    ])),
+    Promise.all(metrics.filter(([, screen]) => allowed(screen)).map(async ([key, , read]) => [key, await read()])),
+    fees, imsProfile,
+  ]);
+  return { ...Object.fromEntries(data), metrics: Object.fromEntries(computed), ...(feeRecords && { fees: feeRecords }), ...(ims && { ims }) };
 }
 
 export const getStudentSummaryForWarden = async (req, res) => {

@@ -21,7 +21,7 @@ const chartOptions = {
   scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Days' } } },
 };
 
-export function useStudentAttendance(studentId) {
+export function useStudentAttendance(studentId, profileAPI = wardenAPI) {
   const [attendance, setAttendance] = useState(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -29,11 +29,11 @@ export function useStudentAttendance(studentId) {
   useEffect(() => {
     if (studentId == null) return;
     const controller = new AbortController();
-    wardenAPI.getStudentMonthlyAttendance(studentId, { signal: controller.signal })
+    profileAPI.getStudentMonthlyAttendance(studentId, { signal: controller.signal })
       .then(response => { if (!controller.signal.aborted) setAttendance(response.data); })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [studentId, attempt]);
+  }, [studentId, attempt, profileAPI]);
 
   const retry = () => { setError(false); setAttempt(value => value + 1); };
   return { attendance, error, retry };

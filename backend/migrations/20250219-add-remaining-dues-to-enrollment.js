@@ -3,12 +3,12 @@ import { QueryTypes } from 'sequelize';
 
 export async function up() {
   try {
-    // Add remaining_dues column to tbl_Enrollment if it doesn't exist
+    // Add remaining_dues column to tbl_enrollment if it doesn't exist
     await sequelize.query(`
-      ALTER TABLE tbl_Enrollment
+      ALTER TABLE tbl_enrollment
       ADD COLUMN remaining_dues INT DEFAULT 0;
     `, { type: QueryTypes.RAW });
-    console.log('✓ Successfully added remaining_dues column to tbl_Enrollment');
+    console.log('✓ Successfully added remaining_dues column to tbl_enrollment');
   } catch (error) {
     if (error.message.includes('Duplicate column')) {
       console.log('✓ Column remaining_dues already exists');
@@ -22,10 +22,10 @@ export async function up() {
 export async function down() {
   try {
     await sequelize.query(`
-      ALTER TABLE tbl_Enrollment
+      ALTER TABLE tbl_enrollment
       DROP COLUMN remaining_dues;
     `, { type: QueryTypes.RAW });
-    console.log('✓ Successfully removed remaining_dues column from tbl_Enrollment');
+    console.log('✓ Successfully removed remaining_dues column from tbl_enrollment');
   } catch (error) {
     console.error('✗ Error removing remaining_dues column:', error.message);
   }

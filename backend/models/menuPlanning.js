@@ -2,8 +2,8 @@ import { DataTypes } from 'sequelize';
 import sequelize from '../config/database.js';
 
 const id = { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true };
-const hostel = { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_Hostel', key: 'id' } };
-const inventory = { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } };
+const hostel = { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_hostel', key: 'id' } };
+const inventory = { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_inventory', key: 'id' } };
 
 export const MenuPlanningSettings = sequelize.define('MenuPlanningSettings', {
   hostel_id: { ...hostel, primaryKey: true },

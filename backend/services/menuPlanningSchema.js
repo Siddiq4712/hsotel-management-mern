@@ -12,7 +12,7 @@ export async function ensureMenuPlanningSchema() {
       await query.addColumn(model.getTableName(), 'inventory_id', {
         type: DataTypes.INTEGER,
         allowNull: true,
-        references: { model: 'tbl_Inventory', key: 'id' },
+        references: { model: 'tbl_inventory', key: 'id' },
       });
     }
   }

@@ -10,7 +10,7 @@ export const HistoricalBilling = sequelize.define('HistoricalBilling', {
   year: { type: DataTypes.INTEGER, allowNull: false },
   source_hash: { type: DataTypes.STRING(64), allowNull: false },
   payload: { type: DataTypes.JSON, allowNull: false }
-}, { tableName: 'tbl_HistoricalBilling', indexes: [{ unique: true, fields: ['hostel_id', 'month', 'year'] }] });
+}, { tableName: 'tbl_historicalbilling', indexes: [{ unique: true, fields: ['hostel_id', 'month', 'year'] }] });
 
 export async function getHistoricalBilling(hostel_id, month, year) {
   // Only the explicitly imported period uses this historical workflow.

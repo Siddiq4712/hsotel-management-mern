@@ -1,35 +1,9 @@
 import React, { createContext, useCallback, useContext, useState, useEffect } from 'react';
 import { authAPI } from '../services/api';
 import { registerWebPushToken, unregisterWebPushToken } from '../services/fcm';
+import { normalizeRole } from '../../../shared/roles.js';
 
 const AuthContext = createContext();
-const normalizeRole = (role) => {
-  if (role === null || role === undefined) return null;
-
-  let roleStr = '';
-  if (typeof role === 'object') {
-    roleStr = role.roleName || role.name || role.role || '';
-  } else {
-    roleStr = String(role);
-  }
-
-  const normalized = roleStr.trim().toLowerCase();
-  const roleMap = {
-    admin: 'admin',
-    administrator: 'admin',
-    warden: 'warden',
-    student: 'student',
-    lapc: 'student', // Map lapc to student for dashboard
-    mess: 'mess',
-    messstaff: 'mess',
-    'mess staff': 'mess',
-    parent: 'parent',
-    security: 'security'
-  };
-
-  return roleMap[normalized] || normalized;
-};
-
 const normalizeUser = (rawUser) => {
   if (!rawUser) return null;
   const normalizedRole = normalizeRole(rawUser.role ?? rawUser.roleName ?? rawUser?.role?.roleName);
@@ -82,7 +56,6 @@ export const AuthProvider = ({ children }) => {
       const { token, user, activationToken } = response.data;
       if (activationToken) return { success: true, activationToken };
       completeLogin(token, user);
-      registerWebPushToken({ promptUser: false });
 
       return { success: true };
     } catch (error) {

@@ -1,5 +1,7 @@
 import permissionRoutes from './routes/permissions.js';
 import { ensurePermissionPolicy } from './services/permissions.js';
+import { ensureOversightSchema } from './services/oversightAssignments.js';
+import oversightRoutes from './routes/oversight.js';
 import express from 'express';
 import cors from 'cors';
 import bcrypt from 'bcryptjs';
@@ -81,6 +83,7 @@ app.use('/api/mobile-access', mobileAccessRouter);
 app.use('/api/staff', staffMobileRouter);
 app.use('/api/guest', guestMobileRouter);
 app.use('/api/permissions', permissionRoutes);
+app.use('/api/oversight', oversightRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/warden', wardenRoutes);
 app.use('/api/student', studentRoutes);
@@ -156,6 +159,7 @@ configureUserTable(sequelize)
   .then(() => ensureAdmissionSchema(sequelize))
   .then(() => sequelize.sync())
   .then(() => ensurePermissionPolicy())
+  .then(() => ensureOversightSchema())
   .then(() => ensureRoomTemplateSchema(sequelize))
   .then(() => ensureBatchSchema())
   .then(() => ensureAutoAllocationSchema())

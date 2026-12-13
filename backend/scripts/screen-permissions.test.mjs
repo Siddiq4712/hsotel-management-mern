@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { ROLE_LABELS, SCREENS, screenById, defaultPermissions, can, validatePermissions, permissionChanges, normalizeActions, screenForView } from '../../shared/permissions.js';
 import { apiPermission, canCallApi } from '../../shared/permissionRoutes.js';
+
+test('oversight exports require a separate action and dashboard routes remain read-only', () => {
+  const grants = defaultPermissions();
+  grants.principal['oversight-students'] = ['view'];
+  assert.equal(canCallApi(grants, 'principal', '/api/oversight/students/1', 'GET'), true);
+  assert.equal(canCallApi(grants, 'principal', '/api/oversight/students/export', 'GET'), false);
+  assert.equal(canCallApi(grants, 'associate_warden', '/api/oversight/mess', 'POST'), false);
+  assert.equal(canCallApi(grants, 'warden', '/api/oversight/mess', 'GET'), false);
+  for (const role of ['principal', 'associate_warden']) {
+    assert.equal(screenForView('dashboard', role), 'oversight-hostel');
+    assert.equal(screenForView('academics-overview', role), 'oversight-academics');
+  }
+});
 import { createPermissionEnforcer } from '../middleware/screenPermissions.js';
 
 test('role-only defaults preserve supported screens and deny unsupported grants', () => {
@@ -103,7 +116,7 @@ test('shared web aliases use the same capability and changes contain before/afte
   assert.deepEqual(permissionChanges(before, after), [{ role: 'warden', screen: 'attendance', before: before.warden.attendance, after: ['view'] }]);
 });
 test('every existing feature route has an explicit valid permission mapping', () => {
-  for (const area of ['warden', 'student', 'mess', 'menu-planning', 'inventories', 'attendance', 'outpass', 'parent']) {
+  for (const area of ['warden', 'student', 'mess', 'menu-planning', 'inventories', 'attendance', 'outpass', 'parent', 'oversight']) {
     const filename = area === 'menu-planning' ? 'menuPlanning' : area === 'attendance' ? 'attendanceRoutes' : area;
     const source = fs.readFileSync(new URL(`../routes/${filename}.js`, import.meta.url), 'utf8');
     for (const match of source.matchAll(/router\.(get|post|put|delete|patch)\('([^']+)'/g)) {

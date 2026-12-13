@@ -5,7 +5,7 @@ export const PermissionPolicy = sequelize.define('PermissionPolicy', {
   id: { type: DataTypes.INTEGER, primaryKey: true },
   revision: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   grants: { type: DataTypes.JSON, allowNull: false },
-}, { tableName: 'tbl_PermissionPolicy' });
+}, { tableName: 'tbl_permissionpolicy' });
 
 export const PermissionHistory = sequelize.define('PermissionHistory', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
@@ -14,4 +14,4 @@ export const PermissionHistory = sequelize.define('PermissionHistory', {
   actor_name: { type: DataTypes.STRING, allowNull: false },
   reason: { type: DataTypes.STRING(500), allowNull: false },
   changes: { type: DataTypes.JSON, allowNull: false },
-}, { tableName: 'tbl_PermissionHistory', updatedAt: false });
+}, { tableName: 'tbl_permissionhistory', updatedAt: false });

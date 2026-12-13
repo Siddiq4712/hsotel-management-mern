@@ -39,7 +39,7 @@ export async function ensureUserResidentTypes(database, tables) {
 export async function ensureResidentSchema(database) {
   const query = database.getQueryInterface();
   const tables = await query.showAllTables();
-  const hostelTable = findExistingTable(tables, 'tbl_Hostel');
+  const hostelTable = findExistingTable(tables, 'tbl_hostel');
   if (hostelTable) {
     const columns = await query.describeTable(hostelTable);
     if (!columns.parent_approval_required) await query.addColumn(hostelTable, 'parent_approval_required', {
@@ -47,7 +47,7 @@ export async function ensureResidentSchema(database) {
     });
   }
   await ensureUserResidentTypes(database, tables);
-  const enrollmentTable = findExistingTable(tables, 'tbl_Enrollment');
+  const enrollmentTable = findExistingTable(tables, 'tbl_enrollment');
   if (enrollmentTable) {
     const columns = await query.describeTable(enrollmentTable);
     if (!columns.session_id.allowNull) await query.changeColumn(enrollmentTable, 'session_id', {

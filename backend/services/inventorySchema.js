@@ -62,14 +62,14 @@ export async function ensureInventorySchema() {
     await model.sync();
     const columns = await query.describeTable(model.getTableName());
     if (!columns.hostel_id.allowNull) await query.changeColumn(model.getTableName(), 'hostel_id', { type: DataTypes.INTEGER, allowNull: true });
-    if (!columns.inventory_id) await query.addColumn(model.getTableName(), 'inventory_id', { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_Inventory', key: 'id' } });
+    if (!columns.inventory_id) await query.addColumn(model.getTableName(), 'inventory_id', { type: DataTypes.INTEGER, allowNull: true, references: { model: 'tbl_inventory', key: 'id' } });
   }
   for (const model of [ItemStock, InventoryBatch, InventoryTransaction, RestockPlan, DailyConsumption]) {
     await model.sync();
     const columns = await query.describeTable(model.getTableName());
     if (!columns.inventory_id) await query.addColumn(model.getTableName(), 'inventory_id', {
       type: DataTypes.INTEGER, allowNull: true,
-      references: { model: 'tbl_Inventory', key: 'id' },
+      references: { model: 'tbl_inventory', key: 'id' },
     });
     const indexes = await query.showIndex(model.getTableName());
     if (!indexes.some(index => index.name === 'inventory_item_lookup')) {
@@ -102,11 +102,11 @@ export async function ensureInventorySchema() {
         await InventoryBillingPolicy.create({ inventory_id: inventory.id, effective_from: '1900-01-01', mode: 'hostel', hostel_ids: members.map(row => row.hostel_id) }, { transaction });
       }
     }
-    await sequelize.query(`UPDATE tbl_SpecialConsumption AS special
+    await sequelize.query(`UPDATE tbl_specialconsumption AS special
       JOIN (
         SELECT item.special_consumption_id, MIN(daily.inventory_id) AS inventory_id
-        FROM tbl_SpecialConsumptionItem AS item
-        JOIN tbl_DailyConsumption AS daily ON daily.id = item.daily_consumption_id
+        FROM tbl_specialconsumptionitem AS item
+        JOIN tbl_dailyconsumption AS daily ON daily.id = item.daily_consumption_id
         GROUP BY item.special_consumption_id
         HAVING COUNT(*) = COUNT(daily.inventory_id) AND COUNT(DISTINCT daily.inventory_id) = 1
       ) AS linked ON linked.special_consumption_id = special.id

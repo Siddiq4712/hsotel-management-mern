@@ -1,6 +1,6 @@
 // Shared by the API, web app and mobile app. IDs describe capabilities, not URLs.
 import { normalizeRole } from './roles.js';
-export const ROLE_LABELS = { admin: 'Admin', warden: 'Warden', mess: 'Mess', student: 'Student', parent: 'Parent', tutor: 'Tutor', security: 'Security', staff: 'Staff', guest: 'Guest' };
+export const ROLE_LABELS = { admin: 'Admin', principal: 'Principal', associate_warden: 'Associate Warden', warden: 'Warden', mess: 'Mess', student: 'Student', parent: 'Parent', tutor: 'Tutor', security: 'Security', staff: 'Staff', guest: 'Guest' };
 export const ACTION_LABELS = { view: 'View', create: 'Add / submit', edit: 'Edit', delete: 'Delete / cancel', approve: 'Approve / decide', export: 'Export / print', generate: 'Generate / publish' };
 export const normalizePermissionRole = normalizeRole;
 const crud = ['view', 'create', 'edit', 'delete'];
@@ -12,7 +12,11 @@ export const SCREENS = [
   screen('screen-permissions', 'Screen Permissions', 'Administration', [], ['view', 'edit'], ['screen-permissions']),
   screen('activity-logs', 'Activity Logs', 'Administration', [], ['view', 'edit', 'delete'], ['activity-logs']),
   screen('hostels', 'Manage Hostels', 'Administration', [], crud, ['hostels', 'create-hostel']),
-  screen('workflow-settings', 'Workflow Settings', 'Administration', [], ['view', 'edit'], ['workflow-settings']),
+  screen('workflow-settings', 'Workflow Settings', 'Administration', ['warden', 'associate_warden'], ['view', 'edit'], ['workflow-settings']),
+  screen('oversight-academics', 'Academics Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['academics-overview']),
+  screen('oversight-hostel', 'Hostel Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['dashboard', 'today', 'hostel-overview']),
+  screen('oversight-mess', 'Mess Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['mess-overview']),
+  screen('oversight-students', 'Students and Reports', 'Oversight', ['principal', 'associate_warden'], ['view', 'export'], ['students-and-reports']),
   screen('users', 'Manage User', 'Administration', [], crud, ['create-user', 'staff-access']),
   screen('sessions', 'Manage Batches', 'Administration', [], crud, ['sessions']),
   screen('monthly-attendance-import', 'Monthly Attendance Import', 'Administration', [], ['view', 'create'], ['monthly-attendance-import']),

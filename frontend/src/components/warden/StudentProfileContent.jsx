@@ -74,19 +74,19 @@ function ProfileFees({ activity }) {
   </ProfileFacts>;
 }
 
-function Roommates({ roomId, studentId }) {
+function Roommates({ roomId, studentId, profileAPI }) {
   const [roommates, setRoommates] = useState(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
-    wardenAPI.getRoomOccupants(roomId)
+    profileAPI.getRoomOccupants(roomId, studentId)
       .then(({ data }) => {
         if (active) setRoommates((data.data || []).filter(mate => String(mate.userId ?? mate.id) !== String(studentId)));
       })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [roomId, studentId]);
+  }, [roomId, studentId, profileAPI]);
 
   if (roommates?.length === 0) return null;
   return <section className="warden-panel warden-panel-padded">
@@ -101,9 +101,9 @@ function Roommates({ roomId, studentId }) {
   </section>;
 }
 
-export default function StudentProfileContent({ student, hostelName }) {
+export default function StudentProfileContent({ student, hostelName, profileAPI = wardenAPI, readOnly = false }) {
   const studentId = student.userId ?? student.id;
-  const attendanceState = useStudentAttendance(studentId);
+  const attendanceState = useStudentAttendance(studentId, profileAPI);
   const [activity, setActivity] = useState(null);
   const [activityError, setActivityError] = useState(false);
   const [savingGuardian, setSavingGuardian] = useState(null);
@@ -111,11 +111,11 @@ export default function StudentProfileContent({ student, hostelName }) {
   useEffect(() => {
     if (studentId == null) return;
     const controller = new AbortController();
-    wardenAPI.getStudentProfileRecords(studentId, { signal: controller.signal })
+    profileAPI.getStudentProfileRecords(studentId, { signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) setActivity(data.data); })
       .catch(() => { if (!controller.signal.aborted) setActivityError(true); });
     return () => controller.abort();
-  }, [studentId]);
+  }, [studentId, profileAPI]);
   const name = student.userName || student.username;
   const rollNumber = student.roll_number || student.registerNumber;
   const enrollment = student.tbl_Enrollment?.find(entry => entry.status === 'active') || student.tbl_Enrollment?.[0];
@@ -166,6 +166,7 @@ export default function StudentProfileContent({ student, hostelName }) {
         ['Room type', room?.RoomType?.name || room?.tbl_RoomType?.name],
         ['Resident type', student.resident_type === 'staff' ? 'Staff resident' : student.student_type || student.studentType || (student.resident_type === 'student' ? 'Student' : null)],
         ['Course', ims?.academic?.course ? null : student.course], ['Batch', [enrollment?.Session?.name, student.session, student.enrollment_year].find(hasValue)],
+        ['Department', ims?.academic?.department ? null : enrollment?.department || student.department_name],
         ['College', ({ nec: 'National Engineering College', lapc: 'LAPC' })[enrollment?.college || student.college]],
         ['Enrollment date', formatDate(enrollment?.enrollment_date)], ['Current room assigned', formatDate(allotment?.allotment_date)],
         ['Days in current room', daysSince(allotment?.allotment_date)],
@@ -206,7 +207,7 @@ export default function StudentProfileContent({ student, hostelName }) {
                 {hasValue(relative.phone) && <span><Phone size={14} aria-hidden="true" /><span>{relative.phone}</span></span>}
                 {hasValue(relative.email) && <span><Mail size={14} aria-hidden="true" /><span>{relative.email}</span></span>}
               </div>}
-              {relative.canOverrideLogin && <div className="warden-family-actions">
+              {!readOnly && relative.canOverrideLogin && <div className="warden-family-actions">
                 <Popconfirm
                   title={relative.loginOverride ? 'Remove the parent sign-in override?' : 'Allow parent sign-in for this mobile number?'}
                   description={relative.loginOverride ? undefined : relative.phone}
@@ -229,7 +230,7 @@ export default function StudentProfileContent({ student, hostelName }) {
         ['Tutor approval', ims.admission.approved ? 'Approved' : 'Unverified'],
         ['Approval date', ims.admission.approved ? formatDate(ims.admission.approvedAt) : null]
       ]} />}
-      {roomId != null && <Roommates roomId={roomId} studentId={studentId} />}
+      {roomId != null && <Roommates roomId={roomId} studentId={studentId} profileAPI={profileAPI} />}
       {(accountStatus || unassigned || enrollment?.status === 'suspended' || outside || currentLeave || currentSuspension) && <section className="warden-panel warden-panel-padded">
         <h4 className="warden-table-title">Status</h4>
         <div className="warden-profile-status">

@@ -16,7 +16,7 @@ export async function loadHistoricalUnitRateRows(inventoryId, month, year) {
   let archive;
   try {
     [archive] = await sequelize.query(
-      'SELECT payload FROM tbl_HistoricalMessInputs WHERE inventory_id = :inventoryId AND month = :month AND year = :year',
+      'SELECT payload FROM tbl_historicalmessinputs WHERE inventory_id = :inventoryId AND month = :month AND year = :year',
       { replacements: { inventoryId, month, year }, type: sequelize.QueryTypes.SELECT }
     );
   } catch (error) {
@@ -30,9 +30,9 @@ export async function loadHistoricalUnitRateRows(inventoryId, month, year) {
   }
   const items = await sequelize.query(
     `SELECT item.name, unit.abbreviation
-     FROM tbl_ItemStock stock
-     JOIN tbl_Item item ON item.id = stock.item_id
-     LEFT JOIN tbl_UOM unit ON unit.id = item.unit_id
+     FROM tbl_itemstock stock
+     JOIN tbl_item item ON item.id = stock.item_id
+     LEFT JOIN tbl_uom unit ON unit.id = item.unit_id
      WHERE stock.inventory_id = :inventoryId`,
     { replacements: { inventoryId }, type: sequelize.QueryTypes.SELECT }
   );

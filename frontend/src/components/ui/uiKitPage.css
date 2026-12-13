@@ -1,0 +1,125 @@
+.ui-kit {
+  width: 100%;
+  max-width: 1280px;
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: var(--space-24);
+  background: var(--c-canvas);
+  color: var(--c-text);
+}
+
+.kit-stack { display: grid; gap: var(--space-16); min-width: 0; }
+.kit-grid, .kit-swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: var(--space-12); }
+.kit-swatches { list-style: none; margin: var(--space-12) 0 var(--space-24); padding: 0; }
+.kit-swatches li, .kit-badges { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
+.kit-swatch { width: var(--space-24); height: var(--space-24); border: 1px solid var(--c-border-strong); border-radius: var(--ui-radius-tag); }
+.kit-swatch-text { background: var(--c-text); }
+.kit-swatch-muted { background: var(--c-muted); }
+.kit-swatch-subtle { background: var(--c-subtle); }
+.kit-swatch-surface { background: var(--c-surface); }
+.kit-swatch-canvas { background: var(--c-canvas); }
+.kit-swatch-panel { background: var(--c-panel); }
+.kit-swatch-border { background: var(--c-border); }
+.kit-swatch-borderStrong { background: var(--c-border-strong); }
+.kit-swatch-primary { background: var(--c-primary); }
+.kit-swatch-primaryDeep { background: var(--c-primary-deep); }
+.kit-swatch-primaryTint { background: var(--c-primary-tint); }
+.ui-kit-drawer :focus-visible { outline: 2px solid var(--c-primary); outline-offset: 2px; }
+
+.kit-request {
+  display: grid;
+  gap: var(--space-24);
+  min-width: 0;
+  container: kit-request / inline-size;
+}
+
+.kit-request .ui-person-head {
+  gap: var(--space-12);
+  padding-bottom: var(--space-16);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.kit-request .ui-avatar {
+  width: var(--space-48);
+  height: var(--space-48);
+  font-size: var(--text-base);
+}
+
+.kit-request .ui-person-name {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.kit-request :is(.ui-person-meta, .ui-facts dd, .ui-decision-note) {
+  font-size: var(--text-base);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.kit-request-section {
+  display: grid;
+  gap: var(--space-12);
+  min-width: 0;
+}
+
+.kit-request-section h3 { margin: 0; color: var(--c-text); }
+
+.kit-request .ui-facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-16);
+  padding: var(--space-16);
+  background: var(--c-panel);
+  border-radius: var(--ui-radius-control);
+}
+
+.kit-request .ui-facts dd { gap: var(--space-8); font-weight: var(--weight-semibold); }
+.kit-request .ui-facts svg { color: var(--c-primary-deep); flex-shrink: 0; }
+.kit-request .ui-facts > div + div {
+  border-inline-start: 1px solid var(--c-border);
+  padding-inline-start: var(--space-16);
+}
+
+.kit-request .ui-decision-list {
+  gap: 0;
+  border-block-start: 1px solid var(--c-border);
+}
+
+.kit-request .ui-decision-list li {
+  grid-template-columns: var(--space-24) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-12);
+  padding: var(--space-12) 0;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.kit-request .ui-decision-list li + li { border-block-start: 1px solid var(--c-border); }
+.kit-request .ui-decision-list li > svg {
+  box-sizing: content-box;
+  padding: var(--space-4);
+  border-radius: var(--ui-radius-pill);
+  background: var(--tone-bg);
+}
+.kit-request .ui-decision-list time {
+  grid-column: 3;
+  align-self: start;
+  padding-block-start: var(--space-4);
+}
+
+@container kit-request (max-width: 400px) {
+  .kit-request .ui-person-head { grid-template-columns: auto minmax(0, 1fr); }
+  .kit-request .ui-person-actions { grid-column: 2; justify-content: flex-start; }
+  .kit-request .ui-decision-list li {
+    grid-template-columns: var(--space-24) minmax(0, 1fr);
+    column-gap: var(--space-12);
+    row-gap: var(--space-4);
+  }
+  .kit-request .ui-decision-list time { grid-column: 2; padding: 0; }
+}
+
+@media (max-width: 768px) {
+  .ui-kit { padding: var(--space-16); }
+}

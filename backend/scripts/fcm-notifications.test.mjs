@@ -1,13 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
 import { Hostel, HostelWorkflowSettings, InAppNotification, ParentStudent, Role, User } from '../models/index.js';
 import { NotificationDispatch } from '../models/notifications.js';
-import { hashDeviceToken, registerDeviceToken, sendPushToUsers, setFcmMessagingForTest, unregisterDeviceToken } from '../services/fcmService.js';
+import { getFirebaseMessaging, hashDeviceToken, registerDeviceToken, sendPushToUsers, setFcmMessagingForTest, unregisterDeviceToken } from '../services/fcmService.js';
 import { deliverNotifications, publishModelNotifications, resolvePushPolicy } from '../services/notificationService.js';
 import { runWithNotificationContext } from '../services/notificationContext.js';
 import { notifyOverrideParties } from '../services/workflowEngine.js';
+
+test('push status can reuse the default app from the installed Firebase Admin SDK', async (t) => {
+  const app = initializeApp({ projectId: 'hostel-test' });
+  t.after(() => deleteApp(app));
+  assert.equal(getFirebaseMessaging(), getMessaging(app));
+});
 
 test('resolvePushPolicy separates FCM push events from In-App only events', () => {
   assert.deepEqual(
@@ -95,16 +103,17 @@ test('sendPushToUsers builds multi-platform FCM payloads and removes invalid tok
 test('registerDeviceToken reassigns an existing device token to the newly logged-in user', async (t) => {
   const { UserDeviceToken } = await import('../models/notifications.js');
   let stored = null;
-  t.mock.method(UserDeviceToken, 'findOne', async () => stored);
-  t.mock.method(UserDeviceToken, 'create', async (payload) => {
+  t.mock.method(UserDeviceToken, 'findOrCreate', async ({ where, defaults }) => {
+    if (stored) return [stored, false];
     stored = {
-      ...payload,
+      ...where,
+      ...defaults,
       update: async (next) => {
         Object.assign(stored, next);
         return stored;
       },
     };
-    return stored;
+    return [stored, true];
   });
   t.mock.method(UserDeviceToken, 'destroy', async ({ where }) => {
     if (stored && where.token_hash === stored.token_hash && where.user_id === stored.user_id) {

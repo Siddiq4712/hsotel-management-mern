@@ -119,6 +119,7 @@ import WorkflowSettings from './components/admin/WorkflowSettings';
 import OutpassApproval from './components/warden/OutpassApproval';
 import ParentDashboard from './components/parent/ParentDashboard';
 import TutorDashboard from './components/tutor/TutorDashboard';
+import OversightWorkspace from './components/oversight/OversightWorkspace';
 import StudentOutpass from './components/student/StudentOutpass';
 
 // Lazy load CreateRoom
@@ -265,12 +266,12 @@ const DashboardRouter = () => {
     navigate(`/dashboard?workspace=${nextWorkspace}`);
   });
   const [currentView, setCurrentView] = useState(() => {
-    const path = location.pathname.replace(/^\/+/, '');
+    const path = location.pathname.replace(/^\/+/, '').replace(/^outpass-approval\/\d+\/?$/, 'outpass-approval');
     return path || 'dashboard';
   });
 
   useEffect(() => {
-    const path = location.pathname.replace(/^\/+/, '');
+    const path = location.pathname.replace(/^\/+/, '').replace(/^outpass-approval\/\d+\/?$/, 'outpass-approval');
     setCurrentView(path || 'dashboard');
   }, [location.pathname]);
 
@@ -279,6 +280,9 @@ const DashboardRouter = () => {
   const renderComponent = () => {
     if (currentView === 'manage-inventories' && user?.role === 'admin') return <ManageInventories />;
     switch (workspace) {
+      case 'principal':
+      case 'associate_warden':
+        return <OversightWorkspace role={workspace} />;
 
       // ================= ADMIN =================
       case 'admin':
@@ -592,7 +596,18 @@ const DashboardRouter = () => {
   );
 };
 
+const DevUiKit = import.meta.env.DEV
+  ? React.lazy(() => import('./components/ui/UiKitPage'))
+  : null;
+
 function App() {
+  if (DevUiKit && /^\/ui-kit\/?$/.test(window.location.pathname)) {
+    return <Router>
+      <React.Suspense fallback={<main>Loading UI kit…</main>}>
+        <DevUiKit />
+      </React.Suspense>
+    </Router>;
+  }
   return (
     <AuthProvider>
       <PermissionProvider>

@@ -10,7 +10,7 @@ import { ensureMenuPlanningSchema } from '../services/menuPlanningSchema.js';
 import { Inventory, InventoryHostel } from '../models/inventory.js';
 
 initAssociations();
-if (process.env.DEBUG_MENU_TEST) sequelize.options.logging = sql => { if (/SAVEPOINT|ROLLBACK|tbl_DailyConsumption|tbl_ItemStock/.test(sql)) console.log(sql); };
+if (process.env.DEBUG_MENU_TEST) sequelize.options.logging = sql => { if (/SAVEPOINT|ROLLBACK|tbl_dailyconsumption|tbl_itemstock/.test(sql)) console.log(sql); };
 await ensureMenuPlanningSchema();
 const originalTransaction = sequelize.transaction.bind(sequelize);
 const transaction = await originalTransaction();

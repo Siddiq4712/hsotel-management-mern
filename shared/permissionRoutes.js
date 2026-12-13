@@ -19,6 +19,13 @@ export function apiPermission(url, method = 'GET', role = '') {
   const read = ['GET', 'HEAD'].includes(method.toUpperCase());
   let action = read ? 'view' : ({ POST: 'create', PUT: 'edit', PATCH: 'edit', DELETE: 'delete' })[method.toUpperCase()];
   if (!action) return null;
+  if (area === 'oversight') {
+    if (!read) return { any: [] };
+    const screens = { academics: 'oversight-academics', hostel: 'oversight-hostel', mess: 'oversight-mess', students: 'oversight-students' };
+    if (resource === 'scope') return { any: Object.values(screens).map(screen => ({ screen, action: 'view' })) };
+    if (Object.hasOwn(screens, resource)) return request(screens[resource], parts[0] === 'export' ? 'export' : 'view');
+    return { any: [] };
+  }
   if (['auth', 'permissions'].includes(area)) return null; // Login/profile/password and permission bootstrap have their own guards.
   if (area === 'mobile-access') {
     if (resource === 'staff') return request('attendance', 'edit');

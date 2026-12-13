@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import admin from 'firebase-admin';
+import { applicationDefault, cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
 import { Op } from 'sequelize';
 import { UserDeviceToken } from '../models/notifications.js';
 
@@ -56,19 +57,19 @@ function parseServiceAccount() {
 
 export function getFirebaseMessaging() {
   if (messagingOverride) return messagingOverride;
-  if (admin.apps.length > 0) return admin.messaging();
-  if (initialized) return null;
-  initialized = true;
 
   try {
+    const app = getApps().find(candidate => candidate.name === '[DEFAULT]');
+    if (app) return getMessaging(app);
+    if (initialized) return null;
+    initialized = true;
+
     const serviceAccount = parseServiceAccount();
     if (serviceAccount) {
-      admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-      return admin.messaging();
+      return getMessaging(initializeApp({ credential: cert(serviceAccount) }));
     }
     if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      admin.initializeApp({ credential: admin.credential.applicationDefault() });
-      return admin.messaging();
+      return getMessaging(initializeApp({ credential: applicationDefault() }));
     }
     if (!warnedMissingConfig) {
       warnedMissingConfig = true;
@@ -98,26 +99,18 @@ export async function registerDeviceToken({ userId, token, platform = 'android',
   const now = new Date();
   const cleanDeviceId = deviceId ? String(deviceId).slice(0, 128) : null;
 
-  const existing = await UserDeviceToken.findOne({ where: { token_hash: tokenHash } });
-  if (existing) {
-    await existing.update({
-      user_id: userId,
-      token: cleanToken,
-      platform: normalizedPlatform,
-      device_id: cleanDeviceId,
-      last_seen_at: now,
-    });
-    return existing;
-  }
-
-  return UserDeviceToken.create({
+  const values = {
     user_id: userId,
     token: cleanToken,
-    token_hash: tokenHash,
     platform: normalizedPlatform,
     device_id: cleanDeviceId,
     last_seen_at: now,
+  };
+  const [record, created] = await UserDeviceToken.findOrCreate({
+    where: { token_hash: tokenHash },
+    defaults: values,
   });
+  return created ? record : record.update(values);
 }
 
 export async function unregisterDeviceToken({ userId, token }) {

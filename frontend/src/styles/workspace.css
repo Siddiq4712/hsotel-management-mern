@@ -1,7 +1,7 @@
 /* One visual system for admin, warden, mess, student and parent pages. */
 .workspace-ui {
   --workspace-gap: 24px;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-family, system-ui, sans-serif);
   color: #1e293b;
 }
 

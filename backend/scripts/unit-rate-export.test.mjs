@@ -16,7 +16,7 @@ test('unit-rate export preserves the inventory query scope, worksheet values and
     return { id, name: 'Boys Inventory' };
   });
   t.mock.method(sequelize, 'query', async (sql, { replacements }) => {
-    if (sql.includes('tbl_HistoricalMessInputs')) {
+    if (sql.includes('tbl_historicalmessinputs')) {
       assert.deepEqual(replacements, { inventoryId: 10, month: '7', year: '2026' });
       return [];
     }

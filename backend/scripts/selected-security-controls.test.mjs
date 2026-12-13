@@ -8,7 +8,7 @@ import sequelize from '../config/database.js';
 import { GPSAttendance, GPSAttendanceClaim, GPSAttendanceSession, Hostel, HostelRoom, HostelWorkflowSettings, Outpass, OutpassParentDecision,
   ParentStudent, Role, RoomAllotment, Suspension, User, WorkflowApprovalStep } from '../models/index.js';
 import { GoogleLoginGrant } from '../models/googleLoginGrant.js';
-import { approveOutpass, decideParentOutpass, rejectOutpass, scanOutpassQR } from '../controllers/outpassController.js';
+import { approveOutpass, decideParentOutpass, getWardenOutpasses, rejectOutpass, scanOutpassQR } from '../controllers/outpassController.js';
 import { getStudentRoomOccupants } from '../controllers/studentController.js';
 import { getRoomOccupants, updateSuspension } from '../controllers/wardenController.js';
 import { markGpsAttendance } from '../controllers/gpsAttendanceController.js';
@@ -32,6 +32,34 @@ const invoke = async (controller, request) => {
   return res;
 };
 const row = values => ({ ...values, async update(data) { Object.assign(this, data); }, setDataValue(key, value) { this[key] = value; } });
+
+test('gate pass detail and history respect hostel scope and stale decisions fail', async t => {
+  mockTransactions(t);
+  const pass = row({ id: 42, hostel_id: 2, student_id: 6, status: 'pending', updatedAt: new Date() });
+  const request = { user: { hostel_id: 2 }, params: { id: '42' }, query: {}, body: { version: '2025-01-01' } };
+  t.mock.method(WorkflowApprovalStep, 'findAll', async () => []);
+  t.mock.method(Outpass, 'findAll', async ({ where, attributes }) => {
+    if (where.student_id) {
+      assert.equal(where.hostel_id, 2);
+      assert.equal(where.student_id, 6);
+      return [];
+    }
+    assert.equal(where.id, '42');
+    assert.ok(attributes.exclude.includes('qr_token'));
+    return where.hostel_id === 2 ? [pass] : [];
+  });
+  t.mock.method(Outpass, 'count', async ({ where }) => {
+    assert.equal(where.hostel_id, 2);
+    assert.equal(where.student_id, 6);
+    return 0;
+  });
+  t.mock.method(Outpass, 'findOne', async () => pass);
+  assert.equal((await invoke(getWardenOutpasses, { ...request, user: { hostel_id: 3 } })).code, 404);
+  assert.equal((await invoke(getWardenOutpasses, request)).body.data.id, 42);
+  assert.equal((await invoke(approveOutpass, request)).code, 409);
+  assert.equal((await invoke(rejectOutpass, request)).code, 409);
+  assert.equal(pass.status, 'pending');
+});
 
 test('warden decisions stay in the effective hostel and cannot bypass required parent consent', async t => {
   mockTransactions(t);

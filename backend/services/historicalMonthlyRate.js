@@ -15,7 +15,7 @@ const periodWhere = (field, period) => ({ [Op.and]: [
 export async function loadHistoricalMessInput(inventoryId, month, year, transaction) {
   if (!inventoryId || Number(year) !== 2026 || ![7, 8, 9].includes(Number(month))) return null;
   try {
-    const [archives] = await sequelize.query('SELECT * FROM tbl_HistoricalMessInputs WHERE inventory_id=:inventory AND month=:month AND year=:year', {
+    const [archives] = await sequelize.query('SELECT * FROM tbl_historicalmessinputs WHERE inventory_id=:inventory AND month=:month AND year=:year', {
       replacements: { inventory: inventoryId, month, year }, transaction
     });
     if (!archives.length) return null;

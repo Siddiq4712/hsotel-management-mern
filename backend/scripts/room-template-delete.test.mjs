@@ -44,5 +44,5 @@ test('schema adds the active flag once without rewriting existing templates', as
   }) };
   await ensureRoomTemplateSchema(database);
   await ensureRoomTemplateSchema(database);
-  assert.deepEqual(changes, [{ table: 'tbl_RoomType', column: 'is_active', defaultValue: true }]);
+  assert.deepEqual(changes, [{ table: 'tbl_roomtype', column: 'is_active', defaultValue: true }]);
 });

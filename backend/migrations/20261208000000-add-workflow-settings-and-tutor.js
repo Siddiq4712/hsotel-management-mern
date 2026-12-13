@@ -6,19 +6,19 @@ export async function up() {
   const transaction = await sequelize.transaction();
   try {
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_HostelWorkflowSettings (
+      CREATE TABLE IF NOT EXISTS tbl_hostelworkflowsettings (
         hostel_id INT PRIMARY KEY,
         configuration JSON NOT NULL,
         revision INT NOT NULL DEFAULT 1,
         updated_by INT NULL,
         createdAt DATETIME NOT NULL,
         updatedAt DATETIME NOT NULL,
-        FOREIGN KEY (hostel_id) REFERENCES tbl_Hostel(id) ON DELETE CASCADE
+        FOREIGN KEY (hostel_id) REFERENCES tbl_hostel(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `, { type: QueryTypes.RAW, transaction });
 
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_WorkflowApprovalSteps (
+      CREATE TABLE IF NOT EXISTS tbl_workflowapprovalsteps (
         id INT AUTO_INCREMENT PRIMARY KEY,
         entity_type ENUM('outpass', 'leave', 'reduction') NOT NULL,
         entity_id INT NOT NULL,
@@ -43,7 +43,7 @@ export async function up() {
     `, { type: QueryTypes.RAW, transaction });
 
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_WorkflowSettingsChanges (
+      CREATE TABLE IF NOT EXISTS tbl_workflowsettingschanges (
         id INT AUTO_INCREMENT PRIMARY KEY,
         hostel_id INT NOT NULL,
         actor_id INT NOT NULL,
@@ -66,9 +66,9 @@ export async function up() {
 export async function down() {
   const transaction = await sequelize.transaction();
   try {
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_WorkflowSettingsChanges;`, { type: QueryTypes.RAW, transaction });
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_WorkflowApprovalSteps;`, { type: QueryTypes.RAW, transaction });
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_HostelWorkflowSettings;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_workflowsettingschanges;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_workflowapprovalsteps;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_hostelworkflowsettings;`, { type: QueryTypes.RAW, transaction });
     await transaction.commit();
   } catch (error) {
     await transaction.rollback();

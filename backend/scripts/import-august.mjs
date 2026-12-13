@@ -52,7 +52,7 @@ try {
     const backupPath = new URL(`backup-${Date.now()}.json`,dir);
     fs.writeFileSync(backupPath, JSON.stringify(backup,null,2), {flag:'wx'});
     const exists = await sequelize.getQueryInterface().showAllTables();
-    if (exists.includes('tbl_HistoricalBilling')) {
+    if (exists.includes('tbl_historicalbilling')) {
       const prior = await HistoricalBilling.findOne({where:{hostel_id,month,year}});
       if (prior) {
         assert.equal(prior.source_hash, source.sha256, 'Different historical import already exists');

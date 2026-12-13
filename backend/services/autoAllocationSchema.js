@@ -17,7 +17,7 @@ export async function ensureAutoAllocationSchema(database = sequelize) {
     }
   }
 
-  const hostelTable = findExistingTable(tables, 'tbl_Hostel');
+  const hostelTable = findExistingTable(tables, 'tbl_hostel');
   if (hostelTable) {
     const columns = await query.describeTable(hostelTable);
     if (!columns.auto_allocate_on_enroll) {
@@ -60,19 +60,19 @@ export async function ensureAutoAllocationSchema(database = sequelize) {
     }
   }
 
-  const sessionTable = findExistingTable(tables, 'tbl_Session');
+  const sessionTable = findExistingTable(tables, 'tbl_session');
   if (sessionTable) {
     const columns = await query.describeTable(sessionTable);
     if (!columns.default_room_type_id) {
       await query.addColumn(sessionTable, 'default_room_type_id', {
         type: DataTypes.INTEGER,
         allowNull: true,
-        references: { model: 'tbl_RoomType', key: 'id' }
+        references: { model: 'tbl_roomtype', key: 'id' }
       });
     }
   }
 
-  const enrollmentTable = findExistingTable(tables, 'tbl_Enrollment');
+  const enrollmentTable = findExistingTable(tables, 'tbl_enrollment');
   if (enrollmentTable) {
     const columns = await query.describeTable(enrollmentTable);
     if (!columns.department) {
@@ -83,7 +83,7 @@ export async function ensureAutoAllocationSchema(database = sequelize) {
     }
   }
 
-  const roomTable = findExistingTable(tables, 'tbl_HostelRoom');
+  const roomTable = findExistingTable(tables, 'tbl_hostelroom');
   if (roomTable) {
     const columns = await query.describeTable(roomTable);
     const roomColumns = {
@@ -99,7 +99,7 @@ export async function ensureAutoAllocationSchema(database = sequelize) {
     }
   }
 
-  const allotmentTable = findExistingTable(tables, 'tbl_RoomAllotment');
+  const allotmentTable = findExistingTable(tables, 'tbl_roomallotment');
   if (allotmentTable) {
     const columns = await query.describeTable(allotmentTable);
     if (!columns.allocation_source) {

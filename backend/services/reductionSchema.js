@@ -5,8 +5,8 @@ export async function ensureReductionSchema(sequelize) {
   const query = sequelize.getQueryInterface();
   const tables = (await query.showAllTables()).map(t => typeof t === 'string' ? t : t.tableName);
   const exists = name => tables.some(table => table.toLowerCase() === name.toLowerCase());
-  if (exists('tbl_DayReductionRequests')) {
-    const columns = await query.describeTable('tbl_DayReductionRequests');
+  if (exists('tbl_dayreductionrequests')) {
+    const columns = await query.describeTable('tbl_dayreductionrequests');
     const additions = {
       category: { type: DataTypes.STRING(32), allowNull: true },
       activity: { type: DataTypes.STRING(150), allowNull: true },
@@ -14,20 +14,20 @@ export async function ensureReductionSchema(sequelize) {
       decided_at: { type: DataTypes.DATE, allowNull: true },
       workflow_version: { type: DataTypes.INTEGER, allowNull: true }
     };
-    for (const [name, definition] of Object.entries(additions)) if (!columns[name]) await query.addColumn('tbl_DayReductionRequests', name, definition);
+    for (const [name, definition] of Object.entries(additions)) if (!columns[name]) await query.addColumn('tbl_dayreductionrequests', name, definition);
     if (!String(columns.status.type).includes('needs_correction')) {
-      await query.changeColumn('tbl_DayReductionRequests', 'status', {
+      await query.changeColumn('tbl_dayreductionrequests', 'status', {
         type: DataTypes.ENUM('pending_admin', 'approved_by_admin', 'rejected_by_admin', 'approved_by_warden', 'rejected_by_warden', 'needs_correction', 'cancelled'),
         allowNull: false, defaultValue: 'pending_admin'
       });
     }
   }
-  if (exists('tbl_Attendance')) {
-    const columns = await query.describeTable('tbl_Attendance');
-    if (!columns.reduction_request_id) await query.addColumn('tbl_Attendance', 'reduction_request_id', { type: DataTypes.INTEGER, allowNull: true });
+  if (exists('tbl_attendance')) {
+    const columns = await query.describeTable('tbl_attendance');
+    if (!columns.reduction_request_id) await query.addColumn('tbl_attendance', 'reduction_request_id', { type: DataTypes.INTEGER, allowNull: true });
   }
-  if (exists('tbl_MessBill')) {
-    const columns = await query.describeTable('tbl_MessBill');
-    if (!columns.billing_breakdown) await query.addColumn('tbl_MessBill', 'billing_breakdown', { type: DataTypes.JSON, allowNull: true });
+  if (exists('tbl_messbill')) {
+    const columns = await query.describeTable('tbl_messbill');
+    if (!columns.billing_breakdown) await query.addColumn('tbl_messbill', 'billing_breakdown', { type: DataTypes.JSON, allowNull: true });
   }
 }

@@ -908,7 +908,7 @@ export const getItems = async (req, res) => {
           SELECT 
             id, item_id, current_stock, minimum_stock, last_purchase_date,
             ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY updatedAt DESC) as rn
-          FROM tbl_ItemStock
+          FROM tbl_itemstock
           WHERE inventory_id = :inventory_id AND item_id IN (:itemIds)
         )
         SELECT * FROM RankedStocks WHERE rn = 1
@@ -2237,12 +2237,12 @@ export const getItemStock = async (req, res) => {
           it.unit_price,
           it.transaction_date,
           ROW_NUMBER() OVER (PARTITION BY it.item_id ORDER BY it.transaction_date DESC, it.id DESC) as rn
-        FROM \`tbl_InventoryTransaction\` AS it
+        FROM \`tbl_inventorytransaction\` AS it
         WHERE it.transaction_type = 'purchase' AND it.inventory_id = :inventory_id
       ),
       BatchRate AS (
         SELECT item_id, SUM(quantity_remaining * unit_price) / NULLIF(SUM(quantity_remaining), 0) AS average_unit_price
-        FROM \`tbl_InventoryBatch\`
+        FROM \`tbl_inventorybatch\`
         WHERE inventory_id = :inventory_id AND status = 'active' AND quantity_remaining > 0
         GROUP BY item_id
       ),
@@ -2252,7 +2252,7 @@ export const getItemStock = async (req, res) => {
           ib.unit_price AS fifo_unit_price,
           ib.quantity_remaining AS fifo_batch_remaining,
           ROW_NUMBER() OVER (PARTITION BY ib.item_id ORDER BY ib.purchase_date ASC, ib.id ASC) AS rn
-        FROM \`tbl_InventoryBatch\` AS ib
+        FROM \`tbl_inventorybatch\` AS ib
         WHERE ib.inventory_id = :inventory_id
           AND ib.status = 'active'
           AND ib.quantity_remaining > 0
@@ -2273,12 +2273,12 @@ export const getItemStock = async (req, res) => {
         fb.fifo_unit_price,
         fb.fifo_batch_remaining,
         br.average_unit_price
-      FROM \`tbl_ItemStock\` AS stock
-      JOIN \`tbl_Item\` AS item ON item.id = stock.item_id
-      LEFT JOIN \`tbl_ItemCategory\` AS category ON category.id = item.category_id
-      LEFT JOIN \`tbl_UOM\` as uom ON uom.id = item.unit_id
+      FROM \`tbl_itemstock\` AS stock
+      JOIN \`tbl_item\` AS item ON item.id = stock.item_id
+      LEFT JOIN \`tbl_itemcategory\` AS category ON category.id = item.category_id
+      LEFT JOIN \`tbl_uom\` as uom ON uom.id = item.unit_id
       LEFT JOIN (SELECT * FROM LastPurchase WHERE rn = 1) AS lp ON lp.item_id = stock.item_id
-      LEFT JOIN \`tbl_Store\` AS store ON store.id = lp.store_id
+      LEFT JOIN \`tbl_store\` AS store ON store.id = lp.store_id
       LEFT JOIN FifoBatch AS fb ON fb.item_id = stock.item_id AND fb.rn = 1
       LEFT JOIN BatchRate AS br ON br.item_id = stock.item_id
       WHERE stock.inventory_id = :inventory_id
@@ -2369,7 +2369,7 @@ export const getDailyConsumption = async (req, res) => {
           include: [
             {
               model: InventoryBatch,
-              as: 'tbl_InventoryBatch',
+              as: 'tbl_inventorybatch',
               required: false
             }
           ]
@@ -4196,7 +4196,7 @@ export const getSummarizedConsumptionReport = async (req, res) => {
       },
       // MODIFIED: Select the category name and sum the cost
       attributes: [
-        [sequelize.col('tbl_Item->tbl_ItemCategory.name'), 'category_name'],
+        [sequelize.col('tbl_item->tbl_itemcategory.name'), 'category_name'],
         [sequelize.fn('SUM', sequelize.col('DailyConsumption.total_cost')), 'total_cost'],
       ],
       // MODIFIED: Include Item and its associated ItemCategory to access the category name
@@ -4217,7 +4217,7 @@ export const getSummarizedConsumptionReport = async (req, res) => {
         },
       ],
       // MODIFIED: Group the results by the category name
-      group: [sequelize.col('tbl_Item->tbl_ItemCategory.name')],
+      group: [sequelize.col('tbl_item->tbl_itemcategory.name')],
       order: [['category_name', 'ASC']], // Order by alias
       raw: true, // Keep it raw for a clean result
     });
@@ -5038,7 +5038,7 @@ export const getRoundingAdjustments = async (req, res) => {
             { [Op.like]: `%${MENU_ROUNDING_INCOME_TYPE_NAME}%` },
             { [Op.like]: `%${DAILY_CHARGE_ROUNDING_INCOME_TYPE_NAME}%` },
             { [Op.like]: `%Rounding Adjustments%` } // Catch older/generic ones like your ID 6
-            // Add any other specific names from your tbl_IncomeType that are related to rounding
+            // Add any other specific names from your tbl_incometype that are related to rounding
           ]
         }
       }
@@ -5108,7 +5108,7 @@ export const getLatestPurchaseReport = async (req, res) => {
           it.unit_price,
           it.transaction_date,
           ROW_NUMBER() OVER(PARTITION BY it.item_id ORDER BY it.transaction_date DESC, it.id DESC) as rn
-        FROM \`tbl_InventoryTransaction\` AS it
+        FROM \`tbl_inventorytransaction\` AS it
         WHERE ${whereClauseString}
       )
       SELECT
@@ -5118,8 +5118,8 @@ export const getLatestPurchaseReport = async (req, res) => {
         lt.unit_price AS "unitPrice",
         (lt.quantity * lt.unit_price) AS "totalCost"
       FROM LatestTransactions AS lt
-      JOIN \`tbl_Item\` AS i ON i.id = lt.item_id
-      LEFT JOIN \`tbl_Store\` AS s ON s.id = lt.store_id -- <<< THIS IS THE FIX (was JOIN)
+      JOIN \`tbl_item\` AS i ON i.id = lt.item_id
+      LEFT JOIN \`tbl_store\` AS s ON s.id = lt.store_id -- <<< THIS IS THE FIX (was JOIN)
       WHERE lt.rn = 1
       ORDER BY i.name;
     `;
@@ -5897,7 +5897,7 @@ export const getDailyConsumptionDetails = async (req, res) => {
       },
       attributes: [
         'consumption_date',
-        [sequelize.col('tbl_Item->tbl_ItemCategory.name'), 'category_name'],
+        [sequelize.col('tbl_item->tbl_itemcategory.name'), 'category_name'],
         [sequelize.fn('SUM', sequelize.col('DailyConsumption.total_cost')), 'daily_total_cost'],
       ],
       include: [
@@ -5916,7 +5916,7 @@ export const getDailyConsumptionDetails = async (req, res) => {
           ]
         },
       ],
-      group: ['consumption_date', sequelize.col('tbl_Item->tbl_ItemCategory.name')],
+      group: ['consumption_date', sequelize.col('tbl_item->tbl_itemcategory.name')],
       order: [['consumption_date', 'ASC']],
       raw: true,
     });
@@ -6045,7 +6045,7 @@ export const exportStockToExcel = async (req, res) => {
         \`i\`.unit_price AS item_base_unit_price,  -- Added backticks around alias 'i'
         (
           SELECT ib.unit_price
-          FROM \`tbl_InventoryBatch\` AS ib
+          FROM \`tbl_inventorybatch\` AS ib
           WHERE ib.item_id = \`is\`.item_id -- Reference outer alias with backticks
             AND ib.inventory_id = \`is\`.inventory_id -- Reference outer alias with backticks
             AND ib.status = 'active'
@@ -6053,9 +6053,9 @@ export const exportStockToExcel = async (req, res) => {
           ORDER BY ib.purchase_date ASC, ib.id ASC
           LIMIT 1
         ) AS fifo_unit_price
-      FROM \`tbl_ItemStock\` AS \`is\` -- Added backticks around alias 'is'
-      JOIN \`tbl_Item\` AS \`i\` ON \`i\`.id = \`is\`.item_id -- Added backticks around alias 'i'
-      LEFT JOIN \`tbl_UOM\` AS \`uom\` ON \`uom\`.id = \`i\`.unit_id -- Added backticks around alias 'uom'
+      FROM \`tbl_itemstock\` AS \`is\` -- Added backticks around alias 'is'
+      JOIN \`tbl_item\` AS \`i\` ON \`i\`.id = \`is\`.item_id -- Added backticks around alias 'i'
+      LEFT JOIN \`tbl_uom\` AS \`uom\` ON \`uom\`.id = \`i\`.unit_id -- Added backticks around alias 'uom'
       WHERE \`is\`.inventory_id = :inventory_id -- Reference outer alias with backticks
       ORDER BY \`i\`.name ASC; -- Reference outer alias with backticks
     `;
@@ -6353,10 +6353,10 @@ export const exportUnitRateCalculation = async (req, res) => {
     // --- Step 1: Main Query to get aggregated data (Opening, Purchase, Last Unit Price) ---
     const mainReportQuery = `
       WITH AllItems AS (
-          SELECT id, name, unit_id, unit_price FROM \`tbl_Item\`
+          SELECT id, name, unit_id, unit_price FROM \`tbl_item\`
       ),
       ItemUOMs AS (
-          SELECT id, abbreviation FROM \`tbl_UOM\`
+          SELECT id, abbreviation FROM \`tbl_uom\`
       ),
       -- Calculate effective opening stock quantity and its weighted average value
       OpeningBalances AS (
@@ -6368,7 +6368,7 @@ export const exportUnitRateCalculation = async (req, res) => {
                 WHEN SUM(ib.quantity_remaining) > 0 THEN SUM(ib.quantity_remaining * ib.unit_price) / SUM(ib.quantity_remaining)
                 ELSE 0 
               END AS opening_unit_rate
-          FROM \`tbl_InventoryBatch\` AS ib
+          FROM \`tbl_inventorybatch\` AS ib
           WHERE ib.inventory_id = :inventory_id
             AND ib.purchase_date <= :previousMonthEnd
             AND ib.status = 'active'
@@ -6377,10 +6377,10 @@ export const exportUnitRateCalculation = async (req, res) => {
       ),
       PurchaseBatches AS (
           SELECT ib.*
-          FROM \`tbl_InventoryBatch\` AS ib
+          FROM \`tbl_inventorybatch\` AS ib
           WHERE ib.inventory_id = :inventory_id AND ib.quantity_purchased > 0
             AND NOT EXISTS (
-              SELECT 1 FROM \`tbl_InventoryTransaction\` AS movement
+              SELECT 1 FROM \`tbl_inventorytransaction\` AS movement
               WHERE movement.inventory_id = ib.inventory_id
                 AND movement.item_id = ib.item_id
                 AND movement.transaction_type = 'opening_balance'
@@ -6936,11 +6936,11 @@ export const getAllBedFees = async (req, res) => {
         e.college, e.requires_bed,
         s.name as session_name,
         ib.userName as issued_by_name
-      FROM tbl_StudentFee sf
-      JOIN tbl_User u ON sf.student_id = u.id
-      LEFT JOIN tbl_Enrollment e ON sf.student_id = e.student_id AND e.status = 'active'
-      LEFT JOIN tbl_Session s ON e.session_id = s.id
-      LEFT JOIN tbl_User ib ON sf.issued_by = ib.id
+      FROM tbl_studentfee sf
+      JOIN tbl_user u ON sf.student_id = u.id
+      LEFT JOIN tbl_enrollment e ON sf.student_id = e.student_id AND e.status = 'active'
+      LEFT JOIN tbl_session s ON e.session_id = s.id
+      LEFT JOIN tbl_user ib ON sf.issued_by = ib.id
       WHERE sf.hostel_id IN (:hostel_ids) AND sf.fee_type = 'bed_charge'
     `;
 

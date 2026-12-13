@@ -2,13 +2,14 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { ConfigProvider } from 'antd';
 import './index.css';
+import './theme/tokens.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
-import { cornerRadius, cornerRadiusTheme } from './theme/cornerRadius';
+import { cornerRadiusTheme } from './theme/cornerRadius';
 
-for (const [name, value] of Object.entries(cornerRadius)) {
-  document.documentElement.style.setProperty(`--ui-radius-${name}`, `${value}px`);
-}
+import { applyDesignTokens } from './theme/tokens';
+
+applyDesignTokens(document.documentElement);
 
 // Static Ant Design dialogs and notifications render outside the app tree.
 ConfigProvider.config({

@@ -2,8 +2,8 @@ import sequelize from './config/database.js';
 
 async function checkTable() {
   try {
-    const [results] = await sequelize.query("DESCRIBE tbl_Enrollment");
-    console.log("tbl_Enrollment columns:");
+    const [results] = await sequelize.query("DESCRIBE tbl_enrollment");
+    console.log("tbl_enrollment columns:");
     results.forEach(col => console.log(`- ${col.Field}: ${col.Type}`));
   } catch (error) {
     console.error("Error:", error.message);

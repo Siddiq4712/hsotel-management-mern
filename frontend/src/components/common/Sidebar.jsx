@@ -2,7 +2,8 @@ import { usePermissions } from '../../context/PermissionContext';
 import { screenForView } from '../../../../shared/permissions.js';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Button, Drawer, Empty, Input, Menu } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { OVERSIGHT_ROLES } from '../../../../shared/roles.js';
 import { useAuth } from '../../context/AuthContext';
 import {
   Home, Building, Users, UserPlus, Bed, Calendar, FileText, Settings, Ruler,
@@ -12,7 +13,22 @@ import {
   Clipboard, Cake, Search, LogOut, Activity, Building2, LayoutGrid, Shield, Smartphone, PanelLeftClose, PanelLeftOpen, DoorOpen
 } from 'lucide-react';
 
+const oversightReports = [
+  { id: 'academics-overview', label: 'Academics Overview', icon: BarChart2 },
+  { id: 'mess-overview', label: 'Mess Overview', icon: ChefHat },
+  { id: 'students-and-reports', label: 'Students and Reports', icon: Users },
+];
+const principalMenu = [{ title: 'Workspace', items: [
+  { id: 'dashboard', label: 'Hostel Overview', icon: Building2 }, ...oversightReports,
+] }];
+const associateWardenMenu = [{ title: 'Workspace', items: [
+  { id: 'dashboard', label: 'Hostel Overview', icon: Building2 },
+  { id: 'today', label: 'Today', icon: CalendarDays }, ...oversightReports,
+] }];
+
 const MENU_STRUCTURE = {
+  principal: principalMenu,
+  associate_warden: associateWardenMenu,
   parent: [
     { title: 'Workspace', items: [{ id: 'dashboard', label: 'Overview', icon: LayoutGrid }] },
   ],
@@ -210,6 +226,7 @@ const Sidebar = ({ currentView, setCurrentView, isOpen, setIsOpen, isCollapsed, 
   const { user, logout } = useAuth();
   const { can } = usePermissions();
   const navigate = useNavigate();
+  const { search: currentSearch } = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
   const role = user?.role === 'admin' ? workspace || 'admin' : user?.role;
 
@@ -240,11 +257,18 @@ const Sidebar = ({ currentView, setCurrentView, isOpen, setIsOpen, isCollapsed, 
 
   const selectItem = ({ key }) => {
     setCurrentView(key);
-    navigate(`/${key}${user?.role === 'admin' ? `?workspace=${workspace || 'admin'}` : ''}`);
+    const scope = new URLSearchParams();
+    if (user?.role === 'admin') scope.set('workspace', workspace || 'admin');
+    if (OVERSIGHT_ROLES.includes(user?.role)) {
+      const current = new URLSearchParams(currentSearch);
+      for (const field of ['college', 'hostel']) if (current.has(field)) scope.set(field, current.get(field));
+    }
+    navigate(`/${key}${scope.size ? '?' + scope : ''}`);
     setIsOpen(false);
   };
 
   const selectedView = {
+    'hostel-overview': 'dashboard',
     'create-hostel': 'hostels',
     items: 'inventory',
     stock: 'inventory',

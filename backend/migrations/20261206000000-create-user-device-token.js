@@ -5,7 +5,7 @@ export async function up() {
   const transaction = await sequelize.transaction();
   try {
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_UserDeviceToken (
+      CREATE TABLE IF NOT EXISTS tbl_userdevicetoken (
         id INT AUTO_INCREMENT PRIMARY KEY,
         user_id INT NOT NULL,
         token VARCHAR(512) NOT NULL,
@@ -22,7 +22,7 @@ export async function up() {
     `, { type: QueryTypes.RAW, transaction });
 
     await transaction.commit();
-    console.log('✓ Created tbl_UserDeviceToken table.');
+    console.log('✓ Created tbl_userdevicetoken table.');
   } catch (error) {
     await transaction.rollback();
     console.error('✗ Migration failed:', error.message);
@@ -33,9 +33,9 @@ export async function up() {
 export async function down() {
   const transaction = await sequelize.transaction();
   try {
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_UserDeviceToken;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_userdevicetoken;`, { type: QueryTypes.RAW, transaction });
     await transaction.commit();
-    console.log('✓ Dropped tbl_UserDeviceToken table.');
+    console.log('✓ Dropped tbl_userdevicetoken table.');
   } catch (error) {
     await transaction.rollback();
     console.error('✗ Migration rollback failed:', error.message);

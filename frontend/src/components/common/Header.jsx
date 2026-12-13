@@ -4,6 +4,7 @@ import { ChevronDown, LogOut, Menu, User } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import WorkspaceSwitcher from './WorkspaceSwitcher';
 import NotificationBell from './NotificationBell';
+import { ROLE_LABELS } from '../../../../shared/permissions.js';
 
 const Header = ({
   onMenuClick,
@@ -21,8 +22,9 @@ const Header = ({
   const { user, logout } = useAuth();
   const name = user?.userName || user?.username || 'My account';
   const staffResident = user?.role === 'student' && user?.resident_type === 'staff';
-  const role = staffResident ? 'Staff resident' : workspace || user?.role || 'Hostel';
-  const identityLabel = staffResident ? 'Staff resident' : user?.role || 'Account';
+  const roleKey = workspace || user?.role;
+  const role = staffResident ? 'Staff resident' : ROLE_LABELS[roleKey] || roleKey || 'Hostel';
+  const identityLabel = staffResident ? 'Staff resident' : ROLE_LABELS[user?.role] || user?.role || 'Account';
   return (
     <header className="workspace-header">
       <div className="workspace-brand">

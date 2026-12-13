@@ -4,7 +4,7 @@ import { findExistingTable } from './userTable.js';
 export async function ensureWorkflowSchema(database) {
   const query = database.getQueryInterface();
   const tables = await query.showAllTables();
-  const leaveTable = findExistingTable(tables, 'tbl_Leaves');
+  const leaveTable = findExistingTable(tables, 'tbl_leaves');
   if (leaveTable) {
     const columns = await query.describeTable(leaveTable);
     if (!columns.hostel_id) {
@@ -25,7 +25,7 @@ export async function ensureWorkflowSchema(database) {
       });
     }
   }
-  const reductionTable = findExistingTable(tables, 'tbl_DayReductionRequests');
+  const reductionTable = findExistingTable(tables, 'tbl_dayreductionrequests');
   if (reductionTable) {
     const columns = await query.describeTable(reductionTable);
     const statusType = String(columns.status?.type || '');
@@ -37,7 +37,7 @@ export async function ensureWorkflowSchema(database) {
       });
     }
   }
-  const outpassTable = findExistingTable(tables, 'tbl_Outpass');
+  const outpassTable = findExistingTable(tables, 'tbl_outpass');
   if (outpassTable) {
     const columns = await query.describeTable(outpassTable);
     const clearanceColumns = {

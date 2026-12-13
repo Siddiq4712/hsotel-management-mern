@@ -32,6 +32,7 @@ router.delete('/cancel/:id', authorize(['student']), cancelOutpass);
 
 // Warden outpass routes
 router.get('/warden', authorize(['warden']), getWardenOutpasses);
+router.get('/warden/:id', authorize(['warden']), getWardenOutpasses);
 router.put('/approve/:id', authorize(['warden']), approveOutpass);
 router.put('/reject/:id', authorize(['warden']), rejectOutpass);
 router.put('/clear-late-return/:id', authorize(['warden']), clearLateReturn);

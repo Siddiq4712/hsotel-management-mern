@@ -6,12 +6,12 @@ export const HostelWorkflowSettings = sequelize.define('HostelWorkflowSettings',
     type: DataTypes.INTEGER,
     primaryKey: true,
     allowNull: false,
-    references: { model: 'tbl_Hostel', key: 'id' },
+    references: { model: 'tbl_hostel', key: 'id' },
   },
   configuration: { type: DataTypes.JSON, allowNull: false },
   revision: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 },
   updated_by: { type: DataTypes.INTEGER, allowNull: true },
-}, { tableName: 'tbl_HostelWorkflowSettings', timestamps: true });
+}, { tableName: 'tbl_hostelworkflowsettings', timestamps: true });
 
 export const WorkflowApprovalStep = sequelize.define('WorkflowApprovalStep', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
@@ -34,7 +34,7 @@ export const WorkflowApprovalStep = sequelize.define('WorkflowApprovalStep', {
   token_jti: { type: DataTypes.STRING(64), allowNull: true },
   decided_at: { type: DataTypes.DATE, allowNull: true },
 }, {
-  tableName: 'tbl_WorkflowApprovalSteps',
+  tableName: 'tbl_workflowapprovalsteps',
   timestamps: true,
   indexes: [
     { name: 'uniq_workflow_step_entity_stage', unique: true, fields: ['entity_type', 'entity_id', 'stage'] },
@@ -50,4 +50,4 @@ export const WorkflowSettingsChange = sequelize.define('WorkflowSettingsChange',
   actor_name: { type: DataTypes.STRING(255), allowNull: false },
   revision: { type: DataTypes.INTEGER, allowNull: false },
   configuration: { type: DataTypes.JSON, allowNull: false },
-}, { tableName: 'tbl_WorkflowSettingsChanges', timestamps: true });
+}, { tableName: 'tbl_workflowsettingschanges', timestamps: true });

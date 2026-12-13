@@ -14,7 +14,7 @@ initAssociations();
 let server;
 async function fingerprint() {
  const rows=await Promise.all([Attendance,MessBill,MessBillingSnapshot,DailyRateLog,HistoricalBilling].map(model=>model.findAll({raw:true,order:[[model.primaryKeyAttribute,'ASC']]})));
- const [source]=await sequelize.query('SELECT * FROM tbl_HistoricalMessInputs ORDER BY id');
+ const [source]=await sequelize.query('SELECT * FROM tbl_historicalmessinputs ORDER BY id');
  return crypto.createHash('sha256').update(JSON.stringify([...rows,source])).digest('hex');
 }
 try {

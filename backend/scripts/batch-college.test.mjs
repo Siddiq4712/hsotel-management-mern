@@ -7,8 +7,8 @@ import { withBatchInventory } from '../services/batchInventory.js';
 
 test('college migration replaces the old unique key and reruns without changing enrollments', async () => {
   const columns = {
-    tbl_Session: { gender: {}, erp_batch_year: {}, hostel_id: {} },
-    tbl_Users: { gender: {} }, tbl_Enrollment: { erp_batch_year: {} }
+    tbl_session: { gender: {}, erp_batch_year: {}, hostel_id: {} },
+    tbl_users: { gender: {} }, tbl_enrollment: { erp_batch_year: {} }
   };
   let indexes = [{ name: 'batch_erp_year_gender_unique' }, { name: 'batch_erp_year_unique' }];
   const changes = [];
@@ -22,12 +22,12 @@ test('college migration replaces the old unique key and reruns without changing 
   };
   const database = { getQueryInterface: () => query, query: async () => assert.fail('No historical records should be rewritten') };
   await ensureBatchSchema(database);
-  assert.equal(columns.tbl_Session.college.defaultValue, 'nec');
-  assert.equal(columns.tbl_Session.college.allowNull, false);
+  assert.equal(columns.tbl_session.college.defaultValue, 'nec');
+  assert.equal(columns.tbl_session.college.allowNull, false);
   assert.deepEqual(changes[1].fields, ['college', 'erp_batch_year', 'gender']);
   assert.equal(changes[1].options.unique, true);
   assert.deepEqual(indexes.map(index => index.name), ['batch_college_erp_year_gender_unique']);
-  assert.equal(changes.some(change => change.table === 'tbl_Enrollment'), false);
+  assert.equal(changes.some(change => change.table === 'tbl_enrollment'), false);
   const count = changes.length;
   await ensureBatchSchema(database);
   assert.equal(changes.length, count);

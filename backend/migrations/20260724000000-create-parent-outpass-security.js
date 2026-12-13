@@ -9,21 +9,21 @@ export async function up() {
     const [column] = await sequelize.query(`
       SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME = 'tbl_Hostel'
+        AND TABLE_NAME = 'tbl_hostel'
         AND COLUMN_NAME = 'parent_approval_required'
       LIMIT 1;
     `, { type: QueryTypes.SELECT, transaction });
 
     if (!column) {
       await sequelize.query(`
-        ALTER TABLE tbl_Hostel
+        ALTER TABLE tbl_hostel
         ADD COLUMN parent_approval_required TINYINT(1) NOT NULL DEFAULT 0;
       `, { type: QueryTypes.RAW, transaction });
     }
 
-    // 2. Create tbl_ParentStudent
+    // 2. Create tbl_parentstudent
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_ParentStudent (
+      CREATE TABLE IF NOT EXISTS tbl_parentstudent (
         id INT AUTO_INCREMENT PRIMARY KEY,
         parent_id INT NOT NULL,
         student_id INT NOT NULL,
@@ -35,9 +35,9 @@ export async function up() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `, { type: QueryTypes.RAW, transaction });
 
-    // 3. Create tbl_Outpass
+    // 3. Create tbl_outpass
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_Outpass (
+      CREATE TABLE IF NOT EXISTS tbl_outpass (
         id INT AUTO_INCREMENT PRIMARY KEY,
         student_id INT NOT NULL,
         hostel_id INT NOT NULL,
@@ -55,14 +55,14 @@ export async function up() {
         createdAt DATETIME NOT NULL,
         updatedAt DATETIME NOT NULL,
         FOREIGN KEY (student_id) REFERENCES tbl_users(id) ON DELETE CASCADE,
-        FOREIGN KEY (hostel_id) REFERENCES tbl_Hostel(id) ON DELETE CASCADE,
+        FOREIGN KEY (hostel_id) REFERENCES tbl_hostel(id) ON DELETE CASCADE,
         FOREIGN KEY (approved_by) REFERENCES tbl_users(id) ON DELETE SET NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `, { type: QueryTypes.RAW, transaction });
 
-    // 4. Create tbl_HostelNotice
+    // 4. Create tbl_hostelnotice
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_HostelNotice (
+      CREATE TABLE IF NOT EXISTS tbl_hostelnotice (
         id INT AUTO_INCREMENT PRIMARY KEY,
         hostel_id INT NULL,
         title VARCHAR(255) NOT NULL,
@@ -70,14 +70,14 @@ export async function up() {
         created_by INT NOT NULL,
         createdAt DATETIME NOT NULL,
         updatedAt DATETIME NOT NULL,
-        FOREIGN KEY (hostel_id) REFERENCES tbl_Hostel(id) ON DELETE CASCADE,
+        FOREIGN KEY (hostel_id) REFERENCES tbl_hostel(id) ON DELETE CASCADE,
         FOREIGN KEY (created_by) REFERENCES tbl_users(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `, { type: QueryTypes.RAW, transaction });
 
-    // 5. Create tbl_InAppNotification
+    // 5. Create tbl_inappnotification
     await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS tbl_InAppNotification (
+      CREATE TABLE IF NOT EXISTS tbl_inappnotification (
         id INT AUTO_INCREMENT PRIMARY KEY,
         user_id INT NOT NULL,
         title VARCHAR(255) NOT NULL,
@@ -102,11 +102,11 @@ export async function up() {
 export async function down() {
   const transaction = await sequelize.transaction();
   try {
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_InAppNotification;`, { type: QueryTypes.RAW, transaction });
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_HostelNotice;`, { type: QueryTypes.RAW, transaction });
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_Outpass;`, { type: QueryTypes.RAW, transaction });
-    await sequelize.query(`DROP TABLE IF EXISTS tbl_ParentStudent;`, { type: QueryTypes.RAW, transaction });
-    await sequelize.query(`ALTER TABLE tbl_Hostel DROP COLUMN parent_approval_required;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_inappnotification;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_hostelnotice;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_outpass;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`DROP TABLE IF EXISTS tbl_parentstudent;`, { type: QueryTypes.RAW, transaction });
+    await sequelize.query(`ALTER TABLE tbl_hostel DROP COLUMN parent_approval_required;`, { type: QueryTypes.RAW, transaction });
     await transaction.commit();
     console.log('✓ Successfully rolled back migration queries.');
   } catch (error) {

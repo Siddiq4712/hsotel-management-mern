@@ -7,4 +7,4 @@ export const GoogleLoginGrant = sequelize.define('GoogleLoginGrant', {
   user_id: { type: DataTypes.INTEGER, allowNull: false },
   credential: { type: DataTypes.STRING(64), allowNull: false },
   expires_at: { type: DataTypes.DATE, allowNull: false },
-}, { tableName: 'tbl_GoogleLoginGrant', timestamps: false, indexes: [{ fields: ['expires_at'] }] });
+}, { tableName: 'tbl_googlelogingrant', timestamps: false, indexes: [{ fields: ['expires_at'] }] });

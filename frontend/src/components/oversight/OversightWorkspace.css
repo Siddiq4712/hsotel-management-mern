@@ -1,0 +1,1311 @@
+/* Principal and Associate Warden workspace layouts. */
+
+
+.oversight-workspace {
+  display: grid;
+  gap: clamp(16px, 2vw, 24px);
+  width: 100%;
+  max-width: 1480px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(12px, 2.2vw, 28px);
+  padding-top: 0;
+}
+
+.oversight-workspace > *,
+.ui-panel,
+.ui-panel .ant-card-body {
+  min-width: 0;
+}
+
+
+/* ------------------------------ Scope bar ------------------------------ */
+
+.oversight-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  gap: 10px;
+  margin-inline: calc(-1 * clamp(12px, 2.2vw, 28px));
+  padding: 14px clamp(12px, 2.2vw, 28px) 12px;
+  border-bottom: 1px solid var(--c-border);
+  background: color-mix(in srgb, var(--c-surface) 94%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.oversight-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.oversight-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.oversight-bar-icon {
+  display: grid;
+  flex: 0 0 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: var(--ui-radius-control);
+  background: var(--c-primary-tint);
+  color: var(--c-primary);
+}
+
+.oversight-role {
+  display: block;
+  color: var(--c-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.oversight-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oversight-bar h1 {
+  margin: 0;
+  color: var(--c-text);
+  font-size: clamp(1.25rem, 2.2vw, 1.625rem);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.oversight-help {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--c-muted);
+  cursor: help;
+}
+
+.oversight-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.oversight-bar-controls > .ant-select {
+  min-width: 180px;
+}
+
+.oversight-bar-controls > :is(.ant-select, .workspace-month-selector) {
+  min-height: 40px;
+}
+
+.oversight-day-selector {
+  width: 220px;
+}
+
+.oversight-freshness {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-start: 4px;
+  color: var(--c-muted);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.oversight-bar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.oversight-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  background: var(--c-primary-tint);
+  color: var(--c-primary-deep);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.oversight-chip button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.oversight-chip button:hover {
+  background: rgb(15 23 42 / 8%);
+}
+
+.oversight-directory-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin-inline-start: auto;
+  padding: 4px 12px;
+  border-radius: 999px;
+  color: var(--c-primary);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.oversight-directory-link:hover {
+  background: var(--c-primary-tint);
+  color: var(--c-primary-deep);
+}
+
+/* ------------------------------ Sections and panels ------------------------------ */
+
+.oversight-tier {
+  display: grid;
+  gap: 10px;
+}
+
+.oversight-section-title {
+  margin: 0;
+  color: var(--c-muted);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+
+.oversight-subtitle {
+  margin: 4px 0 10px;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.oversight-two-up {
+  display: grid;
+  gap: clamp(16px, 2vw, 24px);
+  align-items: start;
+}
+
+.oversight-context {
+  margin: 0 0 12px;
+  color: var(--c-muted, #475569);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.oversight-total {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------ Metrics ------------------------------ */
+
+.oversight-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+
+
+.oversight-rate {
+  width: min(100%, 440px);
+}
+
+/* ------------------------------ Mess ------------------------------ */
+
+.oversight-mess-summary {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 480px) {
+  .oversight-mess-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1100px) {
+  .oversight-mess-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.oversight-mess-grid {
+  display: grid;
+  gap: clamp(16px, 2vw, 24px);
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .oversight-rate-single .oversight-bars {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+
+  .oversight-mess-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.oversight-equation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: var(--ui-radius-control);
+  background: var(--c-panel);
+}
+
+.oversight-equation > div {
+  display: grid;
+  gap: 4px;
+}
+
+.oversight-equation strong {
+  color: var(--c-text);
+  font-size: 1.125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.oversight-equation-result strong {
+  color: var(--c-primary-deep);
+  font-size: 1.375rem;
+}
+
+.oversight-operator {
+  color: var(--c-muted);
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.oversight-reason {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid #bfdbfe;
+  border-radius: var(--ui-radius-control);
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.oversight-reason svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.oversight-ledger {
+  display: grid;
+  margin: 16px 0 12px;
+  border-top: 1px solid var(--c-border);
+}
+
+.oversight-ledger > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--c-border);
+  font-size: 0.875rem;
+}
+
+.oversight-ledger dt { color: var(--c-text); }
+.oversight-ledger dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.oversight-ledger-minus :is(dt, dd) { color: var(--c-muted); }
+.oversight-ledger-total { font-weight: 700; }
+.oversight-ledger-total dd { color: var(--c-text); }
+
+.oversight-extra {
+  margin: 0;
+}
+
+.oversight-collection {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.oversight-collection-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.oversight-collection-head strong {
+  color: var(--c-text);
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.oversight-collection-head span {
+  color: var(--c-muted);
+  font-size: 0.875rem;
+}
+
+.oversight-progress,
+.oversight-stock-track {
+  display: block;
+  overflow: hidden;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+
+.oversight-progress > span,
+.oversight-stock-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--c-success);
+}
+
+.oversight-collection-facts {
+  padding: 12px 16px;
+  border-radius: var(--ui-radius-control);
+  background: var(--c-panel);
+}
+
+.oversight-text-danger {
+  color: var(--c-danger) !important;
+}
+
+.oversight-see-all.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  padding: 4px 0;
+  font-weight: 600;
+}
+
+.oversight-stock {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oversight-stock li {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--ui-radius-control);
+}
+
+.oversight-stock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.oversight-stock-name {
+  color: var(--c-text);
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.oversight-stock-track > span { background: var(--c-warning); }
+.oversight-stock .is-critical .oversight-stock-track > span,
+.oversight-stock .is-out .oversight-stock-track > span { background: var(--c-danger); }
+
+.oversight-stock-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  color: var(--c-muted);
+  font-size: 0.8125rem;
+}
+
+.oversight-stock-meta strong {
+  color: var(--c-text);
+  font-weight: 650;
+}
+
+/* ------------------------------ Today ------------------------------ */
+
+.oversight-today-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px 16px;
+  align-items: center;
+  padding: clamp(16px, 2.4vw, 24px);
+  border: 1px solid var(--tone-border);
+  border-radius: var(--ui-radius-surface);
+  background: linear-gradient(120deg, var(--tone-bg), var(--c-surface));
+}
+
+.oversight-today-hero .ui-metric-icon {
+  width: 48px;
+  height: 48px;
+  background: var(--c-surface);
+}
+
+.oversight-today-hero h2 {
+  margin: 0;
+  color: var(--tone-fg);
+  font-size: clamp(1.25rem, 2.4vw, 1.625rem);
+  font-weight: 700;
+}
+
+.oversight-today-hero p {
+  margin: 2px 0 0;
+  color: var(--c-muted);
+}
+
+.oversight-today-stats {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 8px 28px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--tone-border);
+}
+
+.oversight-today-stats dt {
+  color: var(--c-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.oversight-today-stats dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.oversight-today-stats .oversight-text-button {
+  min-height: 0;
+  font-size: inherit;
+}
+
+.oversight-queue {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.oversight-queue-group.ant-card {
+  border-top: 3px solid var(--tone-fg);
+}
+
+.oversight-queue-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oversight-queue-title svg {
+  color: var(--tone-fg);
+}
+
+.oversight-count {
+  min-width: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--tone-bg);
+  color: var(--tone-fg);
+  font-size: 0.8125rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.oversight-clear ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oversight-clear li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--c-success-border);
+  border-radius: 999px;
+  background: var(--c-success-bg);
+  color: var(--c-success);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* ------------------------------ People, gate passes and complaints ------------------------------
+   Type scale: 12 labels · 13 secondary · 14 body · 15 names · 16 card titles · 18 drawer titles.
+   Spacing scale: 4 · 8 · 12 · 16 · 24. Order inside a row: who + status → times → trip → permission. */
+
+
+.oversight-people {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oversight-person {
+  display: grid;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.oversight-person:first-child { padding-top: 4px; }
+.oversight-person:last-child { padding-bottom: 4px; border-bottom: 0; }
+
+.oversight-person-danger .ui-avatar { background: var(--c-danger-bg); color: var(--c-danger); }
+.oversight-person-warning .ui-avatar { background: var(--c-warning-bg); color: var(--c-warning); }
+
+.oversight-person-detail {
+  padding-inline-start: 52px;
+  color: var(--c-muted);
+  font-size: 0.875rem;
+}
+
+
+.oversight-permissions h4,
+.ui-facts dt {
+  color: var(--c-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+/* Gate pass card */
+.oversight-pass {
+  display: grid;
+  gap: 16px;
+  margin-inline-start: 52px;
+  padding: 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--ui-radius-control);
+  background: #fbfcfe;
+}
+
+
+.oversight-pass .ui-facts {
+  padding-top: 16px;
+  border-top: 1px solid var(--c-border);
+}
+
+.oversight-permissions {
+  display: grid;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--c-border);
+}
+
+.oversight-permissions h4 {
+  margin: 0;
+}
+
+.oversight-permissions ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oversight-permissions li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: start;
+  color: var(--c-text);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.oversight-permissions svg {
+  margin-top: 2px;
+}
+
+.oversight-permissions time {
+  color: var(--c-muted);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.oversight-permissions .is-done svg { color: var(--c-success); }
+.oversight-permissions .is-waiting { color: var(--c-warning); font-weight: 600; }
+.oversight-permissions .is-declined svg { color: var(--c-danger); }
+
+.oversight-role-note {
+  color: var(--c-muted);
+  font-weight: 400;
+}
+
+.oversight-quote {
+  display: block;
+  margin-top: 2px;
+  color: var(--c-muted);
+  font-size: 0.8125rem;
+}
+
+.oversight-request {
+  display: grid;
+  gap: 4px;
+  margin-inline-start: 52px;
+  padding: 12px 16px;
+  border-radius: var(--ui-radius-control);
+  background: var(--c-panel);
+}
+
+.oversight-request-title {
+  color: var(--c-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Complaint cards */
+.oversight-complaints {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oversight-complaint {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 16px 24px;
+  border: 1px solid #dbe3ee;
+  border-radius: var(--ui-radius-surface);
+  background: var(--c-surface);
+  box-shadow: inset 4px 0 0 var(--priority, var(--c-border));
+}
+
+.oversight-priority-urgent { --priority: var(--c-danger); }
+.oversight-priority-high { --priority: #ea580c; }
+.oversight-priority-medium { --priority: #d4a106; }
+.oversight-priority-low { --priority: #cbd5e1; }
+
+.oversight-complaint-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.oversight-complaint h3 {
+  margin: 0;
+  color: var(--c-text);
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.oversight-complaint-top time {
+  flex: none;
+  color: var(--c-muted);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.oversight-complaint-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: -4px;
+}
+
+.oversight-chip-plain {
+  padding: 3px 10px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  color: var(--c-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.oversight-complaint p {
+  max-width: 70ch;
+  margin: 0;
+  color: var(--c-text);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+.oversight-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.oversight-read-more.ant-btn {
+  justify-self: start;
+  height: auto;
+  margin-top: -8px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.oversight-complaint-facts {
+  padding: 12px 16px;
+  border-radius: var(--ui-radius-control);
+  background: var(--c-panel);
+}
+
+.oversight-unassigned {
+  color: var(--c-warning);
+  font-weight: 650;
+}
+
+.oversight-raised-by {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--c-border);
+}
+
+
+/* ------------------------------ Drawers ------------------------------ */
+
+.oversight-drawer .ant-drawer-content-wrapper {
+  max-width: 100vw;
+}
+
+.oversight-drawer .ant-drawer-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.oversight-drawer .ant-drawer-body {
+  padding: 0 24px 24px;
+  background: var(--c-panel);
+}
+
+.oversight-drawer-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.oversight-drawer-title > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.oversight-drawer-title span:not(.ui-metric-icon, .ui-avatar) {
+  color: var(--c-text);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.oversight-drawer-title small {
+  overflow: hidden;
+  color: var(--c-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oversight-drawer-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 -24px 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-panel);
+}
+
+.oversight-drawer-tools .ant-input-affix-wrapper {
+  flex: 1 1 220px;
+  min-height: 40px;
+}
+
+.oversight-drawer-tools .ant-select {
+  flex: 0 0 200px;
+  min-height: 40px;
+}
+
+.oversight-priority-filter {
+  flex: 1 1 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.oversight-drawer .ant-drawer-body > .ui-empty {
+  margin-top: 24px;
+}
+
+/* In drawers every person is its own card on the grey surface. */
+.oversight-drawer .oversight-people {
+  gap: 12px;
+}
+
+.oversight-drawer .oversight-person,
+.oversight-drawer .oversight-person:first-child,
+.oversight-drawer .oversight-person:last-child {
+  padding: 16px;
+  border: 1px solid #dbe3ee;
+  border-radius: var(--ui-radius-surface);
+  background: var(--c-surface);
+}
+
+.oversight-drawer .oversight-person:has(.oversight-pass) {
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-16);
+  box-shadow: var(--shadow-raised);
+}
+
+.oversight-drawer .oversight-person:has(.oversight-pass) .ui-person-head {
+  padding-bottom: var(--space-16);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.oversight-drawer .oversight-person:has(.oversight-pass) .ui-person-name {
+  font-size: var(--text-lg);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.oversight-drawer .oversight-pass {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.oversight-drawer .oversight-pass .ui-facts {
+  padding: var(--space-12) var(--space-16);
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: var(--c-panel);
+  align-items: start;
+}
+
+.oversight-drawer .oversight-pass .ui-facts dd {
+  font-weight: var(--weight-medium);
+}
+
+.oversight-drawer .oversight-pass .oversight-permissions {
+  border: 0;
+  padding: 0;
+}
+
+@container (max-width: 520px) {
+  .oversight-person:has(.oversight-pass) .ui-person-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--space-8);
+  }
+  .oversight-person:has(.oversight-pass) .ui-person-actions { display: contents; }
+  .oversight-person:has(.oversight-pass) .ui-person-actions .ant-btn { grid-area: 1 / 3; }
+  .oversight-person:has(.oversight-pass) .ui-badge {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+  .oversight-pass .oversight-permissions li { grid-template-columns: 16px minmax(0, 1fr); }
+  .oversight-pass .oversight-permissions time { grid-column: 2; }
+}
+
+@container (max-width: 340px) {
+  .oversight-person:has(.oversight-pass) .ui-person-head { grid-template-columns: auto minmax(0, 1fr); }
+  .oversight-person:has(.oversight-pass) .ui-person-actions { display: flex; grid-column: 1 / -1; justify-content: space-between; }
+}
+
+.oversight-profile-drawer .ant-drawer-body {
+  padding: 24px;
+}
+
+/* ------------------------------ Filters ------------------------------ */
+
+.oversight-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+}
+
+.oversight-filters label {
+  display: grid;
+  flex: 1 1 158px;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.oversight-filters label > :is(input, .ant-select, .ant-input-affix-wrapper) {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+}
+
+.oversight-directory-filters {
+  margin-top: 14px;
+}
+
+.oversight-directory-filters label:first-child {
+  flex-grow: 2;
+  max-width: 420px;
+}
+
+.oversight-quick-views {
+  max-width: 100%;
+  margin-bottom: 8px;
+  overflow-x: auto;
+}
+
+.oversight-quick-views + .oversight-context {
+  margin-bottom: 0;
+}
+
+.oversight-cohort-filters {
+  margin-block: 0 16px;
+}
+
+.oversight-cohort-filters select {
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 12px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--c-surface);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+
+.oversight-list-meta,
+.oversight-applied {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block: 14px;
+}
+
+.oversight-applied {
+  justify-content: start;
+}
+
+.oversight-list-pages {
+  margin-block-start: 16px;
+}
+
+.oversight-view-toggle {
+  margin-bottom: 12px;
+}
+
+/* ------------------------------ Bars and charts ------------------------------ */
+
+.oversight-bars {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oversight-bars li > .oversight-bar-link {
+  display: block;
+}
+
+.oversight-bars li {
+  padding: 6px 0;
+}
+
+.oversight-bar-link {
+  margin-inline: -8px;
+  padding: 6px 8px;
+  border-radius: var(--ui-radius-control);
+  color: inherit;
+  text-decoration: none;
+}
+
+.oversight-bar-link:hover {
+  background: var(--c-primary-tint);
+}
+
+.oversight-bar-link:hover .oversight-bar-label > span {
+  color: var(--c-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.oversight-bars li:has(.oversight-bar-link) {
+  padding: 0;
+}
+
+.oversight-bar-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 0.875rem;
+}
+
+.oversight-bar-label > span {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.oversight-bar-label strong {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.oversight-bar-label small {
+  margin-inline-start: 4px;
+  color: var(--c-muted);
+  font-weight: 500;
+}
+
+.oversight-bar-track {
+  display: block;
+  height: 8px;
+  border-radius: 5px;
+  background: var(--c-panel);
+}
+
+.oversight-bar-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--c-primary);
+}
+
+.oversight-inline-bar {
+  position: relative;
+  display: inline-flex;
+  justify-content: flex-end;
+  min-width: 120px;
+  padding: 2px 6px;
+  isolation: isolate;
+}
+
+.oversight-inline-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: var(--c-primary-tint);
+}
+
+.oversight-chart {
+  position: relative;
+  height: 280px;
+  padding-bottom: 28px;
+}
+
+.oversight-chart .oversight-context {
+  position: absolute;
+  inset: auto 0 0;
+  margin: 0;
+}
+
+.oversight-chart-small {
+  height: 220px;
+  padding-bottom: 0;
+  margin-bottom: 16px;
+}
+
+.oversight-gap-flag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--c-warning-bg);
+  color: var(--c-warning);
+  font-weight: 700;
+}
+
+.oversight-quality.ant-tag {
+  margin: 0;
+  font-weight: 650;
+}
+
+/* ------------------------------ Tables ------------------------------ */
+
+.ui-table a,
+.oversight-text-button {
+  color: var(--c-primary);
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+
+.ui-table a:hover,
+.oversight-text-button:hover {
+  text-decoration: underline;
+}
+
+.oversight-text-button {
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ui-table .ant-tag {
+  margin: 0;
+  text-transform: capitalize;
+}
+
+/* ------------------------------ Empty states ------------------------------ */
+
+
+.oversight-workspace :is(a, button, input, select):focus-visible,
+.oversight-drawer :is(a, button, input, select):focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 2px;
+}
+
+/* ------------------------------ Responsive ------------------------------ */
+
+@media (min-width: 1100px) {
+  .oversight-two-up {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .oversight-metrics-now {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .oversight-today-hero {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .oversight-today-stats {
+    grid-column: auto;
+    padding: 0 0 0 28px;
+    border-top: 0;
+    border-inline-start: 1px solid var(--tone-border);
+  }
+}
+
+@media (max-width: 768px) {
+  .oversight-bar {
+    position: static;
+  }
+
+  .oversight-bar-controls {
+    width: 100%;
+  }
+
+  .oversight-bar-controls > :is(.ant-select, .workspace-month-selector) {
+    flex: 1 1 160px;
+    width: auto;
+  }
+
+  .oversight-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+
+  .oversight-filters label,
+  .oversight-directory-filters label:first-child {
+    max-width: none;
+  }
+
+  .oversight-drawer-tools {
+    flex-wrap: wrap;
+  }
+
+  .oversight-drawer-tools .ant-select {
+    flex: 1 1 100%;
+  }
+
+  .oversight-directory-link {
+    margin-inline-start: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .oversight-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+
+  .oversight-pass,
+  .oversight-request,
+  .oversight-person-detail {
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+  }
+
+  .oversight-pass,
+  .oversight-request {
+    padding-inline-start: 16px;
+  }
+
+
+  .oversight-permissions li {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+
+  .oversight-permissions time {
+    grid-column: 2;
+  }
+}
+
+
+/* Student profile drawer: monthly attendance stays in place, only the details column scrolls
+   (same layout the warden profile modal uses). */
+@media (min-width: 821px) and (min-height: 620px) {
+  .oversight-profile-drawer .ant-drawer-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .oversight-profile-drawer .ant-drawer-body > .warden-profile-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+}

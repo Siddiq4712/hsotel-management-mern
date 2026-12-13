@@ -1,6 +1,11 @@
 import { useScopeDraft } from '../common/WorkspaceScope';
 import RequestActions, { requestActionsColumnWidth } from '../common/RequestActions';
-import RequestReviewDialog from '../common/RequestReviewDialog';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Drawer, Skeleton, Modal } from 'antd';
+import PersonHeader from '../ui/PersonHeader';
+import Timeline from '../ui/Timeline';
+import FactList from '../ui/FactList';
+import './GateReview.css';
 import RequestQueue, { requestPagination, RequestSearch } from '../common/RequestQueue';
 import { useWardenHostelName } from './WardenWorkspace';
 import { usePermissions } from '../../context/PermissionContext';
@@ -8,7 +13,7 @@ import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Alert, Checkbox, Table, Tag, Space, Input, Select, message, Typography, ConfigProvider, Avatar } from 'antd';
 import {
-  Check, CheckCircle, XCircle, Clock, ExternalLink,
+  CheckCircle, XCircle, Clock, ExternalLink,
   AlertTriangle, RefreshCw
 } from 'lucide-react';
 import { outpassAPI } from '../../services/api';
@@ -33,34 +38,70 @@ const awaitingConsent = outpass => {
   return Boolean(outpass?.Hostel?.parent_approval_required && outpass.ParentDecision?.decision !== 'approved');
 };
 
+function ResidentDetails({ pass }) {
+  const student = pass.Student || {};
+  let { room_number: room, department, batch_year: batch } = student;
+  if (import.meta.env.DEV && Number(pass.hostel_id) === 1 && student.userName?.endsWith('(Demo)') &&
+      /^DEMO-H1-0(0[1-9]|10)$/.test(student.roll_number)) {
+    const index = Number(student.roll_number.slice(-2)) - 1;
+    room ||= 'D-' + (101 + Math.floor(index / 2));
+    department ||= ['CSE', 'ECE', 'EEE', 'MECH'][index % 4];
+    batch ||= 2026 - index % 4;
+  }
+  const today = moment().utcOffset(330);
+  const academicYear = today.year() - (today.month() < 5 ? 1 : 0);
+  const year = batch && batch <= academicYear ? academicYear - Number(batch) + 1 : null;
+  return <div className="gate-resident-details">
+    <span>Room {room || '—'}</span>
+    <span>Dept {department || '—'}</span>
+    <span>Year {year || '—'}</span>
+  </div>;
+}
+
+const studentColumn = {
+  title: 'Student details',
+  key: 'student',
+  width: 300,
+  render: (_, record) => (
+    <Space size="middle" align="start">
+      <Avatar src={record.Student?.profile_picture} alt="" size={40} />
+      <Space direction="vertical" size={2}>
+        <Text strong>{record.Student?.userName}</Text>
+        <Text type="secondary">Roll: {record.Student?.roll_number || '—'}</Text>
+        <ResidentDetails pass={record} />
+      </Space>
+    </Space>
+  ),
+};
+
 const OutpassApproval = () => {
   const hostelName = useWardenHostelName();
   const { can } = usePermissions();
   const canDecide = can('outpass-approvals', 'approve');
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState('pending');
-
-  // Modal actions
-  const [selectedOutpass, setSelectedOutpass] = useState(null);
-  const [intent, setIntent] = useState();
-  const [remarks, setRemarks] = useState('');
-  const [override, setOverride] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pageId = location.pathname.match(/^\/outpass-approval\/(\d+)\/?$/)?.[1];
+  const reviewId = pageId || params.get('review');
+  const search = params.get('q') || '';
+  const activeTab = gateStatuses.find(item => item.value === params.get('status'))?.value || 'pending';
+  const page = Math.max(1, Number.parseInt(params.get('page'), 10) || 1);
+  const updateFilter = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key !== 'page') next.delete('page');
+    setParams(next, { replace: true });
+  };
   const [allowOverride, setAllowOverride] = useState(false);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [actionLoading, setActionLoading] = useState(false);
-
   const request = useRef(0);
   const [loadError, setLoadError] = useState('');
-  const [saveError, setSaveError] = useState('');
-  useScopeDraft(modalVisible && Boolean(remarks.trim()), actionLoading);
-
   const fetchOutpasses = useCallback(async () => {
     const sequence = ++request.current;
     setLoading(true);
-    setLogs([]);
+
     setLoadError('');
     try {
       const res = await outpassAPI.getWardenOutpasses({
@@ -76,53 +117,29 @@ const OutpassApproval = () => {
   }, [activeTab, search]);
 
   useEffect(() => {
-    fetchOutpasses();
+    if (!pageId) fetchOutpasses();
     fetchMyHostelWorkflowSettings().then(data => {
       setAllowOverride(Boolean(data?.configuration?.outpass?.allow_warden_override));
     });
     return () => { request.current++; };
-  }, [fetchOutpasses]);
+  }, [fetchOutpasses, pageId]);
 
-  const openActionModal = (record, action) => {
-    setSelectedOutpass(record);
-    setIntent(action);
-    setRemarks('');
-    setOverride(false);
-    setOverrideReason('');
-    setSaveError('');
-    setModalVisible(true);
+  const reviewUrl = (id, full = false) => {
+    const query = new URLSearchParams(params);
+    query.delete('review');
+    if (id && !full) query.set('review', id);
+    return { pathname: full ? '/outpass-approval/' + id : '/outpass-approval', search: query.toString() };
   };
-
-  const handleAction = async (actionType) => {
-    if (!canDecide || actionLoading) return;
-    const clearing = actionType === 'clear';
-    if (clearing ? !canClearLateReturn : selectedOutpass?.status !== 'pending') return;
-    setSaveError('');
-    setActionLoading(true);
-    try {
-      if (clearing) {
-        await outpassAPI.clearLateReturn(selectedOutpass.id, remarks.trim());
-        message.success('Late return cleared');
-      } else if (actionType === 'approve') {
-        await outpassAPI.approveOutpass(
-          selectedOutpass.id,
-          override ? { remarks, override: true, override_reason: overrideReason } : remarks
-        );
-        message.success('Outpass request approved successfully');
-      } else {
-        await outpassAPI.rejectOutpass(selectedOutpass.id, remarks);
-        message.error('Outpass request rejected');
-      }
-      setModalVisible(false);
-      fetchOutpasses();
-    } catch (error) {
-      setSaveError(error.response?.data?.message || error.message || 'Could not save this decision.');
-    } finally {
-      setActionLoading(false);
-    }
+  const openReview = (record, action) => {
+    navigate(reviewUrl(record.id, window.matchMedia('(max-width: 479px)').matches), { state: { action } });
   };
-  const canClearLateReturn = canDecide && selectedOutpass?.status === 'late_return' &&
-    !selectedOutpass.late_return_cleared_at;
+  const index = logs.findIndex(row => String(row.id) === reviewId);
+  const nextPass = pageId || index < 0 ? null : logs.slice(index + 1).find(row => row.status === 'pending');
+  const closeReview = () => navigate(reviewUrl(), { replace: true });
+  const advance = () => {
+    if (nextPass) navigate(reviewUrl(nextPass.id), { replace: true });
+    else closeReview();
+  };
 
   const getStatusTag = (status) => {
     const statusMap = {
@@ -146,19 +163,7 @@ const OutpassApproval = () => {
   };
 
   const pendingColumns = [
-    {
-      title: 'Student Details',
-      key: 'student',
-      render: (_, record) => (
-        <Space size="middle">
-          <Avatar src={record.Student?.profile_picture} alt="profile" size={40} className="border border-slate-200" />
-          <Space direction="vertical" size={0}>
-            <Text strong className="text-slate-800">{record.Student?.userName}</Text>
-            <Text type="secondary" className="text-xs">Roll: {record.Student?.roll_number}</Text>
-          </Space>
-        </Space>
-      )
-    },
+    studentColumn,
     {
       title: 'Purpose of visit',
       key: 'purpose',
@@ -201,27 +206,15 @@ const OutpassApproval = () => {
       render: (_, record) => {
         const pending = canDecide && record.status === 'pending';
         return <RequestActions reviewLabel={`Review outpass for ${record.Student?.userName || 'resident'}`}
-          onReview={() => openActionModal(record)} disabled={loading}
-          onAccept={pending && !awaitingConsent(record) ? () => openActionModal(record, 'approve') : undefined}
-          onReject={pending ? () => openActionModal(record, 'reject') : undefined} />;
+          onReview={() => openReview(record)} disabled={loading}
+          onAccept={pending && !awaitingConsent(record) ? () => openReview(record, 'approve') : undefined}
+          onReject={pending ? () => openReview(record, 'reject') : undefined} />;
       }
     }
   ];
 
   const historyColumns = [
-    {
-      title: 'Student Details',
-      key: 'student',
-      render: (_, record) => (
-        <Space size="middle">
-          <Avatar src={record.Student?.profile_picture} alt="profile" size={40} className="border border-slate-200" />
-          <Space direction="vertical" size={0}>
-            <Text strong className="text-slate-800">{record.Student?.userName}</Text>
-            <Text type="secondary" className="text-xs">Roll: {record.Student?.roll_number}</Text>
-          </Space>
-        </Space>
-      )
-    },
+    studentColumn,
     {
       title: 'Purpose of visit',
       key: 'scope',
@@ -277,54 +270,158 @@ const OutpassApproval = () => {
       width: 105,
       render: (_, record) => <RequestActions
         reviewLabel={`Review outpass for ${record.Student?.userName || 'resident'}`}
-        onReview={() => openActionModal(record)} />
+        onReview={() => openReview(record)} />
     }
   ];
 
   return (
     <ConfigProvider>
       <div className="module-page">
-        <RequestQueue title="Gate Pass Requests" scope={hostelName} description="Review, approve, and track resident gate passes."
+        {!pageId && <RequestQueue title="Gate Pass Requests" scope={hostelName} description="Review, approve, and track resident gate passes."
           listTitle={gateStatuses.find(status => status.value === activeTab)?.label}
           count={!loading && !loadError ? logs.length : undefined}
           pending={!loading && !loadError ? logs.filter(row => row.status === 'pending').length : 0}
           filters={<>
-            <RequestSearch label="Search gate pass requests" value={search} onChange={setSearch} />
-            <Select aria-label="Gate pass status" value={activeTab} onChange={setActiveTab} options={gateStatuses} />
+            <RequestSearch label="Search gate pass requests" value={search} onChange={value => updateFilter('q', value)} />
+            <Select aria-label="Gate pass status" value={activeTab} onChange={value => updateFilter('status', value)} options={gateStatuses} />
             <Button icon={<RefreshCw size={16} />} onClick={fetchOutpasses} loading={loading}>Refresh</Button>
           </>}>
           {loadError && <div className="request-queue-message"><Alert type="error" showIcon title={loadError} /></div>}
           <Table columns={activeTab === 'pending' ? pendingColumns : historyColumns}
-            dataSource={loading || loadError ? [] : logs} rowKey="id" loading={loading} scroll={{ x: 870 }}
+            dataSource={loadError ? [] : logs} rowKey="id" loading={loading} scroll={{ x: 870 }}
+            rowClassName={row => String(row.id) === reviewId ? 'gate-selected' : ''}
+            onRow={row => ({ onClick: event => {
+              if (!loading && !event.target.closest('button, a, input')) openReview(row);
+            } })}
             locale={{ emptyText: loadError ? 'Gate passes unavailable' : search ? 'No gate passes match this search.' : 'No gate passes in this category.' }}
-            pagination={requestPagination} />
-        </RequestQueue>
+            pagination={{ ...requestPagination, current: index >= 0 ? Math.floor(index / requestPagination.pageSize) + 1 : page,
+              onChange: value => updateFilter('page', value) }} />
+        </RequestQueue>}
+        {reviewId && <GateReview key={reviewId} id={reviewId} full={Boolean(pageId)}
+          fullUrl={reviewUrl(reviewId, true)} initialAction={location.state?.action}
+          canDecide={canDecide} allowOverride={allowOverride} statusTag={getStatusTag}
+          onClose={closeReview} onNext={nextPass ? advance : null}
+          onMove={offset => {
+            const target = index >= 0 && logs[index + offset];
+            if (target) navigate(reviewUrl(target.id), { replace: true });
+          }}
+          onRefresh={() => { if (!pageId) fetchOutpasses(); }} />}
+      </div>
+    </ConfigProvider>
+  );
+};
 
-        <RequestReviewDialog title={intent === 'approve' ? 'Accept gate pass request' : intent === 'reject' ? 'Reject gate pass request' : 'Review gate pass request'}
-          open={modalVisible} busy={actionLoading} onClose={() => setModalVisible(false)}
-          status={selectedOutpass && getStatusTag(selectedOutpass.status)}
-          resident={selectedOutpass?.Student?.userName} hostel={hostelName}
-          details={selectedOutpass ? [
-            ['Departure', moment(selectedOutpass.from_date).format('lll')], ['Return', moment(selectedOutpass.to_date).format('lll')],
-            ['Destination', selectedOutpass.destination],
-          ] : []}
-          actions={canClearLateReturn ? <Button type="primary" loading={actionLoading}
-            disabled={remarks.trim().length < 5} onClick={() => handleAction('clear')}>Clear late return</Button> :
-          canDecide && selectedOutpass?.status === 'pending' && <>
-            {(!intent || intent === 'reject') && <Button danger loading={intent === 'reject' && actionLoading}
-              disabled={actionLoading} onClick={() => handleAction('reject')}>{intent ? 'Confirm rejection' : 'Reject'}</Button>}
-            {(!intent || intent === 'approve') && <Button type="primary" icon={<Check size={16} aria-hidden="true" />} loading={actionLoading}
-              disabled={awaitingConsent(selectedOutpass) && !override}
-              onClick={() => handleAction('approve')}>{intent ? 'Confirm acceptance' : 'Approve'}</Button>}
-          </>}>
-          {selectedOutpass && <div><strong className="request-review-label">Purpose of visit</strong>
-            <p className="request-review-note">{selectedOutpass.purpose?.trim() || 'Not recorded'}</p>
-            <WorkflowStepsTags steps={selectedOutpass.ApprovalSteps} />
-          </div>}
+function GateReview({ id, full, fullUrl, initialAction, canDecide, allowOverride, statusTag, onClose, onNext, onMove, onRefresh }) {
+  const [selectedOutpass, setPass] = useState(null);
+  const [attempt, retry] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const conflictNext = useRef(null);
+  const [remarks, setRemarks] = useState('');
+  const [override, setOverride] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [declining, setDeclining] = useState(initialAction === 'reject');
+  const [actionLoading, setActionLoading] = useState(false);
+  const alive = useRef(false);
+  useScopeDraft(Boolean(remarks.trim() || overrideReason.trim()), actionLoading);
+
+  useEffect(() => {
+    alive.current = true;
+    const controller = new AbortController();
+    setLoadError('');
+    setPass(null);
+    if (!/^[1-9]\d*$/.test(id)) setLoadError('This gate pass is unavailable.');
+    else outpassAPI.getWardenOutpass(id, controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) setPass(data.data);
+    }).catch(error => {
+      if (!controller.signal.aborted) setLoadError(error.status === 404 ? 'This gate pass is unavailable.' : error.message);
+    });
+    return () => {
+      alive.current = false;
+      controller.abort();
+    };
+  }, [id, attempt]);
+
+  const pass = selectedOutpass;
+  const canClearLateReturn = canDecide && pass?.status === 'late_return' && !pass.late_return_cleared_at;
+  const pending = canDecide && pass?.status === 'pending';
+  const risk = pass?.overdue || pass?.lateReturns;
+  const blocked = awaitingConsent(pass) && (!override || overrideReason.trim().length < 10);
+  const handleAction = async (action, next = false) => {
+    if (actionLoading || conflict || !pass) return;
+    setActionLoading(true);
+    setSaveError('');
+    try {
+      if (action === 'clear') await outpassAPI.clearLateReturn(id, remarks.trim());
+      else if (action === 'reject') await outpassAPI.rejectOutpass(id, remarks.trim(), pass.updatedAt);
+      else await outpassAPI.approveOutpass(id, {
+        remarks, version: pass.updatedAt, ...(override && { override: true, override_reason: overrideReason.trim() }),
+      });
+      if (!alive.current) return;
+      message.success(action === 'clear' ? 'Late return cleared' : action === 'reject' ? 'Gate pass declined' : 'Gate pass approved');
+      if (next && onNext) onNext();
+      else onClose();
+      onRefresh();
+    } catch (error) {
+      if (!alive.current) return;
+      if (error.status === 409) {
+        conflictNext.current = onNext;
+        setConflict(true);
+        retry(value => value + 1);
+        onRefresh();
+      }
+      setSaveError(error.message);
+    } finally {
+      if (alive.current) setActionLoading(false);
+    }
+  };
+
+  const approve = next => {
+    if (risk || override) {
+      Modal.confirm({ title: 'Approve this gate pass for ' + pass.Student?.userName + '?',
+        content: 'Review the warnings and permission status before confirming.', okText: 'Approve',
+        onOk: () => alive.current && handleAction('approve', next) });
+    } else handleAction('approve', next);
+  };
+  const actions = conflict && pass ? <Alert type="warning" showIcon
+    title={pass.approved_date ? 'Already ' + (pass.status === 'rejected' ? 'declined' : pass.status) +
+      ' by ' + (pass.Approver?.userName || 'another reviewer') + ' at ' + moment(pass.approved_date).format('lll') : saveError}
+    action={pass.status === 'pending' ? <Button onClick={() => { setConflict(false); setSaveError(''); setOverride(false); }}>Review changes</Button>
+      : conflictNext.current && <Button onClick={conflictNext.current}>Show next</Button>} /> :
+    <div className="gate-actions">
+      {canClearLateReturn && <Button type="primary" loading={actionLoading} disabled={remarks.trim().length < 5}
+        onClick={() => handleAction('clear')}>Clear late return</Button>}
+      {pending && (declining ? <>
+        <Button disabled={actionLoading} onClick={() => { setDeclining(false); setRemarks(''); }}>Cancel</Button>
+        <Button danger loading={actionLoading} disabled={!remarks.trim()} onClick={() => handleAction('reject')}>Confirm decline</Button>
+      </> : <>
+        <Button danger disabled={actionLoading} onClick={() => { setDeclining(true); document.getElementById('outpass-remarks')?.focus(); }}>Decline</Button>
+        <Button type={onNext ? 'default' : 'primary'} disabled={blocked || actionLoading} onClick={() => approve(false)}>Approve</Button>
+        {onNext && <Button type="primary" disabled={blocked || actionLoading} onClick={() => approve(true)}>Approve &amp; next</Button>}
+      </>)}
+    </div>;
+
+  const body = loadError ? <Alert type="error" title={loadError} action={<Button onClick={() => retry(value => value + 1)}>Retry</Button>} />
+    : !pass ? <Skeleton active /> : <div className="gate-review">
+      <PersonHeader person={{ name: pass.Student?.userName, roll: pass.Student?.roll_number, hostel: pass.Hostel?.name }}
+        badge={statusTag(pass.status)} />
+      <ResidentDetails pass={pass} />
+      <Timeline label="Gate pass times" steps={[
+        { label: pass.exit_time ? 'Out' : 'Leaves', at: pass.exit_time || pass.from_date, state: pass.exit_time ? 'done' : 'idle' },
+        { label: 'Due back', at: pass.to_date, state: pass.status === 'late_return' || (pass.status === 'outside' && moment(pass.to_date).isBefore()) ? 'late' : 'idle' },
+        { label: 'In', at: pass.return_time, state: pass.return_time ? 'done' : 'open', fallback: pass.exit_time ? 'Not back yet' : '—' },
+      ]} />
+      <FactList items={[{ label: 'Purpose of visit', value: pass.purpose?.trim() || 'Not recorded' },
+        { label: 'Destination', value: pass.destination }]} />
+      <WorkflowStepsTags steps={pass.ApprovalSteps} />
+      {pass.ParentDecision && <span>Parent {pass.ParentDecision.decision}</span>}
+      {pass.approved_date && <span>{pass.Approver?.userName || 'Warden'} · {moment(pass.approved_date).format('lll')}</span>}
+      {Boolean(risk) && <Alert type="warning" showIcon title={pass.overdue + ' other overdue passes · ' + pass.lateReturns + ' late returns in 30 days'} />}
           {canDecide && selectedOutpass?.status === 'pending' && awaitingConsent(selectedOutpass) && (
             <Alert type="warning" showIcon title={`Awaiting ${(pendingPreApprovalSummary(selectedOutpass).join(' and ') || 'parent')} approval`} />
           )}
-          {canDecide && selectedOutpass?.status === 'pending' && awaitingConsent(selectedOutpass) && allowOverride && (
+          {pending && !declining && awaitingConsent(pass) && allowOverride && (
             <div className="space-y-2">
               <Checkbox checked={override} onChange={e => setOverride(e.target.checked)}>
                 Override pending pre-approvals (emergency)
@@ -352,15 +449,46 @@ const OutpassApproval = () => {
               value={remarks} onChange={event => setRemarks(event.target.value)} />
           </div>}
           {canDecide && selectedOutpass?.status === 'pending' && <div>
-            <label htmlFor="outpass-remarks">Warden remarks (optional)</label>
-            <Input.TextArea id="outpass-remarks" aria-label="Outpass remarks" rows={3} placeholder="Enter your remarks..."
+            <label htmlFor="outpass-remarks">{declining ? 'Reason for declining (required)' : 'Warden remarks (optional)'}</label>
+            {declining && <Space wrap>{['Incomplete details', 'Parent not reachable', 'Exam schedule'].map(reason =>
+              <Button key={reason} disabled={actionLoading} onClick={() => setRemarks(reason)}>{reason}</Button>)}</Space>}
+            <Input.TextArea id="outpass-remarks" autoFocus={declining} rows={3} placeholder="Enter your remarks..."
               disabled={actionLoading} value={remarks} onChange={event => setRemarks(event.target.value)} />
           </div>}
-          {saveError && <Alert type="error" showIcon title={saveError} />}
-        </RequestReviewDialog>
-      </div>
-    </ConfigProvider>
-  );
-};
+          {!conflict && saveError && <Alert type="error" showIcon title={saveError} />}
+    </div>;
+
+  if (full) return <div className="gate-page">
+    <Button disabled={actionLoading} onClick={onClose}>Back to queue</Button>
+    <h1 className="t-page-title">Gate pass details</h1>
+    <div className="gate-columns">
+      <section>{body}{actions}</section>
+      {pass && <aside><h2 className="t-section">Recent gate passes</h2>
+        {!pass.recent?.length && <p>No other passes recorded.</p>}
+        {pass.recent?.map(item => <Link key={item.id} to={{ ...fullUrl, pathname: '/outpass-approval/' + item.id }}>
+          {moment(item.from_date).format('D MMM YYYY')} · {item.destination} · {item.status.replaceAll('_', ' ')}
+        </Link>)}
+      </aside>}
+    </div>
+  </div>;
+  const shortcut = event => {
+    if (event.repeat || event.altKey || event.metaKey || event.ctrlKey || actionLoading || conflict ||
+        event.target.closest('input, textarea, select, [contenteditable]')) return;
+    const key = event.key.toLowerCase();
+    if (!remarks && !overrideReason && (key === 'j' || key === 'k')) onMove(key === 'j' ? 1 : -1);
+    if (!pending) return;
+    if (key === 'a' && !blocked && !declining) approve(false);
+    if (key === 'd') {
+      setDeclining(true);
+      document.getElementById('outpass-remarks')?.focus();
+    }
+  };
+  return <Drawer open title="Gate pass review" size="min(100%, 640px)" onClose={actionLoading ? undefined : onClose}
+    drawerRender={panel => <div className="gate-shortcuts" onKeyDown={shortcut}>{panel}</div>}
+    extra={!actionLoading && <Link to={fullUrl}>Open full page</Link>}
+    footer={<>{actions}<div className="t-meta">J / K next or previous {pending && '· A approve · D decline'} · Esc close</div></>}>
+    {body}
+  </Drawer>;
+}
 
 export default OutpassApproval;

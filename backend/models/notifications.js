@@ -7,7 +7,7 @@ export const NotificationDispatch = sequelize.define('NotificationDispatch', {
   user_id: { type: DataTypes.INTEGER, allowNull: false },
   event_key: { type: DataTypes.STRING(64), allowNull: false },
   notification_id: { type: DataTypes.INTEGER, allowNull: false },
-}, { tableName:'tbl_NotificationDispatch', updatedAt:false,
+}, { tableName:'tbl_notificationdispatch', updatedAt:false,
   indexes:[{unique:true,fields:['event_key','user_id']}] });
 
 export const UserDeviceToken = sequelize.define('UserDeviceToken', {
@@ -19,7 +19,7 @@ export const UserDeviceToken = sequelize.define('UserDeviceToken', {
   device_id: { type: DataTypes.STRING(128), allowNull: true },
   last_seen_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
 }, {
-  tableName: 'tbl_UserDeviceToken',
+  tableName: 'tbl_userdevicetoken',
   timestamps: true,
   indexes: [
     { unique: true, fields: ['token_hash'] },

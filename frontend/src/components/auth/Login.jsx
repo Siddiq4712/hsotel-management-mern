@@ -259,7 +259,7 @@ const Login = () => {
                 inputMode={parentSignIn ? 'numeric' : undefined}
                 autoComplete={parentSignIn ? 'off' : 'current-password'}
                 aria-label={parentSignIn ? 'Student date of birth' : 'Password'}
-                maxLength={parentSignIn ? 8 : undefined}
+                maxLength={parentSignIn ? 10 : undefined}
                 required
                 value={credentials.password}
                 onChange={handleChange}

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, message } from 'antd';
 import { Lock, Mail, Pencil, Plus, RefreshCw, Search, Trash2, User, Users } from 'lucide-react';
-import { normalizeRole } from '../../../../shared/roles.js';
+import { normalizeRole, OVERSIGHT_COLLEGES } from '../../../../shared/roles.js';
 import { useAuth } from '../../context/AuthContext';
 import { adminAPI } from '../../services/api';
 import WorkspaceAlert from '../common/WorkspaceAlert';
@@ -11,6 +11,36 @@ import WorkspaceToolbar from '../common/WorkspaceToolbar';
 const CREATE_ROLE = 'create-role';
 const requiresHostel = (role) => ['warden', 'mess', 'staff'].includes(normalizeRole(role));
 const errorMessage = (error, fallback) => error.response?.data?.message || error.message?.replace(/^API Error:\s*/, '') || fallback;
+const collegeOptions = OVERSIGHT_COLLEGES.map(value => ({ value, label: value.toUpperCase() }));
+
+function OversightAssignmentFields({ role, hostels }) {
+  const form = Form.useFormInstance();
+  const college = Form.useWatch('oversightCollege', form);
+  const eligible = hostels.filter(hostel => hostel.oversightColleges?.includes(college));
+  return <>
+    {role === 'principal' && <Col xs={24} sm={12}>
+      <Form.Item name="oversightColleges" label="Assigned colleges" preserve={false} rules={[{ required: true, message: 'Choose at least one college' }]}>
+        <Select mode="multiple" options={collegeOptions} placeholder="Choose NEC, LAPC, or both" />
+      </Form.Item>
+    </Col>}
+    {role === 'associate_warden' && <>
+      <Col xs={24} sm={12}>
+        <Form.Item name="oversightCollege" label="Assigned college" preserve={false} rules={[{ required: true, message: 'Choose a college' }]}>
+          <Select options={collegeOptions} placeholder="Choose NEC or LAPC" onChange={() => form.setFieldValue('oversightHostels', [])} />
+        </Form.Item>
+      </Col>
+      <Col span={24}>
+        <Form.Item name="oversightHostels" label="Assigned hostels" preserve={false}
+          rules={[{ required: true, message: 'Choose at least one hostel' }]}
+          extra="Changing the college clears this selection. A hostel can have multiple Associate Wardens.">
+          <Select mode="multiple" showSearch optionFilterProp="label" disabled={!college}
+            placeholder="Search and select hostels" notFoundContent={eligible.length ? 'No matching hostels' : 'No active batches or current enrollments for this college'}
+            options={eligible.map(hostel => ({ value: hostel.id, label: hostel.name }))} />
+        </Form.Item>
+      </Col>
+    </>}
+  </>;
+}
 
 function RoleSelect({ value, onChange, options, onCreateRole, ...props }) {
   return (
@@ -77,6 +107,7 @@ function AccountFields({ roles, hostels, account, lockRole, onCreateRole }) {
           </Form.Item>
         </Col>
       )}
+      <OversightAssignmentFields role={normalizeRole(role)} hostels={hostels} />
       {normalizeRole(role) === 'parent' && (
         <Col xs={24} sm={12}>
           <Form.Item name="studentRollNumbers" label="Linked student roll numbers" rules={account ? [] : [{ required: true, whitespace: true, message: 'Enter student roll numbers' }]}>
@@ -88,8 +119,10 @@ function AccountFields({ roles, hostels, account, lockRole, onCreateRole }) {
   );
 }
 
-function accountPayload({ userName, email, roleId, hostel_id, ...details }) {
-  return { username: userName.trim(), email, roleId, hostel_id: hostel_id ?? null, ...details };
+function accountPayload({ userName, email, roleId, hostel_id, oversightColleges, oversightCollege, oversightHostels, ...details }, role) {
+  const oversight_scope = role === 'principal' ? { colleges: oversightColleges }
+    : role === 'associate_warden' ? { colleges: [oversightCollege], hostelIds: oversightHostels } : undefined;
+  return { username: userName.trim(), email, roleId, hostel_id: hostel_id ?? null, ...(oversight_scope && { oversight_scope }), ...details };
 }
 
 export default function CreateUser() {
@@ -151,8 +184,8 @@ export default function CreateUser() {
   const saveUser = async (values, account) => {
     setSaving(true);
     try {
-      const payload = accountPayload(values);
       const targetRole = roles.find(role => role.roleId === values.roleId);
+      const payload = accountPayload(values, normalizeRole(targetRole || account?.role));
       if (account) {
         if (normalizeRole(account.role) === 'student') payload.hostel_id = account.hostel_id;
         if ((payload.studentRollNumbers || '') === account.studentRollNumbers) delete payload.studentRollNumbers;
@@ -218,7 +251,7 @@ export default function CreateUser() {
   }
   const visibleUsers = users.filter((account) =>
     (!roleFilter || normalizeRole(account.role) === roleFilter) &&
-    (!hostelFilter || Number(account.hostel_id) === Number(hostelFilter)) &&
+    (!hostelFilter || Number(account.hostel_id) === Number(hostelFilter) || account.oversight_scope?.hostelIds?.includes(Number(hostelFilter))) &&
     [account.userName, account.roll_number, account.room_number]
       .some((value) => String(value ?? '').toLowerCase().includes(searchText))
   );
@@ -228,7 +261,14 @@ export default function CreateUser() {
     { title: 'Room no.', dataIndex: 'room_number', render: (value) => value || '—' },
     { title: 'Email address', dataIndex: 'userMail' },
     { title: 'Role', key: 'role', render: (_, account) => account.role?.roleName || '—' },
-    { title: 'Assigned hostel', key: 'hostel', render: (_, account) => account.Hostel?.name || '—' },
+    { title: 'Assignment', key: 'hostel', render: (_, account) => {
+      const scope = account.oversight_scope;
+      if (!scope) return account.Hostel?.name || '—';
+      return <div className="whitespace-normal">
+        <strong>{scope.colleges.map(value => value.toUpperCase()).join(' + ')}</strong>
+        <div>{scope.hostelIds.length ? scope.hostelIds.map(id => hostels.find(hostel => hostel.id === id)?.name || `Hostel ${id}`).join(', ') : 'Across assigned colleges’ hostels'}</div>
+      </div>;
+    } },
     { title: 'Actions', key: 'actions', align: 'center', width: 170, className: 'manage-user-actions', render: (_, account) => (
       <Space>
         <Button icon={<Pencil size={14} />} aria-label={`Edit ${account.userName}`} disabled={saving || fieldsLoading || Boolean(fieldsError)} onClick={() => setEditing({
@@ -279,7 +319,10 @@ export default function CreateUser() {
           cancelButtonProps={{ disabled: saving }} closable={!saving} mask={{ closable: !saving }} keyboard={!saving}>
           <Form name="edit-user" className="manage-user-form" layout="vertical" onFinish={(values) => saveUser(values, editing)} preserve={false} initialValues={{
             userName: editing.userName, email: editing.userMail, roleId: editing.roleId,
-            hostel_id: editing.hostel_id ?? undefined, studentRollNumbers: editing.studentRollNumbers
+            hostel_id: editing.hostel_id ?? undefined, studentRollNumbers: editing.studentRollNumbers,
+            oversightColleges: editing.oversight_scope?.colleges,
+            oversightCollege: editing.oversight_scope?.colleges?.[0],
+            oversightHostels: editing.oversight_scope?.hostelIds
           }}>
             <AccountFields roles={roles} hostels={hostels} account={editing} lockRole={isSelf(editing)} />
           </Form>

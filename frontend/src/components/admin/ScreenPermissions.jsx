@@ -122,7 +122,7 @@ export default function ScreenPermissions() {
         <Table rowKey="id" loading={loading} dataSource={rows} pagination={{ defaultPageSize: 15, showSizeChanger: true, pageSizeOptions: [15, 30, 60], showTotal: total => `${total} screen groups` }} scroll={{ x: 1450, y: 550 }}
           columns={[{ title: 'Screen', key: 'screen', width: 300, fixed: 'left', render: (_, s) => <span><strong>{s.label}</strong><small className="permission-user-count">{s.group}</small></span> }, ...roleColumns]}
           expandable={{ expandedRowKeys: expanded, onExpandedRowsChange: setExpanded, expandedRowRender: expandedRow }} />
-        <div className="permission-save-bar"><Typography.Text>{changes.length} role/screen changes · Revision {saved?.revision ?? '—'}</Typography.Text>
+        <div className="permission-save-bar"><Typography.Text role="status">{changes.length ? `${changes.length} unsaved role/screen changes` : 'All changes saved'} · Revision {saved?.revision ?? '—'}</Typography.Text>
           <Button disabled={!changes.length || saving} onClick={() => { setDraft(clone(saved.grants)); setReason(''); }}>Discard Changes</Button>
         </div>
       </Card> },

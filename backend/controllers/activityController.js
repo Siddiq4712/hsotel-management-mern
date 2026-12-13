@@ -15,8 +15,8 @@ export async function listActivities(req,res) {
     const where={};
     for(const field of ['workspace','actor_role','module','status','kind'])if(req.query[field])where[field]=String(req.query[field]);
     if(req.query.status==='reverted') {
-      delete where.status;where.id={[Op.in]:literal('(SELECT operation_id FROM tbl_ActivityReversal)')};
-    }else if(req.query.status==='completed')where.id={[Op.notIn]:literal('(SELECT operation_id FROM tbl_ActivityReversal)')};
+      delete where.status;where.id={[Op.in]:literal('(SELECT operation_id FROM tbl_activityreversal)')};
+    }else if(req.query.status==='completed')where.id={[Op.notIn]:literal('(SELECT operation_id FROM tbl_activityreversal)')};
     if(req.query.actor_id){where.actor_id=Number(req.query.actor_id);if(!Number.isInteger(where.actor_id)||where.actor_id<=0)throw new Error('Choose a valid staff account.');}
     if(req.query.search){const value=`%${String(req.query.search).slice(0,150)}%`;where[Op.or]=[{actor_name:{[Op.like]:value}},{path:{[Op.like]:value}},{search_text:{[Op.like]:value}}];}
     if(req.query.from || req.query.to) {

@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { normalizeRole } from '../../shared/roles.js';
+import { oversightCollegeMap, validateOversightAssignment } from '../services/oversightAssignments.js';
 import {
   FILL_STRATEGIES,
   DEPARTMENT_RULES,
@@ -44,7 +45,7 @@ const resolveRoleRecord = async ({ roleId, role }) => {
   const roleKey = normalizeRole(role);
 
   return Role.findOne({
-    where: sequelize.where(fn('LOWER', col('roleName')), roleKey)
+    where: sequelize.where(fn('LOWER', col('roleName')), roleKey === 'associate_warden' ? { [Op.in]: ['associate_warden', 'associate warden'] } : roleKey)
   });
 };
 
@@ -132,6 +133,7 @@ export const getHostels = async (req, res) => {
       order: [['createdAt', 'DESC'], ['id', 'DESC']],
     });
     const batches = await Session.findAll({ where: { is_active: true }, attributes: ['id', 'name', 'hostel_id', 'erp_batch_year', 'gender', 'college'] });
+    const eligible = await oversightCollegeMap(hostels.map(hostel => hostel.id), batches);
     const data = hostels.map(hostel => {
       const plain = hostel.toJSON();
       const rooms = plain.HostelRooms ?? [];
@@ -140,6 +142,7 @@ export const getHostels = async (req, res) => {
         ...plain,
         HostelRooms: rooms.map(({ tbl_RoomAllotments, ...room }) => room),
         batches: batches.filter(batch => batch.hostel_id === hostel.id),
+        oversightColleges: [...eligible.get(hostel.id)],
         studentFreeBeds,
         staffFreeBeds,
         unavailableRooms,
@@ -312,11 +315,13 @@ export const createUser = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Choose an active hostel.' });
     }
 
+    const oversight_scope = await validateOversightAssignment(roleNameLower, req.body.oversight_scope);
     const user = await User.create({
       userName: username,
       userMail: email,
       password: hashedPassword,
       roleId: roleData.roleId,
+      oversight_scope,
       hostel_id: isHostelRequired ? parseInt(hostel_id, 10) : null,
       resident_type: RESIDENT_TYPES.includes(roleNameLower) ? roleNameLower : 'student',
       status: 'Active'
@@ -350,6 +355,7 @@ export const createUser = async (req, res) => {
     });
   } catch (error) {
     console.error('User creation error:', error);
+    if (error.status === 400) return res.status(400).json({ success: false, message: error.message });
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };
@@ -475,10 +481,13 @@ export const updateUser = async (req, res) => {
       return res.status(409).json({ success: false, message: 'User with this username or email already exists' });
     }
 
+    const oversight_scope = await validateOversightAssignment(roleNameLower, req.body.oversight_scope ??
+      (currentRoleName === roleNameLower ? user.oversight_scope : null));
     const updateData = {
       userName: username,
       userMail: email || null,
       roleId: roleData.roleId,
+      oversight_scope,
       hostel_id: targetIsStudent ? user.hostel_id : (isHostelRequired ? parseInt(hostel_id, 10) : null)
     };
     if (!targetIsStudent && RESIDENT_TYPES.includes(roleNameLower)) {
@@ -544,6 +553,7 @@ export const updateUser = async (req, res) => {
     });
   } catch (error) {
     console.error('User update error:', error);
+    if (error.status === 400) return res.status(400).json({ success: false, message: error.message });
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };

@@ -112,41 +112,45 @@ export async function getStudentMonthlyAttendance(req, res) {
     const student = await User.findOne({ where: { userId: student_id, hostel_id }, attributes: ['userId'] });
     if (!student) throw errorWithStatus('Student not found in this hostel.', 404);
 
-    const today = dateOnly(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
-    const year = Number(today.slice(0, 4));
-    const month = Number(today.slice(5, 7));
-    const months = new Map(Array.from({ length: 12 }, (_, offset) => {
-      const period = new Date(Date.UTC(year, month - 12 + offset, 1)).toISOString().slice(0, 7);
-      return [period, { month: period, present: null, absent: null, onDuty: null, importedMessDays: null }];
-    }));
-    const range = { [Op.between]: [`${months.keys().next().value}-01`, today] };
-    const [attendance, gps] = await Promise.all([
-      Attendance.findAll({ where: { hostel_id, student_id, date: range },
-        attributes: ['student_id', 'date', 'status', 'is_monthly', 'totalManDays', 'reduction_request_id'], order: [['date', 'DESC'], ['id', 'DESC']] }),
-      GPSAttendance.findAll({ where: { hostel_id, user_id: student_id, attendance_date: range },
-        attributes: ['id', 'user_id', 'attendance_date', 'status'], order: [['marked_at', 'DESC'], ['id', 'DESC']] }),
-    ]);
-    const fields = { P: 'present', A: 'absent', OD: 'onDuty' };
-    const recordedDays = mergeRecordedAttendance(attendance.filter(row => !row.is_monthly), gps);
-    for (const day of recordedDays) {
-      const entry = months.get(day.date.slice(0, 7));
-      const field = fields[day.status];
-      if (!entry || !field) continue;
-      entry.present ??= 0;
-      entry.absent ??= 0;
-      entry.onDuty ??= 0;
-      entry[field]++;
-    }
-    for (const row of attendance) {
-      if (!row.is_monthly || row.totalManDays == null) continue;
-      const entry = months.get(row.date.slice(0, 7));
-      if (entry && entry.importedMessDays == null) entry.importedMessDays = Number(row.totalManDays);
-    }
-    const todayRecord = recordedDays.find(day => day.date === today);
-    res.json({ success: true, data: [...months.values()], todayAttendance: todayRecord?.status ?? null });
+    res.json({ success: true, ...await readStudentMonthlyAttendance(hostel_id, student_id) });
   } catch (error) {
     res.status(error.status || 500).json({ message: error.status ? error.message : 'Could not load monthly attendance.' });
   }
+}
+
+export async function readStudentMonthlyAttendance(hostel_id, student_id) {
+  const today = dateOnly(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const months = new Map(Array.from({ length: 12 }, (_, offset) => {
+    const period = new Date(Date.UTC(year, month - 12 + offset, 1)).toISOString().slice(0, 7);
+    return [period, { month: period, present: null, absent: null, onDuty: null, importedMessDays: null }];
+  }));
+  const range = { [Op.between]: [`${months.keys().next().value}-01`, today] };
+  const [attendance, gps] = await Promise.all([
+    Attendance.findAll({ where: { hostel_id, student_id, date: range },
+      attributes: ['student_id', 'date', 'status', 'is_monthly', 'totalManDays', 'reduction_request_id'], order: [['date', 'DESC'], ['id', 'DESC']] }),
+    GPSAttendance.findAll({ where: { hostel_id, user_id: student_id, attendance_date: range },
+      attributes: ['id', 'user_id', 'attendance_date', 'status'], order: [['marked_at', 'DESC'], ['id', 'DESC']] }),
+  ]);
+  const fields = { P: 'present', A: 'absent', OD: 'onDuty' };
+  const recordedDays = mergeRecordedAttendance(attendance.filter(row => !row.is_monthly), gps);
+  for (const day of recordedDays) {
+    const entry = months.get(day.date.slice(0, 7));
+    const field = fields[day.status];
+    if (!entry || !field) continue;
+    entry.present ??= 0;
+    entry.absent ??= 0;
+    entry.onDuty ??= 0;
+    entry[field]++;
+  }
+  for (const row of attendance) {
+    if (!row.is_monthly || row.totalManDays == null) continue;
+    const entry = months.get(row.date.slice(0, 7));
+    if (entry && entry.importedMessDays == null) entry.importedMessDays = Number(row.totalManDays);
+  }
+  const todayRecord = recordedDays.find(day => day.date === today);
+  return { data: [...months.values()], todayAttendance: todayRecord?.status ?? null };
 }
 
 export async function getAttendance(req, res) {

@@ -41,10 +41,11 @@ export function usePermissions() {
 export function ScreenPermission({ screen, children }) {
   const { can, ready, error, refresh } = usePermissions();
   if (error) return <Result status="warning" title="Unable to verify access" subTitle={error} extra={<Button onClick={refresh}>Retry</Button>} />;
-  if (!ready) return <Spin tip="Loading permissions"><div style={{ minHeight: 200 }} /></Spin>;
+  if (!ready) return <Spin description="Loading permissions"><div style={{ minHeight: 200 }} /></Spin>;
   if (!screen || !can(screen)) return <Result status="403" title="Screen unavailable" subTitle="Your role does not have access to this screen. Choose an available page from the navigation." />;
   const actions = screenById[screen]?.actions || [];
-  const readonly = actions.length > 1 && !actions.some(action => action !== 'view' && action !== 'export' && can(screen, action));
+  const writes = actions.filter(action => action !== 'view' && action !== 'export');
+  const readonly = writes.length > 0 && !writes.some(action => can(screen, action));
   return <ScreenPermissionContext.Provider value={screen}>
     {readonly && <Alert type="info" showIcon title="View-only access" description="Changes are disabled for your role. You can still browse permitted information." style={{ margin: 16 }} />}
     {children}
