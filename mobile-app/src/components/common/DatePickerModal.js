@@ -1,6 +1,7 @@
+import TouchableOpacity from './Touchable';
 import { Text } from "./ReferenceDesign";
 import React, { useState } from 'react';
-import { View, TouchableOpacity, Modal } from 'react-native';
+import { View, Modal } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
 const DatePickerModal = ({ visible, onSelect, onCancel, value }) => {

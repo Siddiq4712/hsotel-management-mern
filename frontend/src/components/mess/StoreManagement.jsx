@@ -1,6 +1,6 @@
 import { PermissionButton as AntButton, PermissionPopconfirm as AntPopconfirm } from '../common/PermissionControls';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { message } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { ConfigProvider as AntConfig, Table as AntTable, Modal as AntModal, Form as AntForm, Input as AntInput, Switch as AntSwitch, Tag as AntTag, Space as AntSpace } from 'antd';
 import { Store, Plus, Phone, ChevronRight, Info } from 'lucide-react';
 import { MessPageHeader } from './MessPageDesign';

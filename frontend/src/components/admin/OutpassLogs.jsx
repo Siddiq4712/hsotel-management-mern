@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import { 
   Card, Table, Tag, Input, Select, Button, Space, Typography, 
-  Switch, message, ConfigProvider, Row, Col, Statistic, Tooltip
+  Switch, ConfigProvider, Row, Col, Statistic, Tooltip
 } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { 
   Search, Shield, CheckCircle, XCircle, Clock, AlertTriangle, 
   ExternalLink, Settings, ListFilter, Users, RefreshCw

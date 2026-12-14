@@ -1,3 +1,4 @@
+import { message } from '../common/workspaceFeedback';
 import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { Empty, Spin, Table, Tag } from "antd";
 import moment from "moment";
@@ -144,11 +145,11 @@ const ViewRooms = () => {
     try {
       const payload = { room_id: roomId, is_change_request: hasActiveAllotment };
       const res = await studentAPI.requestRoom(payload);
-      alert(res.data.message || "Request Submitted!");
+      message.success(res.data.message || "Request Submitted!");
       await loadData();
       setSelectedRoom(null);
     } catch (err) {
-      alert(err.response?.data?.message || "Booking failed.");
+      message.error(err.response?.data?.message || "Booking failed.");
     } finally { setRequestingRoomId(null); }
   };
 

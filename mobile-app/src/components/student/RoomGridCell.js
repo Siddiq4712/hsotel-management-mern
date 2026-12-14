@@ -1,7 +1,9 @@
+import TouchableOpacity from '../common/Touchable';
+import { AppAlert as Alert } from '../../utils/appAlert';
 import { Text } from "../common/ReferenceDesign";
 import colors from '../../theme/colors';
 import React from 'react';
-import { View, TouchableOpacity, Alert } from 'react-native';
+import { View } from 'react-native';
 import { CheckCircle, XCircle, Home, Users } from 'lucide-react-native';
 
 const RequestStatusBadge = ({ status }) => {

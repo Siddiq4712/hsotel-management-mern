@@ -3,7 +3,8 @@ import RequestActions, { requestActionsColumnWidth } from '../common/RequestActi
 import RequestReviewDialog from '../common/RequestReviewDialog';
 import { Check, RefreshCw } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Empty, Input, Select, Skeleton, Space, Table, Tag } from 'antd';
+import { Button, Checkbox, Empty, Input, Select, Skeleton, Space, Table, Tag } from 'antd';
+import Alert from '../common/WorkspaceAlert';
 import { useSearchParams } from 'react-router-dom';
 import moment from 'moment';
 import { wardenAPI } from '../../services/api';

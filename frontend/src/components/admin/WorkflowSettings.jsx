@@ -1,3 +1,4 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   App,
@@ -22,7 +23,7 @@ import moment from 'moment';
 import { CalendarDays, Clock, DoorOpen, FileCheck, History, Receipt, RefreshCw, Save, ShieldCheck, Utensils } from 'lucide-react';
 import { adminAPI, workflowAPI } from '../../services/api';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
-import WorkspaceAlert from '../common/WorkspaceAlert';
+import WorkflowNotice from '../workflow/WorkflowNotice';
 import {
   DEFAULT_WORKFLOW_SETTINGS,
   LEAVE_TYPES,
@@ -79,7 +80,7 @@ function SettingSwitchRow({ title, description, checked, onChange }) {
 }
 
 export default function WorkflowSettings() {
-  const { message, modal } = App.useApp();
+  const { modal, notification } = useWorkspaceFeedback();
   const [hostels, setHostels] = useState([]);
   const [selectedHostelId, setSelectedHostelId] = useState(null);
   const [loadedHostelId, setLoadedHostelId] = useState(null);
@@ -180,7 +181,7 @@ export default function WorkflowSettings() {
       setConfig(next);
       setSavedConfig(next);
       setRevision(Number(saved?.revision || revision + 1));
-      message.success(res.data?.message || 'Workflow settings saved.');
+      notification.success({ title: res.data?.message || 'Workflow settings saved.' });
       try {
         const historyRes = await workflowAPI.getHostelSettingsHistory(hostelId);
         if (sequence === loadSequence.current) setHistory(historyRes.data?.data || []);
@@ -191,7 +192,7 @@ export default function WorkflowSettings() {
       if (sequence !== loadSequence.current) return;
       const msg = err.response?.data?.message || err.message || 'Could not save workflow settings.';
       setError(msg);
-      message.error(msg);
+
     } finally {
       savingRef.current = false;
       if (sequence === loadSequence.current) setSaving(false);
@@ -249,7 +250,7 @@ export default function WorkflowSettings() {
         </Space>
       </WorkspacePageHeader>
 
-      {error && <div className="mb-4"><WorkspaceAlert type="error" showIcon title={error} /></div>}
+      {error && <div className="mb-4"><WorkflowNotice type="error" title={error} /></div>}
 
       <Spin spinning={loadingSettings || loadingHostels}>
         <div hidden={!ready}>

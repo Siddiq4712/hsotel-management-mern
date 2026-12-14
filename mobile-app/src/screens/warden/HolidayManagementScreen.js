@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import MoreSectionNav from '../../components/common/MoreSectionNav';
@@ -7,7 +8,7 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Modal } from 'react-native';
+import { View, FlatList, Modal } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 
 import { Picker } from '../../components/common/Picker';

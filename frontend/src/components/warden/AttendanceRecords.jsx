@@ -1,7 +1,8 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import { MonthStringSelector } from '../common/MonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Card, Input, Select, Space, Table, Tag, Typography } from 'antd';
+import { Card, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import SelectionOptions from '../common/SelectionOptions';
@@ -19,7 +20,7 @@ const attendanceOptions = [
 ];
 
 export default function AttendanceRecords() {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [date, setDate] = useState(() => initialBillingDate().format('YYYY-MM-DD'));
   const [view, setView] = useState(() => new URLSearchParams(window.location.search).get('view') === 'monthly' ? 'monthly' : 'daily');
   const [students, setStudents] = useState([]), [rows, setRows] = useState([]), [legacy, setLegacy] = useState([]);
@@ -90,8 +91,8 @@ export default function AttendanceRecords() {
       description={hostelName ? `Record daily attendance for ${hostelName}.` : 'Record daily hostel attendance.'} />
     <div className="warden-page-stack">
     <ScopeAnchor />
-    {needsHostel && <Alert type="info" showIcon title="Choose a hostel above to mark attendance. You can still browse all attendance records." />}
-    <Alert type="info" showIcon closable title="Attendance records presence; it does not grant reduction"
+    {needsHostel && <Alert persistent type="info" showIcon title="Choose a hostel above to mark attendance. You can still browse all attendance records." />}
+    <Alert persistent type="info" showIcon closable title="Attendance records presence; it does not grant reduction"
       description="Absent or OD entries alone do not reduce food charges. Approved reduction requests mark their dates automatically. To correct an approval-linked entry, use Mess Reductions." />
     {loadError && <Alert type="error" showIcon message="Unable to load attendance" description={loadError} />}
     <section className="workspace-data-panel warden-table-panel" aria-label="Attendance roster">
@@ -122,7 +123,7 @@ export default function AttendanceRecords() {
       <Table key={`${view}:${date}:${search}`} rowKey="key" columns={columns} dataSource={source} loading={loading} scroll={{x:800}}
         pagination={wardenListPagination(view === 'daily' ? 5 : 10, view === 'daily' ? 'students' : 'student-days')} />
     </section>
-    {view==='monthly'&&legacy.length>0&&<Card title="Legacy monthly totals"><Alert type="warning" message="These imported totals do not identify individual attendance dates and do not grant reductions." />
+    {view==='monthly'&&legacy.length>0&&<Card title="Legacy monthly totals"><Alert persistent type="warning" message="These imported totals do not identify individual attendance dates and do not grant reductions." />
       <Table key={date.slice(0, 7)} rowKey="id" dataSource={legacy} scroll={{x:480}} pagination={wardenListPagination(10, 'students')} columns={[{title:'Student',key:'student',render:(_,r)=>r.Student?.userName || r.student_id},{title:'Recorded legacy total',dataIndex:'totalManDays',key:'days'}]} />
     </Card>}
     </div>

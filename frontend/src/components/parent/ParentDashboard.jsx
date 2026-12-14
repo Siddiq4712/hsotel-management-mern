@@ -2,9 +2,10 @@ import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Skeleton, Card, Avatar, Typography, Select, List, Table,
-  Tag, Progress, Badge, Tabs, Button, Input, Form, message,
+  Tag, Progress, Badge, Tabs, Button, Input, Form,
   Space, Popconfirm
 } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import {
   User, Building, CalendarCheck, DoorOpen, ChevronRight, IndianRupee,

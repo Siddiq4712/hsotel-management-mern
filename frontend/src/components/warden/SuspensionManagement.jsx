@@ -1,3 +1,4 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
@@ -6,7 +7,7 @@ import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import WorkspaceAlert from '../common/WorkspaceAlert';
 import { useWardenHostelName, wardenListPagination } from './WardenWorkspace';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Table, Tag, Input, Select, Typography, Row, Col, Space, Modal, Divider, Descriptions, ConfigProvider, Form, App as AntdApp } from 'antd';
+import { Table, Tag, Input, Select, Typography, Row, Col, Space, Modal, Divider, Descriptions, ConfigProvider, Form } from 'antd';
 import { 
   Plus, User, CheckCircle2, AlertCircle, XCircle, Search, RefreshCw, ShieldCheck
 } from 'lucide-react';
@@ -19,7 +20,7 @@ const { TextArea } = Input;
 // --- 1. Specialized Stat Cards Skeleton ---
 const SuspensionManagement = () => {
   const hostelName = useWardenHostelName();
-  const { message } = AntdApp.useApp();
+  const { message } = useWorkspaceFeedback();
   const [form] = Form.useForm();
   const [suspensions, setSuspensions] = useState([]);
   const [students, setStudents] = useState([]);

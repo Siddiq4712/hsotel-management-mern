@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { InputNumber, Select, Space, Table, Typography, message } from 'antd';
+import { InputNumber, Select, Space, Table, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Link } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
 import { messAPI } from '../../services/api';
@@ -148,7 +149,7 @@ export default function MonthlyConsumptionEntry({ active, revision, onBusyChange
       {status.data?.label && <Typography.Text strong>{status.data.label}</Typography.Text>}
     </WorkspaceToolbar>
     <Space vertical size="middle" style={{ display: 'flex' }}>
-      {needsHostel && <Alert type="info" title="Choose a hostel to check this month." />}
+      {needsHostel && <Alert persistent type="info" title="Choose a hostel to check this month." />}
       {status.loading && <Alert type="info" title="Checking the selected month…" />}
       {(status.error || catalogError || error) && <Alert type="error" showIcon title={error || status.error || catalogError}
         action={<Button onClick={() => { setCatalogError(''); setError(''); setRetry(value => value + 1); }}>Refresh</Button>} />}

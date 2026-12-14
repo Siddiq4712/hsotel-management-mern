@@ -2,10 +2,11 @@ import { cornerRadius } from '../../theme/cornerRadius';
 import { PermissionNativeButton } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Card, Table, Button, Tag, Space, message, Modal,
+  Card, Table, Button, Tag, Space, Modal,
   Form, Input, Select, InputNumber, Typography, Tabs,
   Drawer, Divider, List, ConfigProvider, theme, DatePicker
 } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Row, Col, Empty } from "antd";
 import dayjs from 'dayjs';
 import {

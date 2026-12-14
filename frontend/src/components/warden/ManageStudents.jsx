@@ -5,8 +5,9 @@ import { useWardenHostelName, wardenListPagination } from './WardenWorkspace';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { 
   Table, Input, Button, Tag, Space, Typography,
-  Modal, Empty, ConfigProvider, Checkbox, Descriptions, Select, Tabs, message
+  Modal, Empty, ConfigProvider, Checkbox, Descriptions, Select, Tabs
 } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import { 
   Search, RefreshCw, UserCircle, ArrowRightLeft, Download, Database
@@ -583,9 +584,9 @@ const ManageStudents = () => {
               />
             )}
 
-            {academicsLoading && <Alert type="info" showIcon closable={false} title="Fetching students from IMS…" />}
+            {academicsLoading && <Alert persistent type="info" showIcon closable={false} title="Fetching students from IMS…" />}
             {academicsFetchedAt && !academicsStudents.length && (
-              <Alert type="info" showIcon closable={false} title="No IMS students to show." />
+              <Alert persistent type="info" showIcon closable={false} title="No IMS students to show." />
             )}
             {allUnchanged && (
               <Alert type="success" showIcon title="All fetched students are up to date."

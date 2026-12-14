@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Checkbox, Input, Modal, Select, Table, Tabs, Tag, Typography, message } from 'antd';
+import { Button, Card, Checkbox, Input, Modal, Select, Table, Tabs, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { RefreshCw, Search, Shield } from 'lucide-react';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
@@ -96,7 +97,7 @@ export default function ScreenPermissions() {
   return <section className="module-page permission-page" aria-labelledby="screen-permissions-title">
     <WorkspacePageHeader id="screen-permissions-title" title="Screen Permissions" icon={Shield}
       description="Set access for each role. Changes affect current and future accounts in that role." />
-    <Alert type="info" showIcon title="Roles across columns · screens down rows" description="Expand a row to set individual actions. Hostel assignments and personal-record restrictions still apply. Shared screen tabs are grouped because they use the same records. Existing workflow rules may further restrict actions." />
+    <Alert persistent type="info" showIcon title="Roles across columns · screens down rows" description="Expand a row to set individual actions. Hostel assignments and personal-record restrictions still apply. Shared screen tabs are grouped because they use the same records. Existing workflow rules may further restrict actions." />
     {error && <Alert type="error" showIcon title={error} action={<Button disabled={saving} onClick={load}>Reload settings</Button>} />}
     <Tabs onChange={key => { if (key === 'history') loadHistory(historyPage); }} items={[
       { key: 'permissions', label: 'Role permissions', children: <Card>

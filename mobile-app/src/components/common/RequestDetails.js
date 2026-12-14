@@ -1,3 +1,4 @@
+import { statusTone } from '../../theme/status';
 import { Text } from "./ReferenceDesign";
 import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
@@ -21,10 +22,8 @@ export default function RequestDetails({ title, reference, status, statusLabel, 
   reviewLabel = 'Approved by', submittedAt, reviewedAt, fromDate, toDate, includeTime = false,
   duration, reason, reasonLabel = 'Reason', fields = [], children, compact = false, studentMeta, detailLayout = false, kind = 'Request' }) {
   const [expanded, setExpanded] = useState(false);
-  const tone = /reject|urgent|late_return|expired/.test(status) ? 'danger'
-    : /approv|completed|resolved/.test(status) ? 'success'
-    : /in_progress|outside|confirmed|preparing/.test(status) ? 'primary'
-    : /cancel|closed/.test(status) ? 'mutedText' : 'warning';
+  const rawTone = statusTone('request',status);
+  const tone = rawTone === 'neutral' ? 'mutedText' : rawTone;
   const surface = tone === 'mutedText' ? colors.offlineSoft : colors[`${tone}Soft`];
   if (compact && !expanded) return <Card style={styles.card}>
     <View style={styles.headingRow}><Text style={styles.label}>{reference ? '#' + reference : 'Request'}</Text>

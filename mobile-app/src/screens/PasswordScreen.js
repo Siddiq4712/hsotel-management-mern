@@ -1,3 +1,4 @@
+import InlineNotice from '../components/common/InlineNotice';
 import React, { useState } from 'react';
 import { View, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { Text } from '../components/common/ReferenceDesign';
@@ -60,8 +61,8 @@ export default function PasswordScreen({ navigation, route }) {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.info}><ShieldCheck size={21} color={colors.primary} /><Text style={styles.infoText}>{changing ? 'Enter your current password, then create a new password you have not used for this account before.' : 'Verify your registered email with an OTP to reset your password.'}</Text></View>
-        {notice ? <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {notice ? <InlineNotice message={notice} onDismiss={() => setNotice('')} /> : null}
+        {error ? <InlineNotice message={error} type="error" onDismiss={() => setError('')} /> : null}
         {step === 'email' && field('email', 'Registered email', 'Enter your registered email')}
         {step === 'otp' && <><Text style={styles.hint}>Enter the code sent to {form.email}. Check your spam folder too.</Text>{field('otp', 'Email OTP', '6-digit code')}</>}
         {step === 'password' && <>
@@ -93,5 +94,4 @@ const styles = StyleSheet.create({
   hint: { fontSize: 12, color: colors.mutedText, lineHeight: 18 },
   divider: { color: colors.mutedText, fontSize: 10, textAlign: 'center', letterSpacing: 1.4, paddingVertical: 6 },
   checks: { backgroundColor: colors.surface, borderRadius: 14, padding: 14, gap: 10 }, check: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  error: { color: colors.danger, fontSize: 14 }, notice: { color: colors.primaryDark, fontSize: 14, lineHeight: 21 },
 });

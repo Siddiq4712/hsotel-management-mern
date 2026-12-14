@@ -4,7 +4,8 @@ import StudentRequestPage from './StudentRequestPage';
 import StudentFoodOrderDetails from './StudentFoodOrderDetails';
 import { RequestPanel, requestPagination } from '../common/RequestQueue';
 import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Table, Space, Tag, Typography, Modal, message, ConfigProvider, Skeleton, Divider, Empty, Tooltip } from 'antd';
+import { Card, Table, Space, Tag, Typography, Modal, ConfigProvider, Skeleton, Divider, Empty, Tooltip } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { 
   Eye, XCircle, Search, RefreshCw, ClipboardList, 
   History, ShoppingBag, Clock, CheckCircle2, Truck, 

@@ -1,6 +1,7 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import { Card, Table, Space, Input, Select, Form, Modal, message, Tag } from 'antd';
+import { Card, Table, Space, Input, Select, Form, Modal, Tag } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
 import api from '../../services/api';
 

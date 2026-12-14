@@ -9,10 +9,10 @@ import {
   Form,
   Input,
   Select,
-  message,
   Tooltip,
   Tag
 } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import axios from 'axios';
 
 const { Title } = Typography;

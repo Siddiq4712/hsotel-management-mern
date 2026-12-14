@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Divider, Form, Input, InputNumber, Modal, Select, Spin, Switch, message } from 'antd';
+import { Divider, Form, Input, InputNumber, Modal, Select, Spin, Switch } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import { adminAPI } from '../../services/api';
 import {
   BATCH_RULE_OPTIONS,

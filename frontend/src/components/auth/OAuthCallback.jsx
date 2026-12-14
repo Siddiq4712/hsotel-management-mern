@@ -1,10 +1,12 @@
 import { cornerRadius } from '../../theme/cornerRadius';
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Spin, message, Avatar } from 'antd';
+import { Spin, Avatar } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { UserOutlined, GoogleOutlined } from '@ant-design/icons';
 import { normalizeRole } from '../../../../shared/roles.js';
 import { ROLE_LABELS } from '../../../../shared/permissions.js';
+import { signInRequestMessage } from '../../../../shared/signInMessages.js';
 import { useAuth } from '../../context/AuthContext';
 import { authAPI } from '../../services/api';
 
@@ -54,8 +56,8 @@ const OAuthCallback = () => {
         completeLogin(data.token, user);
         message.success({ key: 'google-sign-in-welcome', content: 'Welcome back, ' + (user.first_name || user.username) + '!' });
         navigate('/dashboard', { replace: true });
-      }).catch(() => {
-        if (current) failLogin('Google sign-in expired. Start sign-in again.');
+      }).catch(error => {
+        if (current) failLogin(signInRequestMessage(error, 'Unable to finish Google sign-in. Try again.'));
       });
     }
     return () => {

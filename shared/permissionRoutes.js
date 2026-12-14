@@ -19,6 +19,22 @@ export function apiPermission(url, method = 'GET', role = '') {
   const read = ['GET', 'HEAD'].includes(method.toUpperCase());
   let action = read ? 'view' : ({ POST: 'create', PUT: 'edit', PATCH: 'edit', DELETE: 'delete' })[method.toUpperCase()];
   if (!action) return null;
+  if (area === 'exit-movement') {
+    if (role === 'warden') return request('outpass-approvals', resource === 'verify' ? 'approve' : 'view');
+    if (role === 'security') return request('gate-scan', resource === 'verify' ? 'create' : 'view');
+    return { any: [] };
+  }
+  if (area === 'exit-notices') {
+    if (['scope','preview','sent'].includes(resource) || !resource && method==='POST')
+      return request('exit-approvals', ['preview',''].includes(resource)?'approve':'view');
+    if (['associate_warden','principal'].includes(role)) return request('oversight-hostel','view');
+    return request('notifications',read?'view':'edit');
+  }
+  if (area === 'exit-approvals') {
+    if (role === 'parent') return request('parent-portal', read ? 'view' : 'edit');
+    if (role === 'tutor') return request('tutor-portal', read ? 'view' : 'approve');
+    return request('exit-approvals', read ? 'view' : 'approve');
+  }
   if (area === 'oversight') {
     if (!read) return { any: [] };
     const screens = { academics: 'oversight-academics', hostel: 'oversight-hostel', mess: 'oversight-mess', students: 'oversight-students' };
@@ -69,12 +85,13 @@ export function apiPermission(url, method = 'GET', role = '') {
     return request('tutor-portal', read ? 'view' : 'approve');
   }
   if (area === 'workflow-settings') {
+    if (resource === 'exit-policy') return request('workflow-settings', read ? 'view' : 'edit');
     return { any: ['dashboard', 'my-outpass', 'my-leaves', 'my-reductions', 'outpass-approvals', 'leave-approvals', 'warden-reductions', 'parent-portal', 'tutor-portal', 'workflow-settings'].map(screen => ({ screen, action: 'view' })) };
   }
   if (area === 'student') {
     if (resource === 'dashboard-stats' || resource === 'chart-data') return request('dashboard', 'view');
     const screens = { profile: 'my-profile', roommates: 'my-rooms', 'daily-mess-charges': 'my-fees', 'mess-bills': 'my-fees',
-      'leave-requests': 'my-leaves', complaints: 'my-complaints', transactions: 'my-transactions', attendance: 'gps-attendance',
+      'exit-requests': 'my-exit-requests', 'leave-requests': 'my-leaves', complaints: 'my-complaints', transactions: 'my-transactions', attendance: 'gps-attendance',
       facilities: 'my-facilities', 'facility-usage': 'my-facilities', tokens: 'my-fees', 'special-food-items': 'my-food',
       'special-food-item-categories': 'my-food', 'food-orders': 'my-food', 'hostel-layout': 'my-rooms', rooms: 'my-rooms',
       'room-types': 'my-rooms', 'room-requests': 'my-rooms', 'day-reduction-requests': 'my-reductions', rebates: 'my-rebates' };
@@ -113,7 +130,7 @@ export function apiPermission(url, method = 'GET', role = '') {
       if (entry === 'monthly') return request('consumption', 'view');
       return { any: ['consumption', 'weekly-menu'].map(screen => ({ screen, action: 'view' })) };
     }
-    if (['dashboard-stats', 'chart-data', 'daily-rate'].includes(resource) && read) return request('dashboard', 'view');
+    if (['dashboard-stats', 'chart-data', 'daily-rate', 'exit-strength'].includes(resource) && read) return request('dashboard', 'view');
     if (resource === 'students' && parts.includes('bed-fees')) return request('mess-fees', action);
     if (resource === 'sessions' || resource === 'students') return { any: ['mess-fees', 'staff-food-consumption', 'food-orders'].map(screen => ({ screen, action: 'view' })) };
     const screens = { menus: 'menu-templates', 'menu-schedule': 'menu-schedule', items: 'inventory', 'item-categories': 'inventory',

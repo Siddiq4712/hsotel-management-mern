@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Collapse, Empty, Segmented, Skeleton, Space, Table, Tag } from 'antd';
+import { Button, Collapse, Empty, Segmented, Skeleton, Space, Table, Tag } from 'antd';
+import Alert from './WorkspaceAlert';
 import { availabilityOptions, categoryOptions } from '../../utils/roomDirectory';
 import RoomAvailabilityModal, { formatRoomAvailabilityDate, RoomStatusBadges } from './RoomAvailabilityModal';
 

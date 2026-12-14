@@ -1,4 +1,5 @@
-import { withScreenPermission } from '../../auth/PermissionContext';
+import { statusTone } from '../../theme/status';
+import { usePermissions, withScreenPermission } from '../../auth/PermissionContext';
 import Screen from '../../components/common/Screen';
 import ReferenceHeader from '../../components/common/ReferenceHeader';
 import { SectionTitle, Text, ui } from '../../components/common/ReferenceDesign';
@@ -10,18 +11,16 @@ import React, { useState, useCallback, useRef } from 'react';
 import { View, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import { getDashboardResource } from '../../api/api';
-import { ScanLine, LogOut, KeyRound, Users, ClockAlert, ArrowUpRight, ArrowDownLeft, ClipboardList, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { ScanLine, Users, ClockAlert, ArrowUpRight, ArrowDownLeft, ClipboardList, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useAuth } from '../../hooks/useAuth';
 import moment from 'moment';
 
 // Plain-language labels for outpass states shown in the scan log.
-const SCAN_STATUS = {
-  outside: { label: 'Exited', color: colors.warning, bg: colors.warningSoft },
-  completed: { label: 'Returned', color: colors.success, bg: colors.successSoft },
-  late_return: { label: 'Late return', color: colors.danger, bg: colors.dangerSoft },
-};
-const scanStatus = status => SCAN_STATUS[status]
-  || { label: String(status || 'Unknown').replaceAll('_', ' '), color: colors.mutedText, bg: colors.surface };
+function scanStatus(status) {
+  const tone=statusTone('gate',status);
+  const label=({outside:'Exited',completed:'Returned',late_return:'Late return'})[status]||String(status||'Unknown').replaceAll('_',' ');
+  return {label,color:colors[tone]||colors.mutedText,bg:colors[tone+'Soft']||colors.surface};
+}
 
 const VIEWS = [
   { key: 'outside', icon: Users, label: 'Students outside', title: 'Students outside', empty: 'No students are outside right now.' },
@@ -118,9 +117,9 @@ const ActivityRow = React.memo(function ActivityRow({ item, view, recordKey, exp
   const late = item.status === 'late_return' || (item.return_time && item.to_date && moment(item.return_time).isAfter(item.to_date));
   const returning = view === 'returns';
   let status = scanStatus(item.status);
-  if (!scan && overdue) status = { ...SCAN_STATUS.late_return, label: `${fmtSpan(item.to_date)} overdue` };
-  else if (returning && late) status = SCAN_STATUS.late_return;
-  else if (!scan && item.status === 'outside') status = { ...SCAN_STATUS.outside, label: 'Outside' };
+  if (!scan && overdue) status = { ...scanStatus('late_return'), label: `${fmtSpan(item.to_date)} overdue` };
+  else if (returning && late) status = scanStatus('late_return');
+  else if (!scan && item.status === 'outside') status = { ...scanStatus('outside'), label: 'Outside' };
 
   return <ExpandableRecord item={item} status={status} expanded={expanded} overdue={overdue} scan={scan} onPress={() => onToggle(recordKey)} />;
 });
@@ -136,8 +135,8 @@ function ListFeedback({ loading, error, empty }) {
 }
 
 const SecurityDashboardScreen = ({ navigation, route }) => {
+  const {can}=usePermissions();
   const activity = route?.params?.section === 'activity';
-  const { logout } = useAuth();
   const loadingRef = useRef(false);
   const loaded = useRef(false);
   const scanSource = useRef(null);
@@ -196,7 +195,7 @@ const SecurityDashboardScreen = ({ navigation, route }) => {
     }, [fetchData])
   );
 
-  const openScanner = manual => navigation.navigate('Scan', { screen: 'QRScanner', params: { manual }, pop: true });
+  const openScanner = () => navigation.navigate('Scan', { screen: 'ExitVerification', pop: true });
   const selectedView = VIEWS.find(option => option.key === view);
   const selectedList = lists[view];
   const showRecords = !loading && !loadError;
@@ -211,8 +210,17 @@ const SecurityDashboardScreen = ({ navigation, route }) => {
   };
 
   return <Screen>
-    <ReferenceHeader title={activity ? 'Gate activity' : 'Security console'} notifications={false} actions={<Button variant="ghost" onPress={logout} accessibilityLabel="Log out"><LogOut size={20} color={colors.mutedText} /></Button>} />
+    <ReferenceHeader title={activity ? 'Gate activity' : 'Security console'} notifications={false} />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.content}>
+      {!activity&&<>
+      {can('gate-scan')&&<Button onPress={openScanner}>
+        <ScanLine size={22} color={colors.buttonText}/> Verify exit request
+      </Button>}
+      {can('gate-scan','create')&&<Button variant="secondary"
+        onPress={()=>navigation.navigate('Scan',{screen:'QRScanner',params:{manual:false},initial:false})}>
+        Verify an earlier pass
+      </Button>}
+      <SectionTitle title="Right now"/>
       {/* Each count is a tab: tap it to list the students behind the number. */}
       <View style={styles.stats} accessibilityRole="tablist">
         {VIEWS.map(({ key, label, icon: Icon }) => {
@@ -238,16 +246,7 @@ const SecurityDashboardScreen = ({ navigation, route }) => {
         })}
       </View>
 
-      {!activity && <View style={styles.actions}>
-        <Button onPress={() => openScanner(false)} style={styles.scanButton} accessibilityLabel="Scan gate pass QR">
-          <ScanLine size={22} color={colors.buttonText} />
-          <Text style={styles.scanLabel}>Scan gate pass</Text>
-        </Button>
-        <Button variant="secondary" onPress={() => openScanner(true)} style={styles.tokenButton}>
-          <KeyRound size={18} color={colors.primary} />
-          <Text style={styles.tokenLabel}>Enter token manually</Text>
-        </Button>
-      </View>}
+
 
       <Card style={styles.log}>
         <View style={styles.logHeader}>
@@ -260,6 +259,8 @@ const SecurityDashboardScreen = ({ navigation, route }) => {
         </View>
       </Card>
 
+      </>}
+      {activity&&can('gate-scan')&&<Button variant="secondary" onPress={()=>navigation.navigate('MovementQueue')}>Movement queue</Button>}
       {activity && <Card style={styles.log}>
         <View style={styles.logHeader}>
           <SectionTitle title="Recent scans" action="Refresh" onPress={() => fetchData(true)} />

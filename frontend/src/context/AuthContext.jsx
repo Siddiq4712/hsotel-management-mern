@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useState, useEffect } fr
 import { authAPI } from '../services/api';
 import { registerWebPushToken, unregisterWebPushToken } from '../services/fcm';
 import { normalizeRole } from '../../../shared/roles.js';
+import { signInRequestMessage } from '../../../shared/signInMessages.js';
 
 const AuthContext = createContext();
 const normalizeUser = (rawUser) => {
@@ -61,7 +62,7 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       return {
         success: false,
-        message: error.response?.data?.message || 'Login failed'
+        message: signInRequestMessage(error)
       };
     }
   };

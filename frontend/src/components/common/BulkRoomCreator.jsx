@@ -1,6 +1,8 @@
 import { PermissionButton as Button } from './PermissionControls';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Tag, message } from 'antd';
+import { Col, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Tag } from 'antd';
+import Alert from './WorkspaceAlert';
+import { message } from './workspaceFeedback';
 import { adminAPI, wardenAPI } from '../../services/api';
 import { ChevronLeft, ChevronRight, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { availabilityOptions, categoryOptions, filterRooms, occupancyOptions, roomHasOccupants } from '../../utils/roomDirectory';

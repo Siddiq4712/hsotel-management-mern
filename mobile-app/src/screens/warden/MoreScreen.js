@@ -1,6 +1,7 @@
+import useConfirmSignOut from '../../hooks/useConfirmSignOut';
 import { usePermissions, mobileRouteScreens } from '../../auth/PermissionContext';
 import { PageIntro, ServiceLink } from '../../components/common/ReferenceDesign';
-import { Wallet, MessageSquare, Building2, Users, CalendarDays, DoorOpen, AlertTriangle, Settings, LogOut, KeyRound } from 'lucide-react-native';
+import { UserPlus, ClipboardList, PlusSquare, LayoutGrid, Wallet, MessageSquare, Building2, Users, CalendarDays, DoorOpen, AlertTriangle, Settings, LogOut, KeyRound } from 'lucide-react-native';
 import { Text } from "../../components/common/ReferenceDesign";
 import React, { useState } from 'react';
 import { Platform, ScrollView, StyleSheet } from 'react-native';
@@ -26,27 +27,33 @@ import ComplaintManagementScreen from './ComplaintManagementScreen';
 import MobileAccessScreen from './MobileAccessScreen';
 
 const Stack = createNativeStackNavigator();
-const sectionIcons = { Bills: Wallet, Complaints: MessageSquare, Students: Users, EnrollStudent: Users, Rooms: DoorOpen, RoomRequests: DoorOpen, Holidays: CalendarDays, Suspensions: AlertTriangle, CreateRoom: Building2, ViewLayout: Building2 };
+const sectionIcons = { Bills: Wallet, Complaints: MessageSquare, Students: Users, EnrollStudent: UserPlus, Rooms: DoorOpen, RoomRequests: ClipboardList, Holidays: CalendarDays, Suspensions: AlertTriangle, CreateRoom: PlusSquare, ViewLayout: LayoutGrid };
 function MoreHome({ navigation }) {
+  const confirmSignOut = useConfirmSignOut();
   const { can } = usePermissions();
-  const { logout } = useAuth();
+
   const [search, setSearch] = useState('');
   const matching = moreSections.filter(([name]) => (mobileRouteScreens('warden', name) || []).some(id => can(id))).filter(([, label, description]) => `${label} ${description}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <Screen><Header /><ScrollView contentContainerStyle={styles.content}>
     <PageIntro title="All sections" />
+    <Input accessibilityLabel="Search management sections" placeholder="Search sections" value={search} onChangeText={setSearch} style={styles.search} />
+    {Object.entries({People:['Students','EnrollStudent','Suspensions'], Rooms:['Rooms','RoomRequests','CreateRoom','ViewLayout'], Finance:['Bills'], Calendar:['Holidays'], Requests:['Complaints']}).map(([title,names]) => {
+      const rows = matching.filter(([name]) => names.includes(name));
+      return rows.length ? <React.Fragment key={title}>
+        <Text style={{fontWeight:'700',color:colors.primaryDark}}>{title}</Text>
+        {rows.map(([name, label, description]) => <ServiceLink key={name} icon={sectionIcons[name] || Building2}
+      title={label} description={description} onPress={() => navigation.navigate(name)} />)}
+      </React.Fragment> : null;
+    })}
+    <Text style={{fontWeight:'700',color:colors.primaryDark}}>Settings</Text>
     <ServiceLink icon={Settings} title="Settings" description="Adjust the app's text size" onPress={() => navigation.navigate('Settings')} />
     {Platform.OS !== 'web' && (can('attendance', 'edit') || can('complaint-management', 'edit')) &&
       <ServiceLink icon={KeyRound} title="Mobile Access" description="Staff attendance and guest stays" onPress={() => navigation.navigate('MobileAccess')} />}
-    <Input accessibilityLabel="Search management sections" placeholder="Search sections" value={search} onChangeText={setSearch} style={styles.search} />
-    {matching.map(([name, label, description]) => <ServiceLink key={name} icon={sectionIcons[name] || Building2}
-      title={label} description={description} onPress={() => navigation.navigate(name)} />)}
+
     {!matching.length && <Text style={styles.description}>No matching sections.</Text>}
     <Button
       variant="ghost"
-      onPress={() => AppAlert.alert('Sign out', 'Sign out of your account?', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign out', style: 'destructive', onPress: logout },
-      ])}
+      onPress={confirmSignOut}
       style={styles.signOutButton}
     >
       <LogOut size={18} color={colors.danger} />

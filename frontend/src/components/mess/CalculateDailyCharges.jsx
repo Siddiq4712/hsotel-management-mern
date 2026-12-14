@@ -1,7 +1,8 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import React, { useState } from 'react';
-import { Card, message, Spin, Typography, Statistic, Descriptions, Divider } from 'antd';
+import { Card, Spin, Typography, Statistic, Descriptions, Divider } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import moment from 'moment';
 import { CalculatorOutlined } from '@ant-design/icons';

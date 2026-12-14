@@ -1,3 +1,4 @@
+import { message } from '../common/workspaceFeedback';
 import { PermissionButton } from '../common/PermissionControls';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import { useWardenHostelName } from './WardenWorkspace';
@@ -147,7 +148,7 @@ export default function HostelBlueprintDesigner() {
 
       if (response.data?.success || response.success) {
         setLayoutDirty(false);
-        alert("Success: Layout synchronized with database.");
+        message.success("Success: Layout synchronized with database.");
       } else {
         console.warn("DEBUG: Server responded but Success was false:", response.data);
         throw new Error(response.data?.message || "Server rejected data");
@@ -159,13 +160,13 @@ export default function HostelBlueprintDesigner() {
       if (err.response) {
         console.error("DEBUG: Server Error Code:", err.response.status);
         console.error("DEBUG: Server Error Body:", err.response.data);
-        alert(`Server Error (${err.response.status}): ${err.response.data?.message || err.message}`);
+        message.error(`Server Error (${err.response.status}): ${err.response.data?.message || err.message}`);
       } else if (err.request) {
         console.error("DEBUG: No response received from API. Check if server is running.");
-        alert("No response from server. Check network connection.");
+        message.error("No response from server. Check network connection.");
       } else {
         console.error("DEBUG: Logic Error:", err.message);
-        alert(`Error: ${err.message}`);
+        message.error(`Error: ${err.message}`);
       }
     } finally {
       setLoading(false);

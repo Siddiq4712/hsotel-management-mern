@@ -11,7 +11,9 @@ import { useWardenHostelName } from './WardenWorkspace';
 import { usePermissions } from '../../context/PermissionContext';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Alert, Checkbox, Table, Tag, Space, Input, Select, message, Typography, ConfigProvider, Avatar } from 'antd';
+import { Checkbox, Table, Tag, Space, Input, Select, Typography, ConfigProvider, Avatar } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import {
   CheckCircle, XCircle, Clock, ExternalLink,
   AlertTriangle, RefreshCw

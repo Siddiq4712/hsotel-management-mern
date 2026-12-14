@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Tabs, Button, message, Row, Col, Statistic, Typography, List, Timeline } from 'antd';
+import { Card, Tabs, Button, Row, Col, Statistic, Typography, List, Timeline } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { CheckCircleOutlined, ClockCircleOutlined, FileTextOutlined, CoffeeOutlined, ScheduleOutlined } from '@ant-design/icons';
 import { messAPI } from '../../services/api';
 import moment from 'moment';

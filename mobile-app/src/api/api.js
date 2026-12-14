@@ -68,6 +68,9 @@ api.interceptors.response.use(
   async (error) => {
     if ([401, 403].includes(error.response?.status)
       || !['get', 'head', 'options'].includes(String(error.config?.method || 'get').toLowerCase())) clearDashboardCache();
+    const requestUrl = error.config?.url;
+    if (requestUrl === '/auth/login' || requestUrl === '/auth/mobile/login' ||
+        requestUrl?.startsWith('/auth/google/') || requestUrl === '/auth/complete-student-activation') throw error;
     console.log('API Error:', {
       url: `${error.config?.baseURL || API_BASE_URL}${error.config?.url || ''}`,
       message: error.message,
@@ -77,7 +80,7 @@ api.interceptors.response.use(
 
     if (error.response?.data?.code === 'SCREEN_PERMISSION_DENIED') DeviceEventEmitter.emit('permissions-changed');
     if (error.response?.data?.code === 'ATTENDANCE_ASSIGNMENT_ENDED') DeviceEventEmitter.emit('attendance-assignment-ended');
-    if (error.response?.status === 401 && error.config?.url !== '/auth/google/exchange') {
+    if (error.response?.status === 401) {
       setAuthToken(null);
       await AsyncStorage.removeItem('token');
       await AsyncStorage.removeItem('user');
@@ -149,8 +152,6 @@ export const studentAPI = {
   getMessBills: (params) => api.get('/student/mess-bills', { params }),
   getMyDailyMessCharges: (params) =>
     api.get('/student/daily-mess-charges', { params }),
-  applyLeave: (data) => api.post('/student/leave-requests', data, multipartOptions(data)),
-  getMyLeaves: () => api.get('/student/leave-requests'),
   createComplaint: (data) => submitComplaint('student', data),
   getMyComplaints: () => api.get('/student/complaints'),
   getTransactions: (params) => api.get('/student/transactions', { params }),
@@ -205,16 +206,6 @@ export const wardenAPI = {
     api.post('/warden/attendance/bulk', data),
   bulkMonthEndMandays: (data) =>
     api.post('/warden/attendance/bulks', data),
-
-  // Leaves & Day Reduction
-  getLeaveRequests: (params) =>
-    api.get('/warden/leave-requests', { params }),
-  approveLeave: (id, data) =>
-    api.put(`/warden/leave-requests/${id}/approve`, data),
-  getDayReductionRequests: (params) =>
-    api.get('/warden/day-reduction-requests', { params }),
-  updateDayReductionRequestStatus: (id, data) =>
-    api.put(`/warden/day-reduction-requests/${id}/status`, data),
 
   // Complaints
   getComplaints: (params) =>
@@ -306,14 +297,6 @@ export const mobileAccessAPI = {
    OUTPASS APIs
 =========================== */
 export const outpassAPI = {
-  getWardenOutpasses: (params) => api.get('/outpass/warden', { params }),
-  approveOutpass: (id, remarks) => api.put(`/outpass/approve/${id}`, { remarks }),
-  rejectOutpass: (id, remarks) => api.put(`/outpass/reject/${id}`, { remarks }),
-  clearLateReturn: (id, reason) => api.put(`/outpass/clear-late-return/${id}`, { reason }),
-  createOutpass: (data) => api.post('/outpass', data),
-  getMyOutpasses: () => api.get('/outpass/my'),
-  getCurrentOutpass: () => api.get('/outpass/current'),
-  cancelOutpass: (id) => api.delete(`/outpass/cancel/${id}`),
   scanOutpassQR: (qrToken) => api.post('/outpass/scan', { qrToken }),
   getTodayGateActivity: () => api.get('/outpass/today-activity'),
   getStudentsCurrentlyOutside: () => api.get('/outpass/outside'),
@@ -333,28 +316,12 @@ export const notificationAPI = {
 
 // Existing parent routes; authorization and linked-student checks stay on the server.
 export const parentAPI = {
-  decideOutpass: (id, decision, remarks) => api.put(`/parent/outpasses/${id}/decision`, { decision, remarks }),
-  decideLeave: (id, decision, remarks) => api.put(`/parent/leaves/${id}/decision`, { decision, remarks }),
-  decideReduction: (id, decision, remarks) => api.put(`/parent/day-reduction-requests/${id}/decision`, { decision, remarks }),
   getStudents: () => api.get('/parent/students'),
   getStudentDashboard: studentId => api.get(`/parent/dashboard/${studentId}`),
-  getRequests: ({ studentId, kind, page }) => api.get(`/parent/requests/${studentId}`, { params: { kind, page } }),
   getNotifications: () => api.get('/parent/notifications'),
   markNotificationRead: id => api.put(`/parent/notifications/${id}/read`),
 };
 
-export const tutorAPI = {
-  getDashboard: () => api.get('/tutor/dashboard'),
-  decideRequest: (entityType, id, data) => api.put(`/tutor/requests/${entityType}/${id}/decision`, data),
-};
-
 export const workflowAPI = {
   getMyHostelSettings: params => api.get('/workflow-settings/my-hostel', { params }),
-};
-
-export const reductionAPI = {
-  list:(role,params)=>api.get('/'+role+'/day-reduction-requests',{params}),
-  submit:data=>api.post('/student/day-reduction-requests',data,{headers:{'Content-Type':'multipart/form-data'}}),
-  revise:(id,data)=>api.put('/student/day-reduction-requests/'+id,data,{headers:{'Content-Type':'multipart/form-data'}}),
-  decide:(role,id,data)=>api.put('/'+role+'/day-reduction-requests/'+id+'/status',data)
 };

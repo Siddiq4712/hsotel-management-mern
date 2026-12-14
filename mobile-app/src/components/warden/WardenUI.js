@@ -52,7 +52,7 @@ const styles = StyleSheet.create({
   sort: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   sortLabel: { fontSize: 12, fontWeight: '600', color: colors.mutedText },
   sortGroup: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 3, gap: 2 },
-  sortButton: { minHeight: 34, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: 'transparent' },
+  sortButton: { minWidth: 44, minHeight: 44, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9, backgroundColor: 'transparent' },
   sortSelected: { backgroundColor: colors.primarySoft },
   sortText: { fontSize: 12, fontWeight: '700', color: colors.mutedText },
 });

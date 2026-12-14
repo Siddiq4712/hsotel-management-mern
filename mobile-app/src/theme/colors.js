@@ -1,6 +1,9 @@
 // Shared by React Native styles and NativeWind's Tailwind configuration.
 const colors = {
   primary: '#285AE8',
+  overlay: '#0F172A80',
+  google: '#DB4437',
+  dangerBorder: '#FECACA',
   primaryDark: '#172B4D',
   highlightStart: '#285AE8',
   highlightEnd: '#1A3FB8',
@@ -21,7 +24,10 @@ const colors = {
   success: '#166534',
   warning: '#854D0E',
   danger: '#B91C1C',
-  accent: '#285AE8',
+  presentOnDark: '#4ADE80',
+  absentOnDark: '#FCA5A5',
+  dutyOnDark: '#93C5FD',
+  accent: '#0F766E',
   offline: '#52647D',
   // Supporting surfaces keep status labels readable without relying on color alone.
   border: '#E3E8F0',
@@ -35,8 +41,8 @@ const colors = {
   warningTint: '#FEF3C7',
   dangerSoft: '#FEE2E2',
   dangerTint: '#FEE2E2',
-  accentSoft: '#EAF1FF',
-  accentTint: '#EAF1FF',
+  accentSoft: '#CCFBF1',
+  accentTint: '#CCFBF1',
   offlineSoft: '#F3F6FA',
   offlineTint: '#F3F6FA',
 };

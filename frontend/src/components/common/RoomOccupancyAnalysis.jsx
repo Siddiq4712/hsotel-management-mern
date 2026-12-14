@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Card, Empty, Input, Modal, Progress, Select, Space, Table, Tabs, Tag, Typography,
+  Button, Card, Empty, Input, Modal, Progress, Select, Space, Table, Tabs, Tag, Typography,
 } from 'antd';
+import Alert from './WorkspaceAlert';
 import { Bar, Doughnut } from 'react-chartjs-2';
 import { BedDouble, DoorOpen, Eye, Layers, Search, UserPlus, Users } from 'lucide-react';
 import RoomAvailabilityModal, { RoomStatusBadges } from './RoomAvailabilityModal';

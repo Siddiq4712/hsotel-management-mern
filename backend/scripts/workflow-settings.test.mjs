@@ -15,11 +15,12 @@ import { defaultPermissions, can } from '../../shared/permissions.js';
 import { canCallApi } from '../../shared/permissionRoutes.js';
 import { createTutorActionToken, verifyTutorActionToken } from '../services/workflowEmailService.js';
 import { assertPreApprovalsSatisfied, createWorkflowSteps, recordPreApprovalDecision } from '../services/workflowEngine.js';
-import { getHostelWorkflowSettings } from '../services/workflowSettingsService.js';
+import { getHostelWorkflowSettings, saveHostelWorkflowSettings } from '../services/workflowSettingsService.js';
+import { getExitPolicy, listExitPolicyScopes, publishExitPolicy } from '../controllers/workflowSettingsController.js';
 import { resolvePushPolicy } from '../services/notificationService.js';
 import {
   Attendance, Complaint, DailyRateLog, DayReductionRequest, Enrollment, Hostel, HostelWorkflowSettings, Leave, MessBill, Outpass,
-  ReductionDay, ReductionDecision, Role, RoomAllotment, Suspension, User, WorkflowApprovalStep, sequelize,
+  ReductionDay, ReductionDecision, Role, RoomAllotment, Session, Suspension, User, WorkflowApprovalStep, WorkflowSettingsChange, sequelize,
 } from '../models/index.js';
 import { updateLeave } from '../controllers/studentController.js';
 import { approveLeave, getStudentSummaryForWarden } from '../controllers/wardenController.js';
@@ -29,6 +30,84 @@ import { approveOutpass, clearLateReturn, createOutpass, scanOutpassQR } from '.
 import { up as upgradeWorkflow } from '../migrations/20261208000000-add-workflow-settings-and-tutor.js';
 
 process.env.JWT_SECRET = 'workflow-settings-test-secret';
+
+test('associate warden publishes one policy for the assigned hostel across colleges', async t => {
+  const hostel = { id: 14, name: 'North Hostel', parent_approval_required: true };
+  const history = [];
+  const config = { outpass: { require_parent_approval: true, max_monthly_passes: 8 } };
+  const entry = { revision: 4, configuration: config, async update(values) { Object.assign(this, values); } };
+  t.mock.method(Hostel, 'findByPk', async () => hostel);
+  t.mock.method(Hostel, 'findAll', async () => [hostel]);
+  t.mock.method(HostelWorkflowSettings, 'findByPk', async () => entry);
+  t.mock.method(WorkflowSettingsChange, 'create', async row => history.unshift({ ...row, createdAt: new Date() }));
+  t.mock.method(WorkflowSettingsChange, 'findAll', async () => history);
+  t.mock.method(sequelize, 'transaction', async callback => callback({ LOCK: { UPDATE: 'UPDATE' } }));
+  t.mock.method(Session, 'findAll', async () => [{ hostel_id: 14, college: 'nec' }, { hostel_id: 14, college: 'lapc' }]);
+  t.mock.method(Enrollment, 'findAll', async () => []);
+  t.mock.method(User, 'findAll', async () => []);
+  const send = async (handler, request) => {
+    const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+    await handler(request, res);
+    return res;
+  };
+  const user = { role: 'associate_warden', userId: 6, userName: 'Meena', oversight_scope: { hostelIds: [14], colleges: ['nec'] } };
+  const policy = {
+    start: '08:30', end: '16:30', saturday: '16:00', holidays: [], rules: [],
+    weekly: [{ id: '1', name: 'Sunday outing', on: ['Sunday'], from: '00:00', to: '24:00',
+      requirements: ['Disabled', 'Required'] }],
+    matrix: Array.from({ length: 6 }, () => Array(4).fill('View')),
+    mode: 'Sequential', checkout: 'Either', checkin: 'Either', exit: 'Disabled', entry: 'Disabled',
+    method: 'Both', early: 30, grace: 15, expiry: 12, extension: false, officers: {},
+    limit: 7, notice: 0, monthly: 5, categories: ['Family visit'], minimum: 4, reduction: 'Optional',
+    cap: 10, adjust: true, documents: ['', '', '', ''], events: [],
+  };
+  const request = {
+    user, screenPermissions: { grants: defaultPermissions() },
+    params: { id: '14', scope: 'hostel' },
+    body: { policy, reason: 'Scheduled workflow', expectedRevision: 4 },
+  };
+  const scopes = await send(listExitPolicyScopes, request);
+  assert.deepEqual(scopes.body.data.map(row => [row.id,row.scope]), [[14,'hostel']]);
+  const other = { ...request, params: { id:'15',scope:'hostel' } };
+  assert.equal((await send(getExitPolicy,other)).code,404);
+  assert.equal((await send(publishExitPolicy,other)).code,404);
+  assert.equal((await send(publishExitPolicy,{...request,params:{id:'14',scope:'nec'}})).code,404);
+  assert.equal((await send(publishExitPolicy, { ...request, params: { ...request.params, scope: 'lapc' } })).code, 404);
+  assert.equal((await send(publishExitPolicy, request)).code, 200);
+  assert.equal(entry.revision, 5);
+  assert.equal(entry.configuration.outpass.max_monthly_passes, 8);
+  assert.equal((await send(publishExitPolicy, request)).code, 409);
+  const loaded = await send(getExitPolicy, request);
+  assert.equal(loaded.body.data.entry.policy.minimum, 4);
+  assert.equal(loaded.body.data.versions[0].reason, 'Scheduled workflow');
+  assert.equal(loaded.body.data.versions[0].by, 'Meena');
+  hostel.update = async () => {};
+  await saveHostelWorkflowSettings(14, config, { userId: 1 }, 5);
+  assert.deepEqual(entry.configuration.hostel_exit.hostel.policy.categories, ['Family visit']);
+
+  const second = {id:15,name:'South Hostel'};
+  const otherEntry = { revision:1, configuration:config, update:entry.update };
+  Hostel.findAll.mock.mockImplementation(async()=>[hostel,second]);
+  Hostel.findByPk.mock.mockImplementation(async id=>id===14?hostel:second);
+  HostelWorkflowSettings.findByPk.mock.mockImplementation(async id=>id===14?entry:otherEntry);
+  user.oversight_scope.hostelIds.push(15);
+  const combined = (await send(listExitPolicyScopes,request)).body.data;
+  assert.equal(combined.length,1);
+  assert.equal(combined[0].name,'North Hostel, South Hostel');
+  assert.equal((await send(publishExitPolicy,request)).code,404);
+  const group = {...request,params:{id:'assigned',scope:'hostel'}};
+  const shared = (await send(getExitPolicy,group)).body.data;
+  assert.deepEqual(shared.differingHostels,['South Hostel']);
+  group.body={...request.body,expectedRevision:shared.revision,expectedRevisions:{...shared.revisions,15:0}};
+  assert.equal((await send(publishExitPolicy,group)).code,409);
+  assert.equal(entry.revision,shared.revision);
+  group.body.expectedRevisions=shared.revisions;
+  const response=await send(publishExitPolicy,group);
+  assert.equal(response.code,200);
+  assert.equal(otherEntry.revision,2);
+  assert.deepEqual(entry.configuration.hostel_exit.hostel,otherEntry.configuration.hostel_exit.hostel);
+  assert.equal((await send(publishExitPolicy,group)).code,409);
+});
 
 test('normalizeWorkflowSettings falls back to legacy parent_approval_required and validates bounds', () => {
   const legacy = normalizeWorkflowSettings({}, true);

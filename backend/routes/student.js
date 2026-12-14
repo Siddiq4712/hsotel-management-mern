@@ -1,3 +1,5 @@
+import { reopenComplaint } from '../controllers/studentController.js';
+import { studentMessOverview } from '../services/studentMessOverview.js';
 import { uploadReductionDocument, reductionDocument, reviseReduction, decideReduction } from '../controllers/reductionController.js';
 import { uploadComplaintPhotos, getComplaintPhoto } from '../utils/complaintPhotos.js';
 import express from 'express';
@@ -73,9 +75,26 @@ const createOrderLimiter = rateLimit({
 router.use(auth);
 router.use(authorize(['student']));
 
+import { addExitAction, listExits, previewExit, saveExitDraft, uploadExitFiles, submitExit, cancelExit } from '../controllers/exitRequestController.js';
+router.get('/exit-requests', listExits);
+router.post('/exit-requests/preview', previewExit);
+router.post('/exit-requests/draft', saveExitDraft);
+router.post('/exit-requests', uploadExitFiles, submitExit);
+router.delete('/exit-requests/:id', cancelExit);
+router.post('/exit-requests/:id/actions', uploadExitFiles, addExitAction);
+
 /* ---------- DASHBOARD & CHARTS ---------- */
 router.get('/dashboard-stats', getDashboardStats);
 router.get('/daily-mess-charges', getMyDailyMessCharges);
+router.get('/mess-overview', async (req, res, next) => {
+  try {
+    const data = await studentMessOverview(req.user.hostel_id, req.query.month);
+    res.json({ success: true, data });
+  } catch (error) {
+    if (error.status && error.status < 500) return res.status(error.status).json({ message: error.message });
+    next(error);
+  }
+});
 router.get('/chart-data/mess-expenses', getMonthlyMessExpensesChartData);
 router.get('/chart-data/attendance', getMonthlyAttendanceChartData);
 
@@ -100,6 +119,7 @@ router.delete('/leave-requests/:id', deleteLeave);
 router.post('/complaints', uploadComplaintPhotos, createComplaint);
 router.get('/complaints', getMyComplaints);
 router.get('/complaints/:id', getComplaintById);
+router.post('/complaints/:id/reopen', reopenComplaint);
 router.get('/complaints/:id/photos/:key', getComplaintPhoto);
 router.put('/complaints/:id', updateComplaint);
 router.delete('/complaints/:id', deleteComplaint);

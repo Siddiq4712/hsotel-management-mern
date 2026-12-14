@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import SelectionOptions from '../../components/common/SelectionOptions';
@@ -7,7 +8,7 @@ import Input from '../../components/common/Input';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, FlatList, ScrollView, ActivityIndicator, TouchableOpacity, Modal } from 'react-native';
+import { View, FlatList, ScrollView, ActivityIndicator, Modal } from 'react-native';
 import { AppAlert, showNotice } from '../../utils/appAlert';
 import { useFocusEffect } from '@react-navigation/native';
 import useForegroundScreen from '../../hooks/useForegroundScreen';

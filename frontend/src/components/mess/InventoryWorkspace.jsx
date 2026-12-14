@@ -37,7 +37,7 @@ export default function InventoryWorkspace({ children, pageName = 'this page' })
   return (
     <WorkspaceScope scope={{ kind: 'inventory', id: selectedInventory?.id, name, headerScope: staff?.headerScope }} label="Inventory"
       showBar={!staff && !loading && !error && Boolean(selectedInventory)}>
-      {loading ? <Alert type="info" title="Loading assigned inventory..." />
+      {loading ? <Alert persistent type="info" title="Loading assigned inventory..." />
         : error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} />
           : selectedInventory ? <InventoryContext.Provider value={selectedInventory}>{children}</InventoryContext.Provider>
             : <Alert type="warning" showIcon title={`An inventory assignment is required to open ${pageName}.`} />}

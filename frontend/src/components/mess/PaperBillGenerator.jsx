@@ -3,7 +3,8 @@ import { MessEmpty, MessPageHeader } from './MessPageDesign';
 import Alert from '../common/WorkspaceAlert';
 import { PermissionButton as Button, PermissionPopconfirm as Popconfirm } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Form, Select, Input, InputNumber, message, Table, Typography, Space, Tag } from 'antd';
+import { Form, Select, Input, InputNumber, Table, Typography, Space, Tag } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Newspaper, RefreshCw, Save, Trash2, AlertTriangle } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
@@ -181,7 +182,7 @@ const handleDeleteBatch = async (batch) => {
             <Form.Item name="amount" label="Amount per Student" rules={[{ required: true }]}>
               <InputNumber min={0.01} precision={2} prefix="₹" />
             </Form.Item>
-            <Alert type="info" showIcon title="Use Revert in the log to undo an entire billing batch." />
+            <Alert persistent type="info" showIcon title="Use Revert in the log to undo an entire billing batch." />
             <Button permissionAction="create" type="primary" htmlType="submit" block loading={submitting} icon={<Save size={16} />}>
               Apply Billing Step
             </Button>

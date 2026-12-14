@@ -1,7 +1,8 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect } from 'react';
-import { Card, Table, Badge, Tag, Space, message, Drawer, Descriptions, Tabs, List, Avatar, Typography, Select, Form, Radio, Divider } from 'antd';
+import { Card, Table, Badge, Tag, Space, Drawer, Descriptions, Tabs, List, Avatar, Typography, Select, Form, Radio, Divider } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import {
   CheckCircleOutlined, CloseCircleOutlined, ClockCircleOutlined,
   EditOutlined, EyeOutlined, SearchOutlined, DollarOutlined

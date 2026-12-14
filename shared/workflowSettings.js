@@ -1,3 +1,5 @@
+import { validateHostelExitPolicy } from './hostelExitPolicy.js';
+
 export const WORKFLOW_MODULES = ['outpass', 'leave', 'reduction'];
 export const APPROVAL_SEQUENCES = ['parallel', 'parent_then_tutor', 'tutor_then_parent'];
 export const REDUCTION_STAFF_MODES = ['warden_or_admin', 'warden_then_admin'];
@@ -105,6 +107,7 @@ export function normalizeWorkflowSettings(raw = {}, legacyParentApproval = false
   const reductionSource = source.reduction && typeof source.reduction === 'object' ? source.reduction : {};
 
   return {
+    ...(source.hostel_exit ? { hostel_exit: source.hostel_exit } : {}),
     outpass: {
       ...DEFAULT_WORKFLOW_SETTINGS.outpass,
       ...outpassSource,
@@ -145,6 +148,7 @@ export function validateWorkflowSettings(input) {
   const r = normalized.reduction;
 
   return {
+    ...(normalized.hostel_exit ? { hostel_exit: validateHostelExitPolicies(normalized.hostel_exit) } : {}),
     outpass: {
       require_parent_approval: bool(o.require_parent_approval, false),
       require_tutor_approval: bool(o.require_tutor_approval, false),
@@ -196,6 +200,16 @@ export function validateWorkflowSettings(input) {
       notify_parent_on_decision: bool(r.notify_parent_on_decision, true),
     },
   };
+}
+
+function validateHostelExitPolicies(policies) {
+  if (typeof policies !== 'object' || Array.isArray(policies)) throw new Error('Invalid hostel exit policy collection.');
+  return Object.fromEntries(Object.entries(policies).map(([scope, entry]) => {
+    if (!['hostel', 'nec', 'lapc'].includes(scope) || !entry?.reason?.trim?.() || entry.reason.length > 500) {
+      throw new Error('Choose a valid policy scope and enter a reason of up to 500 characters.');
+    }
+    return [scope, { policy: validateHostelExitPolicy(entry.policy), reason: entry.reason.trim() }];
+  }));
 }
 
 export function requiredPreApprovals(settings, module, context = {}) {

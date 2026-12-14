@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Button, Card, Select, Space, Table, Typography, Upload, message } from 'antd';
+import { Button, Card, Select, Space, Table, Typography, Upload } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { MonthStringSelector } from '../common/MonthSelector';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
@@ -101,7 +102,7 @@ export default function MonthlyAttendanceImport() {
           </Upload>
         </div>
       </WorkspaceToolbar>
-      <Alert className="mt-5" type="info" showIcon message="Fixed format: Roll Number | Student Name | Mess Days"
+      <Alert persistent className="mt-5" type="info" showIcon message="Fixed format: Roll Number | Student Name | Mess Days"
         description="The legacy Mess Days column stores monthly attendance totals only. It does not grant reductions or change billing. Use 0 explicitly for zero recorded days, keep roll numbers as text, and remove rows you are not importing. Maximum 1000 rows. Individual attendance dates are not inferred." />
     </Card>
     {saved && <Alert className="mb-6" type="success" showIcon message={`Imported ${saved.totalRows} students · ${saved.totalManDays} man-days · Import #${saved.importId}`}
@@ -110,7 +111,7 @@ export default function MonthlyAttendanceImport() {
       <Space wrap className="mb-4"><Text strong>{hostels.find(hostel => hostel.id === hostelId)?.name} · {month}</Text><Text>{preview.summary.totalRows} rows</Text>
         <Text>{preview.summary.invalidRows} invalid rows</Text><Text>{preview.summary.totalManDays} valid man-days</Text></Space>
       {preview.blockers.map(text => <Alert className="mb-3" key={text} type="error" showIcon message={text} />)}
-      {!preview.valid && <Alert className="mb-3" type="warning" message="Nothing will be saved until all row errors and month conflicts are resolved." />}
+      {!preview.valid && <Alert persistent className="mb-3" type="warning" message="Nothing will be saved until all row errors and month conflicts are resolved." />}
       <WorkspaceToolbar className="mb-4">
         {!!preview.summary.invalidRows && <label className="flex items-center gap-2">
           <input type="checkbox" checked={showInvalidOnly} onChange={event => setShowInvalidOnly(event.target.checked)} />

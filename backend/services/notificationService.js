@@ -109,7 +109,7 @@ export async function deliverNotifications(messages,transaction) {
   const pending=entries.filter(message=>!sent.has(`${message.key}:${message.userId}`));
   if(!pending.length)return;
   const notifications=await InAppNotification.bulkCreate(pending.map(message=>({user_id:message.userId,title:message.title,
-    message:message.message,type:message.type,status:'unread'})),{transaction});
+    message:message.message,type:message.type,link_type:message.link_type,link_id:message.link_id,status:'unread'})),{transaction});
   await NotificationDispatch.bulkCreate(pending.map((message,index)=>({user_id:message.userId,event_key:message.key,notification_id:notifications[index].id})),{transaction});
 
   const pushItems = pending
@@ -158,11 +158,12 @@ export async function publishModelNotifications(model,changes,transaction) {
   const hostelPolicies = new Map();
   const isReversal=getActivityContext()?.kind==='revert';
   const isCorrection=getActivityContext()?.kind==='correct';
+  const links=new Map();
   const add=(ids,key,title,message,type,pushIds=null)=>{
     const pushSet=pushIds===true?null:new Set((Array.isArray(pushIds)?pushIds:[]).filter(Boolean));
     for(const userId of new Set(ids.filter(Boolean))) {
       const push=pushIds===true || Boolean(pushSet?.has(userId));
-      messages.push({userId,eventKey:`${context.id}:${model.name}:${key}`,
+      messages.push({...links.get(key),userId,eventKey:`${context.id}:${model.name}:${key}`,
         title:isReversal?`${title} · Reversal`:isCorrection?`${title} · Correction`:title,
         message,type,push,skipActorId:context.actorId});
     }
@@ -178,6 +179,8 @@ export async function publishModelNotifications(model,changes,transaction) {
     const old=change.before_values;
     const removed=!change.after_values;
     const key=`${change.record_key}:${change.action}:${row.status||''}:${row.payment_status||''}`;
+    const linkType={MessBill:'bill',Complaint:'complaint',FoodOrder:'food_order'}[model.name];
+    if(linkType && row.id && !removed)links.set(key,{link_type:linkType,link_id:String(row.id)});
     const person=await student(row.student_id || (['Attendance','GPSAttendance'].includes(model.name)?row.user_id:null));
     const hostel=row.hostel_id || person?.hostel_id;
     const preference = parentPreference(model.name, row, old, removed);

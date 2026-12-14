@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Table, message, Tag, Typography } from 'antd';
+import { Table, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
 

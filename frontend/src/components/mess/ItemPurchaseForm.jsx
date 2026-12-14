@@ -2,7 +2,9 @@ import { PermissionButton as Button, PermissionPopconfirm as Popconfirm } from '
 import { DatePicker } from '../common/MomentPickers';
 // src/components/mess/ItemPurchaseForm.jsx
 import React, { useState, useEffect } from 'react';
-import { Form, Select, Table, InputNumber, Input, message, Spin, Alert } from 'antd';
+import { Form, Select, Table, InputNumber, Input, Spin } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import { PlusOutlined, DeleteOutlined, SaveOutlined, ReloadOutlined } from '@ant-design/icons';
 import { messAPI } from '../../services/api';
 import moment from 'moment';

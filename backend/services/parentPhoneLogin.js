@@ -29,11 +29,24 @@ function registeredGuardians(row, relatives, phone) {
   }));
 }
 
-export async function authenticateParentByPhone(rawPhone, rawDob) {
+export function parseParentSignIn(rawPhone, rawDob) {
+  if (rawPhone == null || (typeof rawPhone === 'string' && !rawPhone.trim())) {
+    return { message: 'Enter your registered mobile number.' };
+  }
   const phone = normalizeParentPhone(rawPhone);
-  if (!phone || typeof rawDob !== 'string' || rawDob.length > 10) return null;
-  let dob;
-  try { dob = normalizeStudentDob(rawDob); } catch { return null; }
+  if (!phone) return { message: 'Enter a valid 10-digit Indian mobile number.' };
+  if (rawDob == null || (typeof rawDob === 'string' && !rawDob.trim())) {
+    return { message: 'Enter the student’s date of birth.' };
+  }
+  if (typeof rawDob === 'string' && rawDob.length <= 10) {
+    try { return { phone, dob: normalizeStudentDob(rawDob) }; } catch { /* Report the expected formats below. */ }
+  }
+  return { message: 'Enter a valid student date of birth in DDMMYYYY, DD/MM/YYYY, or YYYY-MM-DD format.' };
+}
+
+export async function authenticateParentByPhone(rawPhone, rawDob) {
+  const { phone, dob } = parseParentSignIn(rawPhone, rawDob);
+  if (!dob) return null;
 
   const rows = await listImsHostellersByDob(dob);
   const relatives = await listImsRelatives(rows.map(row => row.ims_user_id).filter(Boolean));

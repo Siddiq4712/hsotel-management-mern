@@ -1,5 +1,6 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Card, DatePicker, Descriptions, Drawer, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
@@ -36,7 +37,7 @@ function FieldDiff({ row }) {
 
 export default function ActivityLogs() {
   const navigate=useNavigate();
-  const { message }=App.useApp();
+  const { message }=useWorkspaceFeedback();
   const [rows,setRows]=useState([]),[total,setTotal]=useState(0),[page,setPage]=useState(1);
   const [filters,setFilters]=useState({}),[search,setSearch]=useState(''),[loading,setLoading]=useState(false);
   const [loadError, setLoadError] = useState('');
@@ -127,7 +128,7 @@ export default function ActivityLogs() {
   return <section className="module-page" aria-labelledby="activity-logs-title">
     <WorkspacePageHeader id="activity-logs-title" title="Activity Logs" icon={Activity}
       description="Review Admin, Warden and Mess activity across hostels." />
-    <Alert className="mb-4" type="info" showIcon title="Original activity history is retained"
+    <Alert persistent className="mb-4" type="info" showIcon title="Original activity history is retained"
       description="Logs start when activity tracking is enabled. Corrections and reversals create linked entries. Revert previews check current records and dependencies before allowing changes." />
     <Card>
       <WorkspaceToolbar className="activity-log-toolbar mb-4">
@@ -207,7 +208,7 @@ export default function ActivityLogs() {
       </Space>}
     </Modal>
     <Modal title={editing?.mode==='delete'?'Delete business record':'Correct business record'} open={Boolean(editing)} onCancel={()=>setEditing(null)} onOk={saveEdit} confirmLoading={working} okText={editing?.mode==='delete'?'Delete record':'Save correction'} okButtonProps={{danger:editing?.mode==='delete'}} destroyOnHidden>
-      <Alert type="info" title="The original activity log will remain. This action creates a new linked log entry." style={{marginBottom:18}}/>
+      <Alert persistent type="info" title="The original activity log will remain. This action creates a new linked log entry." style={{marginBottom:18}}/>
       <Form form={editForm} layout="vertical">
         {editing?.mode==='correct'&&editing.row.edit_fields.map(({key,type,values,nullable})=><Form.Item key={key} name={key} label={labels(key)} rules={[{required:!nullable,message:'This field is required.'}]}>
           {type==='BOOLEAN'?<Select options={[{value:true,label:'Yes'},{value:false,label:'No'}]}/>:values?.length?<Select options={values.map(value=>({value,label:value}))}/>:['INTEGER','DECIMAL','FLOAT','DOUBLE'].includes(type)?<InputNumber style={{width:'100%'}}/>:<Input type={['DATE','DATEONLY'].includes(type)?'date':'text'}/>}

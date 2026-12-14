@@ -1,3 +1,4 @@
+import { statusTone } from '../../theme/status';
 import { Text } from "./ReferenceDesign";
 import colors from '../../theme/colors';
 import React from 'react';
@@ -11,38 +12,38 @@ import {
 
 const STATUS_MAP = {
   leave: {
-    pending: { label: 'Pending', bg: colors.warningSoft, icon: Clock, color: colors.warning },
-    approved: { label: 'Approved', bg: colors.successSoft, icon: CheckCircle, color: colors.success },
-    rejected: { label: 'Rejected', bg: colors.dangerSoft, icon: XCircle, color: colors.danger },
+    pending: { label: 'Pending', icon: Clock },
+    approved: { label: 'Approved', icon: CheckCircle },
+    rejected: { label: 'Rejected', icon: XCircle },
   },
 
   complaint: {
-    submitted: { label: 'Submitted', bg: colors.warningSoft, icon: Clock, color: colors.warning },
-    in_progress: { label: 'In Progress', bg: colors.primarySoft, icon: Clock, color: colors.primary },
-    resolved: { label: 'Resolved', bg: colors.successSoft, icon: CheckCircle, color: colors.success },
-    closed: { label: 'Closed', bg: colors.offlineSoft, icon: XCircle, color: colors.offline },
+    submitted: { label: 'Submitted', icon: Clock },
+    in_progress: { label: 'In Progress', icon: Clock },
+    resolved: { label: 'Resolved', icon: CheckCircle },
+    closed: { label: 'Closed', icon: XCircle },
   },
 
   foodOrder: {
-    pending: { label: 'Pending', bg: colors.warningSoft, icon: Clock, color: colors.warning },
-    confirmed: { label: 'Confirmed', bg: colors.primarySoft, icon: CheckCircle, color: colors.primary },
-    preparing: { label: 'Preparing', bg: colors.primarySoft, icon: Clock, color: colors.primary },
-    ready: { label: 'Ready', bg: colors.primarySoft, icon: CheckCircle, color: colors.primary },
-    delivered: { label: 'Delivered', bg: colors.successSoft, icon: CheckCircle, color: colors.success },
-    cancelled: { label: 'Cancelled', bg: colors.dangerSoft, icon: XCircle, color: colors.danger },
+    pending: { label: 'Pending', icon: Clock },
+    confirmed: { label: 'Confirmed', icon: CheckCircle },
+    preparing: { label: 'Preparing', icon: Clock },
+    ready: { label: 'Ready', icon: CheckCircle },
+    delivered: { label: 'Delivered', icon: CheckCircle },
+    cancelled: { label: 'Cancelled', icon: XCircle },
   },
 
   transaction: {
-    completed: { label: 'Completed', bg: colors.successSoft, icon: CheckCircle, color: colors.success },
-    pending: { label: 'Pending', bg: colors.warningSoft, icon: Clock, color: colors.warning },
-    failed: { label: 'Failed', bg: colors.dangerSoft, icon: XCircle, color: colors.danger },
-    cancelled: { label: 'Cancelled', bg: colors.offlineSoft, icon: XCircle, color: colors.offline },
+    completed: { label: 'Completed', icon: CheckCircle },
+    pending: { label: 'Pending', icon: Clock },
+    failed: { label: 'Failed', icon: XCircle },
+    cancelled: { label: 'Cancelled', icon: XCircle },
   },
 
   bill: {
-    pending: { label: 'Pending', bg: colors.warningSoft, icon: Clock, color: colors.warning },
-    paid: { label: 'Paid', bg: colors.successSoft, icon: CheckCircle, color: colors.success },
-    overdue: { label: 'Overdue', bg: colors.dangerSoft, icon: AlertTriangle, color: colors.danger },
+    pending: { label: 'Pending', icon: Clock },
+    paid: { label: 'Paid', icon: CheckCircle },
+    overdue: { label: 'Overdue', icon: AlertTriangle },
   },
 };
 
@@ -61,15 +62,18 @@ const StatusBadge = ({ status, type = 'leave' }) => {
   }
 
   const Icon = data.icon;
+  const tone = statusTone(type,status);
+  const color = colors[tone] || colors.offline;
+  const background = colors[tone+'Soft'] || colors.offlineSoft;
 
   return (
-    <View style={[styles.badge, { backgroundColor: data.bg }]}>
+    <View style={[styles.badge, { backgroundColor: background }]}>
       {Icon && (
         <View style={styles.icon}>
-          <Icon size={14} color={data.color} />
+          <Icon size={14} color={color} />
         </View>
       )}
-      <Text className="text-xs font-semibold" style={[styles.label, { color: data.color }]}>
+      <Text className="text-xs font-semibold" style={[styles.label, { color: color }]}>
         {data.label}
       </Text>
     </View>

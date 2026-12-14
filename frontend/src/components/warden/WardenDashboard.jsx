@@ -7,11 +7,13 @@ import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Calendar, RefreshCw, UserPlus, DoorOpen, CheckSquare,
-  Database, Sparkles, RefreshCcw
+  Database, Sparkles, RefreshCcw, ArrowUpRight, Check, FileText, Inbox, MessageSquare, Utensils
 } from 'lucide-react';
 import { Bar, Line } from 'react-chartjs-2';
 import RoomOccupancyAnalysis from '../common/RoomOccupancyAnalysis';
-import { Card, ConfigProvider, Empty, Skeleton, Modal, Table, Tag, message, Tabs, Alert } from 'antd';
+import { Card, ConfigProvider, Empty, Skeleton, Modal, Table, Tag, Tabs } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 
 import {
   Chart as ChartJS, CategoryScale, LinearScale, BarElement,
@@ -206,10 +208,10 @@ const WardenDashboard = () => {
     return { pathname: `/${view}`, search: query.toString() };
   };
   const queues = [
-    { view: 'leave-requests', status: 'pending', label: 'Pending leave requests', count: stats.pendingLeaves },
-    { view: 'outpass-approval', label: 'Pending outpasses', count: stats.outpasses?.pending },
-    { view: 'complaints', status: 'open', label: 'Open complaints', count: stats.pendingComplaints },
-    { view: 'warden-day-red', label: 'Mess reductions to review', count: stats.pendingReductions },
+    { view: 'leave-requests', status: 'pending', label: 'Pending leave requests', count: stats.pendingLeaves, icon: FileText },
+    { view: 'outpass-approval', label: 'Pending outpasses', count: stats.outpasses?.pending, icon: DoorOpen },
+    { view: 'complaints', status: 'open', label: 'Open complaints', count: stats.pendingComplaints, icon: MessageSquare },
+    { view: 'warden-day-red', label: 'Mess reductions to review', count: stats.pendingReductions, icon: Utensils },
   ].filter(queue => can(screenForView(queue.view, 'warden')));
   const totalPending = queues.reduce((sum, queue) => sum + (Number(queue.count) || 0), 0);
   const attendanceTrend = stats.attendanceTrend || [];
@@ -224,18 +226,28 @@ const WardenDashboard = () => {
         </>} />
 
         <div className="warden-page-stack">
-        {queues.length > 0 && <section className="warden-panel warden-panel-padded" aria-labelledby="warden-attention-heading">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 id="warden-attention-heading" className="warden-table-title">Needs attention</h2>
-            <Tag color={totalPending ? 'warning' : 'default'}>{totalPending} {totalPending === 1 ? 'item' : 'items'} to review</Tag>
+        {queues.length > 0 && <section className="warden-panel warden-panel-padded warden-attention" aria-labelledby="warden-attention-heading">
+          <div className="warden-attention-header">
+            <div className="warden-attention-heading">
+              <span className="warden-attention-icon"><Inbox size={20} aria-hidden="true" /></span>
+              <h2 id="warden-attention-heading" className="warden-table-title">Needs attention</h2>
+            </div>
+            <span className="warden-attention-summary" data-pending={totalPending > 0}>
+              {totalPending === 0 && <Check size={15} aria-hidden="true" />}
+              {totalPending ? `${totalPending} ${totalPending === 1 ? 'item' : 'items'} to review` : 'All caught up'}
+            </span>
           </div>
           <ul className="warden-dashboard-attention m-0 list-none p-0">
-            {queues.map(queue => <li key={queue.view}>
-                <Link to={dashboardLink(queue.view, queue.status)} data-pending={Number(queue.count) > 0}>
-                  <span>{queue.label}</span>
-                  <strong>{queue.count ?? 0}</strong>
-                </Link>
-              </li>)}
+            {queues.map(({ view, status, label, count, icon: Icon }) => <li key={view}>
+              <Link to={dashboardLink(view, status)} data-pending={Number(count) > 0}>
+                <span className="warden-attention-tile-top">
+                  <span className="warden-attention-icon"><Icon size={18} aria-hidden="true" /></span>
+                  <ArrowUpRight className="warden-attention-arrow" size={17} aria-hidden="true" />
+                </span>
+                <strong>{count ?? 0}</strong>
+                <span className="warden-attention-label">{label}</span>
+              </Link>
+            </li>)}
           </ul>
         </section>}
 

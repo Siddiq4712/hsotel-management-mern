@@ -73,7 +73,7 @@ it('student cannot submit without supporting evidence',async()=>{
   fireEvent.change(screen.getByLabelText('Start date'),{target:{value:'2026-10-10'}});fireEvent.change(screen.getByLabelText('End date'),{target:{value:'2026-10-15'}});
   fireEvent.change(screen.getByLabelText('Reduction reason'),{target:{value:'Study holiday with tutor approval'}});
   fireEvent.submit(screen.getByRole('button',{name:'Submit for approval'}).closest('form'));
-  expect(mocks.submit).not.toHaveBeenCalled();expect(mocks.message.error).toHaveBeenCalledWith('Upload the required supporting document.');
+  expect(mocks.submit).not.toHaveBeenCalled();expect(mocks.message.error).toHaveBeenCalledWith(expect.objectContaining({ content: 'Upload the required supporting document.' }));
 });
 
 it('sends the reason entered by the student when cancelling a reduction', async () => {

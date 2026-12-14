@@ -4,7 +4,8 @@ import StudentRequestPage from './StudentRequestPage';
 import StudentApplicationDetails, { requestTimestamp } from './StudentApplicationDetails';
 import { RequestPanel, requestPagination } from '../common/RequestQueue';
 import React, { useState, useEffect, useCallback } from 'react';
-import { Table, Tag, Input, Form, message, Space, Typography, ConfigProvider, Empty, Modal, QRCode } from 'antd';
+import { Table, Tag, Input, Form, Space, Typography, ConfigProvider, Empty, Modal, QRCode } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { 
   Send, Clock, CheckCircle, XCircle, AlertTriangle, 
   RefreshCw

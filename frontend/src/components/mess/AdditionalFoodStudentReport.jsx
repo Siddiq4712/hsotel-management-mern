@@ -1,6 +1,7 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Checkbox, Modal, Select, Space, Table, Typography, message } from 'antd';
+import { Checkbox, Modal, Select, Space, Table, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import { DatePicker } from '../common/MomentPickers';
 import moment from 'moment';
@@ -74,7 +75,7 @@ export default function AdditionalFoodStudentReport() {
       <Typography.Paragraph type="secondary">The preview loads automatically for the selected serving date, which may be different from the date the student placed the order.</Typography.Paragraph>
       {report && <>
         <Typography.Paragraph>{report.date} · {report.meal_type === 'all' ? 'All meals' : report.meal_type} · {report.total_students} students · {report.total_quantity} portions. Sorted by room number; cancelled orders excluded.</Typography.Paragraph>
-        {report.legacy_order_count > 0 && <Alert className="mb-4" type="info" message="Legacy orders without a recorded source are included. Their category uses the available food record." />}
+        {report.legacy_order_count > 0 && <Alert persistent className="mb-4" type="info" message="Legacy orders without a recorded source are included. Their category uses the available food record." />}
         {tables.map(table => <section key={table.name}>
           <Typography.Title level={4}>{table.name}</Typography.Title>
           <Table rowKey="key" dataSource={table.rows} columns={[...studentColumns, ...table.foods.map(food => ({ title: food.label, dataIndex: food.key, key: food.key, align: 'center', width: 140 }))]} pagination={false} scroll={{ x: Math.max(650, 520 + table.foods.length * 140) }} size="small" />

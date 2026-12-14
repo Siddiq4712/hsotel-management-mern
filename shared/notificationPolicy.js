@@ -1,0 +1,1 @@
+export const NOTIFICATION_DURATION_MS = 5000;

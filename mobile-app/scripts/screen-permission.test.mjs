@@ -83,6 +83,8 @@ function setupPermissionModule() {
     '../components/common/ReferenceDesign': { Text: 'Text' },
     '../api/api': { get: async () => ({ data: { data: null } }) },
     '../hooks/useAuth': { useAuth: () => authState },
+    // Sign-out goes through the shared confirmation dialog, never straight to logout.
+    '../hooks/useConfirmSignOut': { __esModule: true, default: () => () => authState.confirmSignOut?.() },
     '../theme/colors': colors,
     '../theme/typography': { typography: { button: 14 } },
     '../../shared-permissions': { can: () => true },
@@ -127,8 +129,9 @@ test('ScreenPermission shows styled centered card and actions when permission fe
   const { ScreenPermission, colors, setPermissionState, setAuthState } = setupPermissionModule();
   let refreshed = 0;
   let loggedOut = 0;
+  let confirmations = 0;
   setPermissionState({ can: () => false, ready: false, error: 'Cannot reach the server.', refresh: () => { refreshed++; } });
-  setAuthState({ user: { role: 'student' }, logout: () => { loggedOut++; } });
+  setAuthState({ user: { role: 'student' }, logout: () => { loggedOut++; }, confirmSignOut: () => { confirmations++; } });
 
   const tree = ScreenPermission({ screen: 'dashboard', children: { type: 'Dashboard', props: {} } });
   assert.equal(tree.props.style.backgroundColor, colors.background);
@@ -141,7 +144,8 @@ test('ScreenPermission shows styled centered card and actions when permission fe
   buttons[0].props.onPress();
   buttons[1].props.onPress();
   assert.equal(refreshed, 1);
-  assert.equal(loggedOut, 1);
+  assert.equal(confirmations, 1);
+  assert.equal(loggedOut, 0);
   const texts = collectText(tree);
   assert.ok(texts.includes('Unable to verify access'));
   assert.ok(texts.includes('Cannot reach the server.'));

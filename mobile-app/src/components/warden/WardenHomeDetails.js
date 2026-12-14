@@ -1,35 +1,32 @@
+import { QuickApprove } from '../../screens/exit/ExitStaff';
 import React, { useCallback, useRef, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import moment from 'moment';
 import { getDashboardResource } from '../../api/api';
-import { trendDates, buildAttendanceTrend, pendingApprovalRows } from '../../utils/wardenDashboard';
-import WardenRequestCard from './WardenRequestCard';
+import { trendDates, buildAttendanceTrend } from '../../utils/wardenDashboard';
+import { RequestCard } from '../../screens/exit/StudentExitUI';
 import { Text, SectionTitle, ui } from '../common/ReferenceDesign';
-import { personName } from '../common/RequestDetails';
 import Card from '../common/Card';
 import Button from '../common/Button';
 import colors from '../../theme/colors';
 
-export default function WardenHomeDetails({ navigation, refreshToken = 0 }) {
+export default function WardenHomeDetails({ navigation, refreshToken = 0, approvals, pending }) {
   const serial = useRef(0);
   const previousRefresh = useRef(refreshToken);
   const loaded = useRef(false);
   const sources = useRef([]);
   const sourcesDay = useRef(null);
-  const [pending, setPending] = useState([]), [trend, setTrend] = useState([]);
-  const [loading, setLoading] = useState(true), [pendingError, setPendingError] = useState(false), [trendError, setTrendError] = useState(false);
+  const [trend, setTrend] = useState([]);
+  const [loading, setLoading] = useState(true), [trendError, setTrendError] = useState(false);
   const today = moment().format('YYYY-MM-DD');
   const load = useCallback(async (force = false) => {
     const request = ++serial.current;
     if (!loaded.current || force === true) setLoading(true);
-    setPendingError(false); setTrendError(false);
+    setTrendError(false);
     const dates = trendDates(today);
     const months = [...new Set(dates.map(date => date.slice(0, 7)))];
     const results = await Promise.allSettled([
-      getDashboardResource('/warden/leave-requests', { status: 'pending' }, { force }),
-      getDashboardResource('/outpass/warden', { status: 'pending' }, { force }),
-      getDashboardResource('/warden/day-reduction-requests', { status: 'pending_admin' }, { force }),
       ...months.map(month => getDashboardResource('/warden/attendance', { view: 'monthly', year: Number(month.slice(0, 4)), month: Number(month.slice(5, 7)) }, { force })),
     ]);
     if (request !== serial.current) return;
@@ -44,10 +41,8 @@ export default function WardenHomeDetails({ navigation, refreshToken = 0 }) {
     sourcesDay.current = today;
     loaded.current = true;
     const data = result => result.status === 'fulfilled' && Array.isArray(result.value?.data?.data) ? result.value.data.data : [];
-    setPending(pendingApprovalRows(...results.slice(0, 3).map(data)));
-    setPendingError(results.slice(0, 3).some(result => result.status === 'rejected'));
-    setTrendError(results.slice(3).some(result => result.status === 'rejected'));
-    setTrend(buildAttendanceTrend(results.slice(3).flatMap(data), dates));
+    setTrendError(results.some(result => result.status === 'rejected'));
+    setTrend(buildAttendanceTrend(results.flatMap(data), dates));
     setLoading(false);
   }, [today]);
   useAfterPaintFocusEffect(useCallback(() => {
@@ -57,17 +52,13 @@ export default function WardenHomeDetails({ navigation, refreshToken = 0 }) {
     return () => { serial.current++; };
   }, [load, refreshToken]));
   return <View style={{ gap: 12 }}>
-    <SectionTitle title="Pending approvals" action="See all" onPress={() => navigation.navigate('Requests', { kind: 'leave', request: Date.now() })} />
-    {loading ? <Card style={styles.loading}><ActivityIndicator color={colors.primary} /></Card> : <>
-      {pendingError && <Card style={{ gap: 10 }}><Text style={ui.description}>Some approval queues could not load.</Text><Button variant="secondary" onPress={load}>Retry</Button></Card>}
-      {pending.slice(0, 2).map(({ kind, row }) => <WardenRequestCard key={kind + ':' + row.id} previewReason
-        kind={{ leave: 'Leave request', passes: 'Gate pass', reductions: 'Reduction' }[kind]}
-        title={kind === 'leave' ? (row.leave_type || 'Leave request') : kind === 'passes' ? (row.purpose || 'Gate pass') : ({ medical: 'Medical leave', od: 'College participation', internship: 'Internship', study_holiday: 'Study holiday' }[row.category] || 'Reduction request')}
-        reference={row.id} status={row.status} statusLabel="Pending review" submittedBy={personName(row.Student, row.student_id)} studentMeta={row.Student?.roll_number}
-        submittedAt={row.createdAt} fromDate={row.from_date} toDate={row.to_date} includeTime={kind === 'passes'} reason={row.reason || row.purpose}>
-        <Button onPress={() => navigation.navigate('Requests', { kind, request: Date.now() })}>Review</Button>
-      </WardenRequestCard>)}
-      {!pending.length && !pendingError && <Card><Text style={ui.description}>No pending approvals.</Text></Card>}
+    {approvals&&<>
+      <SectionTitle title="Pending approvals" action="See all" onPress={()=>navigation.navigate('ExitApprovalsList')}/>
+      {approvals.loading?<ActivityIndicator color={colors.primary}/>:approvals.error?
+        <Card><Text style={ui.description}>Could not load approvals.</Text><Button variant="secondary" onPress={()=>approvals.refresh()}>Retry</Button></Card>:
+        pending.length?pending.slice(0,2).map(row=><React.Fragment key={row.id}><RequestCard row={row} review
+          onPress={()=>navigation.navigate('ExitApprovalDetail',{id:row.id,queue:pending.map(p=>p.id)})}/><QuickApprove row={row} refresh={approvals.refresh}/></React.Fragment>):
+          <Card><Text style={ui.description}>No pending approvals.</Text></Card>}
     </>}
     <SectionTitle title="Attendance trend" />
     <Card style={{ gap: 14, padding: 16 }}>

@@ -1,4 +1,5 @@
 import express from 'express';
+import { exitMessStrength } from '../controllers/exitMessController.js';
 import { monthlyConsumptionStatus, previewMonthlyConsumption, postMonthlyConsumption } from '../controllers/monthlyConsumptionController.js';
 import { createScopedExpense, listScopedExpenses, getScopedExpense, updateScopedExpense, deleteScopedExpense } from '../controllers/inventoryExpenseController.js';
 import { receivePurchaseOrder, listReceivedPurchaseOrders } from '../controllers/receivedPurchaseOrderController.js';
@@ -231,6 +232,7 @@ const validateMenuSchedule = [
 
 // Apply authentication middleware to all routes
 router.use(auth, requireMessWorkspaceInventory);
+router.get('/exit-strength', exitMessStrength);
 // This report resolves workspace scope itself, so register it before the legacy wrapper.
 router.get('/reports/daily-rate-calculation', authorize(['mess', 'admin']), generateDailyRateReport);
 router.get('/consumption/monthly', authorize(['mess', 'admin']), monthlyConsumptionStatus);

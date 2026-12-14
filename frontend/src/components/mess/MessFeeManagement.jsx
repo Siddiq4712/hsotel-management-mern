@@ -1,3 +1,4 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import MomentMonthSelector from '../common/MomentMonthSelector';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
 import { MessPageHeader } from './MessPageDesign';
@@ -5,7 +6,7 @@ import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import { useScopeDraft, useScopeForm, useWorkspaceScope } from '../common/WorkspaceScope';
 import { PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { App as AntdApp, Descriptions, Drawer, Tag, Card, Table, Space, Typography, Row, Col, Form, Select, InputNumber, Input, Divider, ConfigProvider, Skeleton, Badge, Tooltip } from 'antd';
+import { Descriptions, Drawer, Tag, Card, Table, Space, Typography, Row, Col, Form, Select, InputNumber, Input, Divider, ConfigProvider, Skeleton, Badge, Tooltip } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import { Plus, Mail, Search } from 'lucide-react';
 import { messAPI } from '../../services/api';
@@ -50,7 +51,7 @@ const MessFeeManagement = () => {
   const [issuedCount, setIssuedCount] = useState(0);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualError, setManualError] = useState('');
-  const { message } = AntdApp.useApp();
+  const { message } = useWorkspaceFeedback();
   
   // --- States ---
   const [reportData, setReportData] = useState([]);
@@ -359,7 +360,7 @@ const MessFeeManagement = () => {
           {selectedBill && <>
             <Typography.Paragraph>{[selectedBill.hostel_name || scope?.name, selectedDate.format('MMMM YYYY'), selectedBill.regNo].filter(Boolean).join(' · ')}</Typography.Paragraph>
             {selectedBill.breakdownUnavailable ? (
-              <Alert type="info" showIcon title="The recorded bill contains the payable total." />
+              <Alert persistent type="info" showIcon title="The recorded bill contains the payable total." />
             ) : (
               <Descriptions column={1} items={[
                 ['Eligible days before reductions', selectedBill.baseDays ?? 'Unavailable'],

@@ -1,9 +1,10 @@
-import { Alert, Button } from 'antd';
+import { Button } from 'antd';
+import Alert from '../common/WorkspaceAlert';
 import './ui.css';
 
 export default function DecisionBar({ onApprove, onDecline, onNext, onShowNext, busy, allowed = {}, conflict, error, children }) {
   return <div className="ui-decision-bar" aria-busy={Boolean(busy)}>
-    {conflict ? <Alert type="warning" showIcon title={conflict}
+    {conflict ? <Alert persistent type="warning" showIcon title={conflict}
       action={onShowNext && <Button onClick={onShowNext}>Show next</Button>} /> : <>
       {error && <Alert type="error" showIcon title={error} />}
       {children}

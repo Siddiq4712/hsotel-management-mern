@@ -1,9 +1,11 @@
 import { cornerRadius } from '../../theme/cornerRadius';
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  Alert, Avatar, Card, Typography, Row, Col, Button, Space, Divider, message, Modal, Badge,
+  Avatar, Card, Typography, Row, Col, Button, Space, Divider, Modal, Badge,
   Input, Form, Skeleton, ConfigProvider
 } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import { 
   User, Lock, Key, Users, Home, ShieldCheck, CheckCircle2, Bed
 } from 'lucide-react';

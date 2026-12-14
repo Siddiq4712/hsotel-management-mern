@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { NewRequestCard } from '../../components/student/RequestUI';
 import ProgressiveRows from '../../components/common/ProgressiveRows';
@@ -8,9 +9,13 @@ import Input from '../../components/common/Input';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, ScrollView, ActivityIndicator, TouchableOpacity, Modal, StyleSheet, Image, Platform } from 'react-native';
-import { AppAlert } from '../../utils/appAlert';
-import * as DocumentPicker from 'expo-document-picker';
+import { View, ScrollView, ActivityIndicator, Modal, StyleSheet, Image, Platform } from 'react-native';
+import { AppAlert, showNotice } from '../../utils/appAlert';
+import * as ImagePicker from 'expo-image-picker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { API_BASE_URL } from '../../api/api';
+import { InlineError, ErrorState } from '../../components/common/States';
+import useUnsavedChangesGuard from '../../hooks/useUnsavedChangesGuard';
 import { useFocusEffect } from '@react-navigation/native';
 import { useStudentVisible } from '../../components/student/StudentPresentation';
 import { guestAPI, studentAPI } from '../../api/api';
@@ -81,14 +86,22 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
   const [tempFilters, setTempFilters] = useState({ status: 'all', category: 'all', priority: 'all', searchQuery: '' });
   const [appliedFilters, setAppliedFilters] = useState({ status: 'all', category: 'all', priority: 'all', searchQuery: '' });
 
+  const [failed,setFailed]=useState('');
+  const [validate,setValidate]=useState(false);
+  const [token,setToken]=useState(null);
+  const [created,setCreated]=useState(null);
+  useEffect(()=>{AsyncStorage.getItem('token').then(setToken).catch(()=>{});},[]);
+  const dirty=view==='form'&&!!(photos.length||formData.subject||formData.description||formData.category||formData.priority!=='medium');
+  useUnsavedChangesGuard(dirty,()=>handleResetForm());
+  useEffect(()=>{if(created&&!dirty)navigation.replace('ComplaintDetail',{id:created});},[created,dirty,navigation]);
   const fetchComplaints = useCallback(async () => {
     setLoading(true);
     try {
       const response = await complaintsAPI.getMyComplaints();
-      setComplaints(response.data.data || []);
+      setFailed('');setComplaints(response.data.data || []);
     } catch (error) {
       console.error('Error fetching complaints:', error);
-      AppAlert.alert('Error', error.message || 'Failed to fetch complaints.');
+      setFailed(error.message || 'Failed to fetch complaints.');
     } finally {
       setLoading(false);
     }
@@ -120,23 +133,24 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
     setFilteredComplaints(result);
   }, [complaints, appliedFilters]);
 
-  const pickPhotos = async () => {
+  const pickPhotos = async camera => {
     try {
       const remaining = MAX_PHOTOS - photos.length;
       if (remaining <= 0) {
         AppAlert.alert('Photo limit reached', `You can attach up to ${MAX_PHOTOS} photos per complaint.`);
         return;
       }
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['image/png', 'image/jpeg', 'image/webp', 'image/*'],
-        copyToCacheDirectory: true,
-        multiple: true,
-      });
+      if(camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+        showNotice('Camera access required','Allow camera access or choose a photo from the gallery.');return;
+      }
+      const result = camera ? await ImagePicker.launchCameraAsync({mediaTypes:['images'],quality:0.85})
+        : await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],allowsMultipleSelection:true,selectionLimit:remaining});
       if (result.canceled || !result.assets?.length) return;
 
       const next = [];
       let skippedMessage = '';
-      for (const asset of result.assets) {
+      for (const image of result.assets) {
+        const asset={...image,name:image.fileName,size:image.fileSize};
         const mime = String(asset.mimeType || '').toLowerCase();
         const name = String(asset.name || '').toLowerCase();
         const isImage = mime ? mime.startsWith('image/') : /\.(png|jpe?g|webp|heic|heif)$/i.test(name);
@@ -175,7 +189,7 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
     setSubmitting(true);
     try {
       if (!formData.subject.trim() || !formData.description.trim() || !formData.category) {
-        AppAlert.alert('Error', 'Subject, description, and category are required.');
+        setValidate(true);
         setSubmitting(false);
         return;
       }
@@ -199,8 +213,8 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
         });
         payload = data;
       }
-      await complaintsAPI.createComplaint(payload);
-      AppAlert.alert('Success', 'Complaint submitted successfully!');
+      const response=await complaintsAPI.createComplaint(payload);
+      showNotice('Complaint submitted');
       setFormData({
         subject: '',
         description: '',
@@ -209,7 +223,7 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
       });
       setPhotos([]);
       if (view === 'form') {
-        navigation?.goBack();
+        setCreated(response.data.data.id);
       } else {
         fetchComplaints();
       }
@@ -268,10 +282,19 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
           keyboardShouldPersistTaps="handled"
         >
           {/* Submit New Complaint card */}
+          <Text style={styles.helperText}>Describe the problem and where it happened. Use Urgent for safety issues.</Text>
           <View style={styles.formCard}>
+            <Text style={styles.label}>Category *</Text>
+            <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+              {CATEGORIES.map(c=><Button key={c.value} variant={formData.category===c.value?'primary':'secondary'}
+                onPress={()=>setFormData(prev=>({...prev,category:c.value}))}>{c.label}</Button>)}
+            </View>
+            {selectedCategoryInfo&&<Text>{selectedCategoryInfo.description}</Text>}
+            <InlineError message={validate&&!formData.category?'Choose a category.':''}/>
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Subject *</Text>
+            <InlineError message={validate&&!formData.subject.trim()?"Subject is required.":""}/>
             <Input
               value={formData.subject}
               onChangeText={text => setFormData(prev => ({ ...prev, subject: text }))}
@@ -280,22 +303,7 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
             />
           </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Category *</Text>
-            <Picker
-              accessibilityLabel="Complaint category"
-              selectedValue={formData.category}
-              onValueChange={itemValue => setFormData(prev => ({ ...prev, category: itemValue }))}
-            >
-              <Picker.Item label="Select Category" value="" />
-              {CATEGORIES.map(category => (
-                <Picker.Item key={category.value} label={category.label} value={category.value} />
-              ))}
-            </Picker>
-            {!!selectedCategoryInfo && (
-              <Text style={styles.helperText}>{selectedCategoryInfo.description}</Text>
-            )}
-          </View>
+
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Priority *</Text>
@@ -325,6 +333,7 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Description *</Text>
+            <InlineError message={validate&&!formData.description.trim()?"Description is required.":""}/>
             <Input
               value={formData.description}
               onChangeText={text => setFormData(prev => ({ ...prev, description: text }))}
@@ -349,7 +358,11 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
               accessibilityLabel="Add photos"
               disabled={submitting}
               activeOpacity={0.75}
-              onPress={pickPhotos}
+              onPress={()=>AppAlert.alert('Add photos','Choose a source',[
+                {text:'Take photo',onPress:()=>pickPhotos(true)},
+                {text:'Choose from gallery',onPress:()=>pickPhotos(false)},
+                {text:'Cancel',style:'cancel'}
+              ])}
               style={[styles.photoUploadBox, submitting && styles.photoUploadDisabled]}
             >
               <Text style={styles.photoUploadText}>Add photos</Text>
@@ -364,7 +377,7 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
                       accessibilityLabel={`Remove photo ${index + 1}`}
                       disabled={submitting}
                       onPress={() => removePhoto(photo.uri)}
-                      style={styles.photoRemoveButton}
+                      hitSlop={11} style={styles.photoRemoveButton}
                     >
                       <X size={14} color={colors.card} />
                     </TouchableOpacity>
@@ -375,14 +388,7 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
           </View>
 
           <View style={styles.actionRow}>
-            <Button
-              variant="secondary"
-              onPress={handleResetForm}
-              disabled={submitting}
-              style={styles.resetButton}
-            >
-              <Text style={styles.resetButtonText}>Reset</Text>
-            </Button>
+
             <Button
               permissionAction="create"
               onPress={handleSubmit}
@@ -395,19 +401,6 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
           </View>
         </View>
 
-        {/* Guidelines */}
-        <View style={styles.guidelinesCard}>
-          <AlertTriangle color={colors.warning} size={18} style={styles.guidelinesIcon} />
-          <View style={styles.guidelinesBody}>
-            <Text style={styles.guidelinesTitle}>Guidelines</Text>
-            <Text style={styles.guidelinesText}>
-              • Be respectful and factual in your complaint{'\n'}
-              • Provide specific details when possible{'\n'}
-              • Use appropriate priority levels{'\n'}
-              • False complaints may result in action
-            </Text>
-          </View>
-        </View>
         </ScrollView>
       </Screen>
     );
@@ -431,12 +424,14 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
         {/* 4-column summary card */}
         <View style={styles.statsCard}>
           {stats.map((item, index) => (
-            <View key={item.label} style={[styles.statCell, index > 0 && styles.statDivider]}>
+            <TouchableOpacity key={item.label} accessibilityRole="button" accessibilityLabel={item.label+' '+item.count}
+              onPress={()=>setAppliedFilters(prev=>({...prev,status:['all','submitted','in_progress','resolved'][index]}))}
+              style={[styles.statCell,{minHeight:48},appliedFilters.status===['all','submitted','in_progress','resolved'][index]&&{backgroundColor:colors.primarySoft}, index > 0 && styles.statDivider]}>
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.statLabel}>
                 {item.label}
               </Text>
               <Text style={styles.statValue}>{item.count}</Text>
-            </View>
+            </TouchableOpacity>
           ))}
         </View>
 
@@ -460,7 +455,9 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
             </TouchableOpacity>
           </View>
 
-          {loading ? (
+          <Input accessibilityLabel="Search complaints" placeholder="Search complaints" value={appliedFilters.searchQuery}
+            onChangeText={searchQuery=>setAppliedFilters(prev=>({...prev,searchQuery}))}/>
+          {failed?<ErrorState message={failed} onRetry={fetchComplaints}/>:loading ? (
             <View style={styles.centerBox}>
               <ActivityIndicator size="small" color={colors.primary} />
             </View>
@@ -476,23 +473,14 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
                     <View key={complaint.id} style={[styles.historyItem, index > 0 && styles.historyDivider]}>
                       <View style={styles.historyItemTop}>
                         <View style={styles.historyItemMain}>
-                          <Text style={styles.historySubject}>{complaint.subject}</Text>
-                          <View style={styles.badgeRow}>
-                            <View style={[styles.pill, { backgroundColor: categoryTone.bg, borderColor: categoryTone.border }]}>
-                              <Text style={[styles.pillText, { color: categoryTone.text }]}>
-                                {complaint.category ? complaint.category.charAt(0).toUpperCase() + complaint.category.slice(1) : 'General'}
-                              </Text>
-                            </View>
-                            <View style={[styles.pill, { backgroundColor: priorityTone.bg, borderColor: priorityTone.border }]}>
-                              <Text style={[styles.pillText, { color: priorityTone.text }]}>
-                                {complaint.priority ? complaint.priority.charAt(0).toUpperCase() + complaint.priority.slice(1) : 'Medium'} Priority
-                              </Text>
-                            </View>
-                          </View>
+                          <TouchableOpacity accessibilityRole="button" style={{minHeight:44,justifyContent:'center'}} onPress={()=>navigation.navigate('ComplaintDetail',{id:complaint.id})}>
+                            <Text style={styles.historySubject}>{complaint.subject} ›</Text>
+                          </TouchableOpacity>
+                          <Text>{complaint.category}</Text>
                         </View>
                         <StatusBadge status={complaint.status} type="complaint" />
                       </View>
-                      <Text style={styles.historyDescription}>{complaint.description}</Text>
+                      <Text numberOfLines={2} style={styles.historyDescription}>{complaint.description}</Text>
                       {Array.isArray(complaint.photos) && complaint.photos.length > 0 && (
                         <View style={styles.historyPhotosRow}>
                           {complaint.photos.map((photo, photoIndex) => (
@@ -503,10 +491,10 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
                               onPress={() => openComplaintPhoto(guest ? 'guest' : 'student', complaint.id, photo)}
                               style={styles.historyPhotoChip}
                             >
-                              <ImageIcon size={14} color={colors.primary} />
-                              <Text style={styles.historyPhotoChipText}>
-                                Photo {photoIndex + 1}
-                              </Text>
+                              {token?<Image style={{width:48,height:48,borderRadius:10}} source={{
+                                uri:API_BASE_URL+'/'+(guest?'guest':'student')+'/complaints/'+complaint.id+'/photos/'+encodeURIComponent(photo.key),
+                                headers:{Authorization:'Bearer '+token}
+                              }}/>:<ImageIcon size={20} color={colors.primary}/>}
                             </TouchableOpacity>
                           ))}
                         </View>
@@ -831,8 +819,8 @@ const styles = StyleSheet.create({
   historyTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   historyTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
   filterButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 10,
     backgroundColor: colors.card,
     borderWidth: 1,
@@ -872,7 +860,7 @@ const styles = StyleSheet.create({
   modalContent: { padding: 18, paddingBottom: 32, gap: 16 },
   modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   modalTitle: { flex: 1, fontSize: 20, fontWeight: '700', color: colors.text },
-  modalClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  modalClose: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   modalFields: { gap: 12 },
   modalActions: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
 });

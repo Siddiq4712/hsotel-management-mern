@@ -4,6 +4,7 @@ import { FullWindowOverlay } from 'react-native-screens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from './ReferenceDesign';
 import colors from '../../theme/colors';
+import NoticeCloseButton from './NoticeCloseButton';
 import { dismissNotice, getNotice, subscribeToNotice } from '../../utils/appAlert';
 
 export default function AppNotice() {
@@ -34,9 +35,7 @@ export default function AppNotice() {
               <Text style={styles.actionText}>{notice.action.text}</Text>
             </Pressable>
           )}
-          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss message" onPress={dismissNotice} style={styles.action}>
-            <Text style={styles.actionText}>OK</Text>
-          </Pressable>
+          <NoticeCloseButton onPress={dismissNotice} />
         </View>
       </View>
     </View>

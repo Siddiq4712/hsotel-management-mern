@@ -64,6 +64,11 @@ import ManageRebates from './components/warden/ManageRebates';
 import DayReductionRequestsWarden from './components/warden/DayReductionRequests';
 
 // Student Components
+import ExitMessStrength from './components/mess/ExitMessStrength';
+import ExitMovement from './components/workflow/ExitMovement';
+import ExitNotices from './components/workflow/ExitNotices';
+import ApprovalDashboard from './components/workflow/ApprovalPreview';
+import StudentExitRequests from './components/student/StudentExitRequests';
 import StudentDashboard from './components/student/StudentDashboard';
 import ApplyLeave from './components/student/ApplyLeave';
 import MyLeaves from './components/student/MyLeaves';
@@ -115,7 +120,7 @@ import MyHostelFee from './components/student/MyHostelFee';
 
 // Outpass & Parent Modules
 import OutpassLogs from './components/admin/OutpassLogs';
-import WorkflowSettings from './components/admin/WorkflowSettings';
+import LiveWorkflowSettings from './components/workflow/LiveWorkflowSettings';
 import OutpassApproval from './components/warden/OutpassApproval';
 import ParentDashboard from './components/parent/ParentDashboard';
 import TutorDashboard from './components/tutor/TutorDashboard';
@@ -278,10 +283,15 @@ const DashboardRouter = () => {
   const openMessPage = view => navigate(`/${view}${isAdmin ? '?workspace=mess' : ''}`);
 
   const renderComponent = () => {
+    if (currentView === 'exit-notices') return <ExitNotices composer={['admin','warden','associate_warden'].includes(workspace)}/>;
+    if (currentView === 'exit-strength' && workspace === 'mess') return <ExitMessStrength/>;
+    if (currentView === 'exit-movement' && ['warden','security'].includes(workspace)) return <ExitMovement/>;
+    if (currentView === 'exit-approvals' && ['associate_warden','warden','parent','tutor','admin','principal'].includes(workspace)) return <ApprovalDashboard live/>;
     if (currentView === 'manage-inventories' && user?.role === 'admin') return <ManageInventories />;
     switch (workspace) {
       case 'principal':
       case 'associate_warden':
+        if (currentView === 'workflow-settings') return <LiveWorkflowSettings />;
         return <OversightWorkspace role={workspace} />;
 
       // ================= ADMIN =================
@@ -339,7 +349,7 @@ const DashboardRouter = () => {
           case 'outpass-logs':
             return <OutpassLogs />;
           case 'workflow-settings':
-            return <WorkflowSettings />;
+            return <LiveWorkflowSettings admin />;
           default:
             return <AdminDashboard />;
         }
@@ -347,6 +357,8 @@ const DashboardRouter = () => {
       // ================= WARDEN =================
       case 'warden':
         switch (currentView) {
+          case 'workflow-settings':
+            return <LiveWorkflowSettings />;
           case 'menus':
             return <WeeklyMenuWorkspace />;
           case 'weekly-menu':
@@ -407,6 +419,8 @@ const DashboardRouter = () => {
             return <ApplyLeave />;
           case 'day-reduction':
             return <ApplyDayReduction />;
+          case 'exit-requests':
+            return <StudentExitRequests />;
           case 'my-leaves':
             return <MyLeaves />;
           case 'submit-complaint':
@@ -520,7 +534,7 @@ const DashboardRouter = () => {
         }
 
       case 'security':
-        return <SecurityDashboard />;
+        return <SecurityDashboard onOpenGatePass={() => navigate({ pathname:'/exit-movement', search:location.search })} />;
 
       // ================= PARENT =================
       case 'parent':
@@ -596,11 +610,25 @@ const DashboardRouter = () => {
   );
 };
 
+const ApprovalPreview = import.meta.env.DEV ? React.lazy(() => import('./components/workflow/ApprovalPreview')) : null;
+const ExitPreview = import.meta.env.DEV ? React.lazy(() => import('./components/student/ExitPreview')) : null;
+const WorkflowPreview = import.meta.env.DEV
+  ? React.lazy(() => import('./components/workflow/WorkflowPreview'))
+  : null;
 const DevUiKit = import.meta.env.DEV
   ? React.lazy(() => import('./components/ui/UiKitPage'))
   : null;
 
 function App() {
+  if (ApprovalPreview && /^\/approval-preview\/?$/.test(window.location.pathname)) {
+    return <React.Suspense fallback="Loading…"><ApprovalPreview /></React.Suspense>;
+  }
+  if (ExitPreview && window.location.pathname === '/exit-request-preview') {
+    return <React.Suspense fallback="Loading…"><ExitPreview /></React.Suspense>;
+  }
+  if (WorkflowPreview && /^\/workflow-preview\/?$/.test(window.location.pathname)) {
+    return <React.Suspense fallback={<main>Loading workflow preview…</main>}><WorkflowPreview /></React.Suspense>;
+  }
   if (DevUiKit && /^\/ui-kit\/?$/.test(window.location.pathname)) {
     return <Router>
       <React.Suspense fallback={<main>Loading UI kit…</main>}>

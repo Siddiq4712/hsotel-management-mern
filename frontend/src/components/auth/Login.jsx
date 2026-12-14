@@ -4,10 +4,13 @@ import AndroidAppDownloadButton from '../common/AndroidAppDownloadButton';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { User, Lock, ArrowRight } from 'lucide-react';
-import { Button, Form, Input, Modal, message } from 'antd';
+import { Button, Form, Input, Modal } from 'antd';
+import { message } from '../common/workspaceFeedback';
+import WorkspaceAlert from '../common/WorkspaceAlert';
 import { GoogleOutlined } from '@ant-design/icons';
 import { authAPI } from '../../services/api';
 import './Login.css'; // Import the CSS file
+import { googleSignInMessage, signInRequestMessage } from '../../../../shared/signInMessages.js';
 import necLogo from '/nec-logo.png';
 import necImage from '/nec_image.jpg';
 
@@ -33,7 +36,6 @@ const Login = () => {
   useEffect(() => {
     const urlParams = new URLSearchParams(location.search);
     const error = urlParams.get('error');
-    const errorMessage = urlParams.get('message');
     const logindirect = urlParams.get('logindirect');
     
     if (logindirect) {
@@ -41,35 +43,9 @@ const Login = () => {
     }
     
     if (error) {
-      let displayMessage = 'Authentication failed';
-      
-      switch (error) {
-        case 'access_denied':
-          displayMessage = 'Access denied. Please try again.';
-          break;
-        case 'not_registered':
-          displayMessage = errorMessage ? 
-            decodeURIComponent(errorMessage) : 
-            'Your account is not registered in the system. Please contact your administrator.';
-          break;
-        case 'account_inactive':
-          displayMessage = 'Your account is inactive. Please contact your administrator.';
-          break;
-        case 'invalid_role':
-          displayMessage = 'Your account does not have valid permissions.';
-          break;
-        case 'server_error':
-          displayMessage = 'Server error occurred. Please try again later.';
-          break;
-        case 'oauth_failed':
-          displayMessage = 'Google authentication failed. Please try again.';
-          break;
-        default:
-          displayMessage = 'An error occurred during authentication.';
-      }
-      
+      const displayMessage = googleSignInMessage(error);
       setOauthError(displayMessage);
-      message.error(displayMessage, 8);
+      message.error(displayMessage);
       
       window.history.replaceState({}, document.title, window.location.pathname);
     }
@@ -106,7 +82,7 @@ const Login = () => {
       completeLogin(data.token, data.user);
       navigate('/dashboard', { replace: true });
     } catch (failure) {
-      setActivationError(failure.response?.data?.message || 'Unable to set your password.');
+      setActivationError(signInRequestMessage(failure, 'Unable to set your password. Try again.'));
     } finally {
       setActivating(false);
     }
@@ -127,8 +103,8 @@ const Login = () => {
     setGoogleLoading(true);
     try {
       await authAPI.googleLogin();
-    } catch {
-      message.error('Unable to start Google sign-in. Please try again.');
+    } catch (failure) {
+      setOauthError(signInRequestMessage(failure, 'Unable to start Google sign-in. Try again.'));
       setGoogleLoading(false);
     }
   };
@@ -223,7 +199,7 @@ const Login = () => {
               <Form.Item label="Confirm new password" name="confirmPassword" rules={[{ required: true }]}>
                 <Input.Password autoComplete="new-password" />
               </Form.Item>
-              {activationError && <p role="alert">{activationError}</p>}
+              {activationError && <WorkspaceAlert type="error" title={activationError} />}
             </Form>
           </Modal>
 

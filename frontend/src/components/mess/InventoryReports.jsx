@@ -103,7 +103,7 @@ export default function InventoryReports({ initialKind = 'consumption' }) {
       <div className="workspace-data-toolbar scope-report-controls mess-report-filter">{controls}</div>
       {error && <div className="workspace-data-content"><Alert type="error" showIcon title={error}
         action={<Button onClick={() => policy ? setRefresh(value => value + 1) : setPolicyRevision(value => value + 1)}>Retry</Button>} /></div>}
-      {(busy || policyLoading) && <div className="workspace-data-content"><Alert type="info" title={policyLoading ? 'Loading report scope…' : 'Loading report preview…'} /></div>}
+      {(busy || policyLoading) && <div className="workspace-data-content"><Alert persistent type="info" title={policyLoading ? 'Loading report scope…' : 'Loading report preview…'} /></div>}
       {report && <>
         <div className="report-overview">
           <div className="report-context"><Typography.Text>{reportContext}</Typography.Text>

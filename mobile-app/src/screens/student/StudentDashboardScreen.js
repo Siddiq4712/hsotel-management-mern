@@ -1,4 +1,7 @@
-import { withScreenPermission } from '../../auth/PermissionContext';
+import { nextCalendarMonth } from '../../utils/calendarMonth';
+import TodayCard from '../../components/student/TodayCard';
+import { ErrorState } from '../../components/common/States';
+import { usePermissions, withScreenPermission } from '../../auth/PermissionContext';
 import HighlightCard, { highlightStyles } from '../../components/common/HighlightCard';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
@@ -18,10 +21,10 @@ import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import { expenseChartData } from '../../utils/expenseChartData';
 import { useAuth } from '../../hooks/useAuth';
 import { 
-  Bed, Receipt, Calendar, Home, CreditCard, 
+  Bed, Receipt, Home, CreditCard,
   FileText, Utensils, AlertTriangle, 
   ChevronLeft, ChevronRight, LayoutGrid, RefreshCw, 
-  CheckCircle2, QrCode
+  CheckCircle2
 } from 'lucide-react-native';
 import { BarChart } from 'react-native-chart-kit';
 import moment from 'moment';
@@ -31,6 +34,8 @@ import Header from '../../components/student/StudentHeader';
 const StudentDashboardScreen = ({ navigation }) => {
   const { width } = useWindowDimensions();
   const { user } = useAuth();
+  const { can } = usePermissions();
+  const [failed,setFailed]=useState(false);
   const [profile, setProfile] = useState(null);
   const [monthlyCharges, setMonthlyCharges] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -39,14 +44,14 @@ const StudentDashboardScreen = ({ navigation }) => {
   const [messExpenseChartData, setMessExpenseChartData] = useState(null);
   const [attendanceHeatmapData, setAttendanceHeatmapData] = useState([]);
   const [selectedYear, setSelectedYear] = useState(moment().year());
-  const [selectedMonth, setSelectedMonth] = useState(moment().month() + 1);
+  const [calendarMonth, setCalendarMonth] = useState(() => moment().startOf('month'));
   const expenseRequest = useRef(0);
   const loadedChartYear = useRef(null);
   const heatmapRequest = useRef(0);
 
   const fetchProfile = useCallback(async (force = false) => {
     try { setProfile((await getDashboardResource('/student/profile', {}, { force })).data.data); }
-    catch (e) { console.error(e); }
+    catch (e) { setFailed(true); }
     finally { setLoading(false); }
   }, []);
 
@@ -58,7 +63,7 @@ const StudentDashboardScreen = ({ navigation }) => {
       const food = summary.historicalMessAmount ?? Number(summary.monthlyCalculatedDailyRate || 0) * Number(summary.studentTotalManDaysForMonth || 0);
       const flatFees = (summary.flatFees || []).reduce((sum, fee) => sum + Number(fee.amount || 0), 0);
       setMonthlyCharges(Number(summary.historicalFinalAmount ?? (Number(food) + Number(summary.totalMonthlySpecialFoodCost || 0) + flatFees)));
-    } catch (e) { setMonthlyCharges(null); console.error(e); }
+    } catch (e) { setMonthlyCharges(null); setFailed(true); }
   }, []);
 
   const fetchExpenses = useCallback(async (force = false) => {
@@ -69,32 +74,33 @@ const StudentDashboardScreen = ({ navigation }) => {
       if (request !== expenseRequest.current) return;
       loadedChartYear.current = selectedYear;
       setMessExpenseChartData(current => expenseChartData(current, messRes.data.data, selectedYear, moment.monthsShort()));
-    } catch (e) { console.error(e); }
+    } catch (e) { setFailed(true); }
     finally { if (request === expenseRequest.current) setChartLoading(false); }
   }, [selectedYear]);
 
   const fetchHeatmap = useCallback(async (force = false) => {
     const request = ++heatmapRequest.current;
     try {
-      const start = moment().year(selectedYear).month(selectedMonth - 1).startOf('month').format('YYYY-MM-DD');
+      const start = calendarMonth.clone().format('YYYY-MM-DD');
       const end = moment(start).endOf('month').format('YYYY-MM-DD');
       const res = await getDashboardResource('/student/attendance', { from_date: start, to_date: end }, { force });
       if (request === heatmapRequest.current) setAttendanceHeatmapData(res.data.data || []);
-    } catch (e) { console.error(e); }
-  }, [selectedYear, selectedMonth]);
+    } catch (e) { setFailed(true); }
+  }, [calendarMonth]);
 
   useAfterPaintFocusEffect(useCallback(() => { fetchProfile(); fetchCharges(); }, [fetchProfile, fetchCharges]));
   useAfterPaintFocusEffect(useCallback(() => { fetchExpenses(); return () => { expenseRequest.current++; }; }, [fetchExpenses]));
   useAfterPaintFocusEffect(useCallback(() => { fetchHeatmap(); return () => { heatmapRequest.current++; }; }, [fetchHeatmap]));
 
   const onRefresh = async () => {
+    setFailed(false);
     setRefreshing(true);
     await Promise.all([fetchProfile(true), fetchCharges(true), fetchExpenses(true), fetchHeatmap(true)]);
     setRefreshing(false);
   };
 
   const heatmapDays = useMemo(() => {
-    const firstDay = moment().year(selectedYear).month(selectedMonth - 1).startOf('month');
+    const firstDay = calendarMonth.clone();
     const start = firstDay.clone().startOf('week');
     const end = firstDay.clone().endOf('month').endOf('week');
     const days = [];
@@ -105,21 +111,18 @@ const StudentDashboardScreen = ({ navigation }) => {
       curr.add(1, 'day');
     }
     return days;
-  }, [selectedYear, selectedMonth, attendanceHeatmapData]);
+  }, [calendarMonth, attendanceHeatmapData]);
 
   const recorded = attendanceHeatmapData.filter(row => ['P', 'A', 'OD'].includes(row.status));
   const attended = recorded.filter(row => row.status === 'P' || row.status === 'OD').length;
   const ratio = recorded.length ? Math.round(attended / recorded.length * 100) : null;
   const name = profile?.userName || profile?.username || user?.username || user?.userName || 'Student';
   const room = profile?.tbl_RoomAllotments?.[0]?.HostelRoom?.room_number;
-  const openWorkflow = workflow => navigation.navigate('Attendance', { workflow, view: 'form', request: Date.now() });
   const actions = [
-    ['Leave', Calendar, colors.primary, colors.primarySoft, () => openWorkflow('leave')],
-    ['Reduction', FileText, colors.accent, colors.accentSoft, () => openWorkflow('reduction')],
-    ['Gate Pass', QrCode, colors.accent, colors.accentSoft, () => openWorkflow('gatepass')],
-    ['Complaint', AlertTriangle, colors.warning, colors.warningSoft, () => navigation.navigate('Profile', { screen: 'Complaints' })],
-    ['Additional Food', Utensils, colors.primary, colors.primarySoft, () => navigation.navigate('MessCharges', { screen: 'FoodOrder' })],
-  ].sort(([a], [b]) => a.localeCompare(b));
+    ...(can('my-exit-requests') ? [['Exit requests', FileText, colors.primary, colors.primarySoft, () => navigation.navigate('ExitStudentList')]] : []),
+    ...(can('my-complaints') ? [['Complaint', AlertTriangle, colors.warning, colors.warningSoft, () => navigation.navigate('Attendance', { workflow: 'complaint', request: Date.now() })]] : []),
+    ...(can('my-food') ? [['Additional Food', Utensils, colors.primary, colors.primarySoft, () => navigation.navigate('MessCharges', { screen: 'FoodOrder' })]] : []),
+  ];
   const chartData = useMemo(() => {
     if (!messExpenseChartData) return null;
     const end = selectedYear === moment().year() ? moment().month() + 1 : 12;
@@ -137,15 +140,15 @@ const StudentDashboardScreen = ({ navigation }) => {
         <View style={{ flex: 1, gap: 6 }}><Text style={styles.title}>Hi, {name}</Text>
           <Text style={styles.subtitle}>{[profile?.Hostel?.name, room && `Room ${room}`].filter(Boolean).join(' · ') || 'Your student workspace'}</Text>
         </View>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Refresh dashboard" onPress={onRefresh} style={styles.iconButton}>
-          <RefreshCw size={19} color={colors.mutedText} />
-        </TouchableOpacity>
+
       </View>
       {loading && !refreshing && <ActivityIndicator color={colors.primary} />}
+      <TodayCard navigation={navigation} refreshing={refreshing}/>
+      {failed&&<ErrorState message="Some dashboard data could not be loaded." onRetry={onRefresh}/>}
       <View style={styles.stats}>
         <Card style={styles.stat}><Text style={styles.eyebrow}>ATTENDANCE</Text>
           <Text style={[styles.statValue, { color: colors.primaryDark }]}>{ratio == null ? '—' : `${ratio}%`}</Text>
-          <Text style={styles.small}>{moment().month(selectedMonth - 1).format('MMMM')} · P / OD</Text>
+          <Text style={styles.small}>{calendarMonth.format('MMMM YYYY')} · P / OD</Text>
         </Card>
         <Card style={styles.stat}><Text style={styles.eyebrow}>YOUR ROOM</Text>
           <Text style={[styles.statValue, { color: colors.primaryDark }, !room && { fontSize: 16 }]}>{room || 'Not allotted'}</Text>
@@ -159,7 +162,7 @@ const StudentDashboardScreen = ({ navigation }) => {
         </View>
         <View style={{ gap: 4, marginTop: 10 }}>
           <Text adjustsFontSizeToFit minimumFontScale={0.7} numberOfLines={1} style={styles.feeValue}>{profile?.Hostel?.show_fee_reminder == 1 ? `₹${profile?.Hostel?.annual_fee_amount ?? '—'}` : monthlyCharges == null ? '—' : `₹${monthlyCharges.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</Text>
-          <Text style={[highlightStyles.detail, { fontSize: 11, lineHeight: 17 }]}>Includes food, additional orders and approved reductions.</Text>
+          <Text style={[highlightStyles.detail, { fontSize: 11, lineHeight: 17 }]}>{profile?.Hostel?.show_fee_reminder == 1 ? 'Annual hostel fee due. Contact the hostel office.' : 'Includes food, additional orders and approved reductions.'}</Text>
         </View>
         <Button variant="secondary" onPress={() => navigation.navigate('MessCharges', { screen: 'MessOverview' })}
           style={[highlightStyles.button, { alignSelf: 'flex-start', marginTop: 12, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 14, gap: 10 }]}>
@@ -167,21 +170,19 @@ const StudentDashboardScreen = ({ navigation }) => {
         </Button>
       </HighlightCard>
       <View style={styles.sectionRow}><Text style={styles.sectionTitle}>Quick actions</Text>
-        <View style={styles.swipeHint}><Text style={styles.small}>Swipe</Text><ChevronRight size={15} color={colors.mutedText} /></View>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled directionalLockEnabled
-        contentContainerStyle={styles.quickRow}>
+      <View style={styles.quickRow}>
         {actions.map(([label, Icon, color, backgroundColor, onPress]) => <TouchableOpacity key={label} onPress={onPress}
           accessibilityRole="button" accessibilityLabel={label} style={styles.quickAction}>
           <View style={[styles.quickIcon, { backgroundColor }]}><Icon size={22} color={color} /></View>
           <Text style={styles.quickLabel}>{label}</Text>
         </TouchableOpacity>)}
-      </ScrollView>
+      </View>
       <View style={styles.sectionRow}><Text style={styles.sectionTitle}>Mess expenses</Text>
         <View style={styles.yearControl}>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Previous year" style={styles.iconButton} onPress={() => setSelectedYear(y => y - 1)}><ChevronLeft size={18} color={colors.mutedText} /></TouchableOpacity>
           <Text style={styles.year}>{selectedYear}</Text>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Next year" style={styles.iconButton} onPress={() => setSelectedYear(y => y + 1)}><ChevronRight size={18} color={colors.mutedText} /></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Next year" disabled={selectedYear >= moment().year()} style={styles.iconButton} onPress={() => setSelectedYear(y => y + 1)}><ChevronRight size={18} color={colors.mutedText} /></TouchableOpacity>
         </View>
       </View>
       <Card style={{ padding: 12, overflow: 'hidden' }}>
@@ -197,9 +198,9 @@ const StudentDashboardScreen = ({ navigation }) => {
       </View>
       <Card>
         <View style={styles.sectionRow}>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Previous calendar month" style={styles.iconButton} onPress={() => setSelectedMonth(m => m === 1 ? 12 : m - 1)}><ChevronLeft size={20} color={colors.mutedText} /></TouchableOpacity>
-          <Text style={styles.sectionTitle}>{moment().month(selectedMonth - 1).format('MMMM')}</Text>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Next calendar month" style={styles.iconButton} onPress={() => setSelectedMonth(m => m === 12 ? 1 : m + 1)}><ChevronRight size={20} color={colors.mutedText} /></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Previous calendar month" style={styles.iconButton} onPress={() => setCalendarMonth(m => nextCalendarMonth(m,-1,moment()))}><ChevronLeft size={20} color={colors.mutedText} /></TouchableOpacity>
+          <Text style={styles.sectionTitle}>{calendarMonth.format('MMMM YYYY')}</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Next calendar month" disabled={calendarMonth.isSameOrAfter(moment(), "month")} style={styles.iconButton} onPress={() => setCalendarMonth(m => nextCalendarMonth(m,1,moment()))}><ChevronRight size={20} color={colors.mutedText} /></TouchableOpacity>
         </View>
         <AttendanceCalendar days={heatmapDays} />
         <Text style={[styles.small, { marginTop: 12 }]}>P · Present     A · Absent     OD · On duty</Text>
@@ -210,14 +211,15 @@ const StudentDashboardScreen = ({ navigation }) => {
 const ATTENDANCE_CALENDAR_TONES = {
   P: [colors.successSoft, colors.success],
   A: [colors.dangerSoft, colors.danger],
-  OD: [colors.primarySoft, colors.primary],
+  OD: [colors.accentSoft, colors.accent],
+  H: [colors.primarySoft, colors.primary],
 };
 const AttendanceCalendar = React.memo(function AttendanceCalendar({ days }) {
   return <View style={styles.calendar}>
     {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((label, index) => <Text key={index} style={styles.dayLabel}>{label}</Text>)}
     {days.map(day => {
       const tone = ATTENDANCE_CALENDAR_TONES[day.status];
-      return <View key={day.key} style={[styles.day, !day.isCurrentMonth && { opacity: 0.4 },
+      return <View key={day.key} accessible accessibilityLabel={day.date.format('D MMMM YYYY') + ', ' + ({P:'Present',A:'Absent',OD:'On duty',H:'Holiday'}[day.status] || day.status || 'Not recorded')} style={[styles.day, !day.isCurrentMonth && { opacity: 0.4 },
         tone && { backgroundColor: tone[0] }]}>
         <Text style={[styles.dayText, tone && { color: tone[1] }]}>{day.date.date()}</Text>
         {tone && <Text allowSmallText style={{ fontSize: 9, lineHeight: 11, fontWeight: '700', color: tone[1] }}>{day.status}</Text>}
@@ -245,8 +247,8 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 23, color: colors.text, fontWeight: '700' }, small: { fontSize: 12, color: colors.mutedText, lineHeight: 18 },
   feeCard: { borderRadius: 24, padding: 20, gap: 10, boxShadow: 'none' }, feeLabel: { color: colors.card, fontSize: 9, fontWeight: '700', letterSpacing: 0.7 },
   feeValue: { color: colors.card, fontSize: typography.amount, lineHeight: 36, fontWeight: '800' }, feeDetail: { color: colors.card, fontSize: 13, lineHeight: 20 },
-  sectionTitle: { color: colors.text, fontSize: typography.section, fontWeight: '700' }, quickRow: { gap: 12, paddingBottom: 4 }, swipeHint: { flexDirection: 'row', alignItems: 'center', gap: 2 }, chart: { borderRadius: 12, marginLeft: -8 },
-  quickAction: { width: 104, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.card, padding: 12, minHeight: 100, borderWidth: 1, borderColor: colors.border, borderRadius: 16 },
+  sectionTitle: { color: colors.text, fontSize: typography.section, fontWeight: '700' }, quickRow: { flexDirection:'row',gap: 8, paddingBottom: 4 }, swipeHint: { flexDirection: 'row', alignItems: 'center', gap: 2 }, chart: { borderRadius: 12, marginLeft: -8 },
+  quickAction: { flex:1, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.card, padding: 12, minHeight: 100, borderWidth: 1, borderColor: colors.border, borderRadius: 16 },
   quickIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 12 }, quickLabel: { color: colors.text, fontSize: 12, fontWeight: '600', textAlign: 'center' },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
   yearControl: { flexDirection: 'row', alignItems: 'center' }, year: { fontSize: 13, fontWeight: '600', color: colors.mutedText },

@@ -1,9 +1,10 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { PermissionTouchable, withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from '../../components/common/ReferenceDesign';
 import { useStudentVisible } from '../../components/student/StudentPresentation';
 import colors from '../../theme/colors';
 import React, { useEffect, useState } from 'react';
-import { View, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import * as Location from 'expo-location';
 import Header from '../../components/student/StudentHeader';

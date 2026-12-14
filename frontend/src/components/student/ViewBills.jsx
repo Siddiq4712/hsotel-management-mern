@@ -1,7 +1,8 @@
 import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import { Card, Table, Tag, Spin, Empty, Typography, Statistic, Row, Col, message, Tooltip } from 'antd';
+import { Card, Table, Tag, Spin, Empty, Typography, Statistic, Row, Col, Tooltip } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { 
   DollarSign, AlertTriangle, CheckCircle, Calendar, 
   FileText, Download, CreditCard, Clock, XCircle

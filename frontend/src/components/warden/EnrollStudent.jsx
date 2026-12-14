@@ -6,7 +6,8 @@ import './ImportPreview.css';
 import { useScopeDraft, useScopeForm } from '../common/WorkspaceScope';
 import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
-import { Card, Form, Input, InputNumber, Select, Checkbox, Typography, Row, Col, Divider, message, ConfigProvider, Skeleton, Steps, Tag, Descriptions, Upload, Table, Tabs, Modal, Space, Tooltip, Badge } from 'antd';
+import { Card, Form, Input, InputNumber, Select, Checkbox, Typography, Row, Col, Divider, ConfigProvider, Skeleton, Steps, Tag, Descriptions, Upload, Table, Tabs, Modal, Space, Tooltip, Badge } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import { 
   User, CheckCircle2, AlertCircle, Bed,
@@ -521,7 +522,7 @@ const EnrollStudent = () => {
             </Form>
           </Card>
         ) : <>
-        <Alert type="info" showIcon title="Student enrollment follows the hostel assigned to each batch." className="mb-6" />
+        <Alert persistent type="info" showIcon title="Student enrollment follows the hostel assigned to each batch." className="mb-6" />
 
         {/* Tab Navigation */}
         <div className="mb-6">
@@ -611,7 +612,7 @@ const EnrollStudent = () => {
                             <Option value="nec">National Engineering College (NEC)</Option>
                           </Select>
                         </Form.Item>
-                        <Alert type="info" showIcon title="LAPC students are admitted through Excel only." description="Use Bulk Import & Preview and select LAPC as the target college." className="mb-4" />
+                        <Alert persistent type="info" showIcon title="LAPC students are admitted through Excel only." description="Use Bulk Import & Preview and select LAPC as the target college." className="mb-4" />
                         <Form.Item name="erp_batch_year" label="Batch Admission Year" rules={[{ required: true, message: 'Enter the student batch year from ERP' }, { type: 'number', min: 2000, max: 2100 }]}>
                           <InputNumber min={2000} max={2100} precision={0} placeholder="e.g. 2024" style={{ width: '100%' }} />
                         </Form.Item>

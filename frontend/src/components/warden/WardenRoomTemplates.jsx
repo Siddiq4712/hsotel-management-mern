@@ -1,6 +1,8 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState } from 'react';
-import { Alert, Form, Input, InputNumber, Modal, Table, message } from 'antd';
+import { Form, Input, InputNumber, Modal, Table } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import { wardenAPI } from '../../services/api';
 import { Layers, Pencil, Trash2 } from 'lucide-react';
 import { useScopeForm } from '../common/WorkspaceScope';

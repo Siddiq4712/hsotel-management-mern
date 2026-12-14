@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authAPI, setAuthToken } from '../api/api';
 import { normalizeRole } from '../utils/role';
 import { registerMobilePushToken, unregisterMobilePushToken } from '../services/fcm';
+import { signInRequestMessage } from '../../../shared/signInMessages.js';
 
 export const AuthContext = createContext();
 const supportsPush = user => !['staff', 'guest'].includes(user?.role);
@@ -79,7 +80,7 @@ export const AuthProvider = ({ children }) => {
       console.error('Login error:', error.response?.data || error.message);
       return {
         success: false,
-        message: error.response?.data?.message || error.message || 'Login failed'
+        message: signInRequestMessage(error)
       };
     }
   };

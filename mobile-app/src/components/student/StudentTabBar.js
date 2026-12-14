@@ -1,6 +1,7 @@
+import TouchableOpacity from '../common/Touchable';
 import { Text } from "../common/ReferenceDesign";
 import React, { useEffect, useState } from 'react';
-import { View, TouchableOpacity, StyleSheet, Keyboard } from 'react-native';
+import { View, StyleSheet, Keyboard } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import colors from '../../theme/colors';
 

@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import MoreSectionNav from '../../components/common/MoreSectionNav';
@@ -6,7 +7,8 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { Alert, View, FlatList, TouchableOpacity, ActivityIndicator, Modal, ScrollView } from 'react-native';
+import { AppAlert } from '../../utils/appAlert';
+import { View, FlatList, ActivityIndicator, Modal, ScrollView } from 'react-native';
 
 import { wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
@@ -48,13 +50,13 @@ const ManageStudentsScreen = () => {
         : contact
       ) }));
     } catch (error) {
-      Alert.alert('Could not update parent sign-in', error.response?.data?.message || 'Please try again.');
+      AppAlert.alert('Could not update parent sign-in', error.response?.data?.message || 'Please try again.');
     } finally {
       setSavingGuardian(null);
     }
   };
 
-  const confirmGuardianUpdate = relative => Alert.alert(
+  const confirmGuardianUpdate = relative => AppAlert.alert(
     relative.loginOverride ? 'Remove the parent sign-in override?' : 'Allow parent sign-in for this mobile number?',
     relative.phone,
     [{ text: 'Cancel', style: 'cancel' }, {

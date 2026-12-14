@@ -1,7 +1,8 @@
 import { PermissionPopconfirm as Popconfirm } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect } from 'react';
-import { Card, Form, Select, Input, InputNumber, Button, message, Spin, Table, Row, Col, Typography, Modal, Switch, Space } from 'antd';
+import { Card, Form, Select, Input, InputNumber, Button, Spin, Table, Row, Col, Typography, Modal, Switch, Space } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { PlusOutlined, SyncOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { messAPI } from '../../services/api';
 import moment from 'moment';

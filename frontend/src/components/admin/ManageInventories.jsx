@@ -1,6 +1,7 @@
 import MonthSelector from '../common/MonthSelector';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, Card, Form, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Button, Card, Form, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Boxes, Plus, RefreshCw, Search } from 'lucide-react';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
@@ -106,7 +107,7 @@ export default function ManageInventories() {
     </Card>
     <Modal title={editing?.id ? 'Edit inventory and assignments' : 'Create inventory'} open={Boolean(editing)}
       onCancel={() => !saving && setEditing(null)} onOk={() => form.submit()} confirmLoading={saving} okText="Review & save">
-      <Alert type="info" showIcon title="One inventory can supply multiple hostels"
+      <Alert persistent type="info" showIcon title="One inventory can supply multiple hostels"
         description="Each hostel uses one inventory. Moving an entire hostel group combines its stock with the destination inventory after confirmation. To remove a hostel, assign it to another inventory." style={{ marginBottom: 16 }} />
       <Form form={form} layout="vertical" onFinish={save}>
         <Form.Item name="name" label="Inventory name" rules={[{ required: true, whitespace: true }, { max: 150 }]}><Input /></Form.Item>

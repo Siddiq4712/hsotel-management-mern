@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Input, Modal, Space, Table, Tag, message, Select, Button, Checkbox } from 'antd';
+import { Input, Modal, Space, Table, Tag, Select, Button, Checkbox } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import { adminAPI } from '../../services/api';
 
@@ -30,7 +31,7 @@ export default function BatchAllocationReview({ open, onClose, onApplied }) {
   const selectedCount = eligibleIds.filter(id => selected.includes(id)).length;
   const selectionDisabled = loading || saving || Boolean(error) || !eligibleIds.length;
   return <Modal title="Review Batch Allocation" open={open} width={1200} onCancel={() => !saving && onClose()} onOk={() => Modal.confirm({ title: `Update ${selected.length} selected students?`, content: 'Current batch and hostel allocation will change. Historical fees, bills and attendance are preserved.', onOk: apply })} okText={`Apply to ${selected.length} Students`} confirmLoading={saving} okButtonProps={{ disabled: loading || Boolean(error) || !selected.length }} cancelButtonProps={{ disabled: saving }} mask={{ closable: !saving }}>
-    <Alert type="info" showIcon title="Review existing students before applying changes." description="Students with missing or unconfigured ERP batch years, multiple active enrollments, or rooms in a different hostel require attention first." className="mb-4" />
+    <Alert persistent type="info" showIcon title="Review existing students before applying changes." description="Students with missing or unconfigured ERP batch years, multiple active enrollments, or rooms in a different hostel require attention first." className="mb-4" />
     {error && <Alert type="error" title={error} />}
     <Space wrap className="mb-4"><Input placeholder="Search name or roll number" aria-label="Search allocation students" allowClear value={search} disabled={saving} onChange={event => { setSearch(event.target.value); setSelected([]); setCurrentPage(1); }} /><Select value={status} disabled={saving} onChange={value => { setStatus(value); setSelected([]); setCurrentPage(1); }} options={[{ value: 'changes', label: 'Changes and conflicts' }, { value: 'ready', label: 'Ready to update' }, { value: 'conflict', label: 'Conflicts' }, { value: 'all', label: 'All students' }]} /><Button onClick={load} disabled={saving}>Refresh Preview</Button></Space>
     <Space wrap className="mb-4">

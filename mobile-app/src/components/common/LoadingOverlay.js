@@ -41,7 +41,7 @@ const LoadingOverlay = ({
 };
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#0F172A80' },
+  backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: colors.overlay },
   card: { width: '100%', maxWidth: 320, padding: 24, alignItems: 'center', shadowColor: colors.text,
     shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.12, shadowRadius: 12, elevation: 8 },
   message: { alignSelf: 'stretch', marginTop: 16, fontSize: 18, lineHeight: 25, fontWeight: '700', color: colors.text, textAlign: 'center' },

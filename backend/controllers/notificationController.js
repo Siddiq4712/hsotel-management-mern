@@ -1,5 +1,6 @@
 import { Op } from 'sequelize';
-import { InAppNotification } from '../models/index.js';
+import { ExitNoticeRecipient } from '../models/exitNotices.js';
+import { InAppNotification, sequelize } from '../models/index.js';
 import { isFcmEnabled, registerDeviceToken, unregisterDeviceToken } from '../services/fcmService.js';
 
 export async function listNotifications(req,res) {
@@ -23,7 +24,11 @@ export async function readNotification(req,res) {
     if(!Number.isInteger(id)||id<=0)return res.status(400).json({message:'Invalid notification.'});
     const row=await InAppNotification.findOne({where:{id,user_id:req.user.userId}});
     if(!row)return res.status(404).json({message:'Notification not found.'});
-    if(row.status!=='read')await row.update({status:'read'});
+    await sequelize.transaction(async transaction=>{
+      if(row.status!=='read')await row.update({status:'read'},{transaction});
+      if(row.exit_notice_id)await ExitNoticeRecipient.update({read_at:new Date()},{where:{
+        user_id:req.user.userId,notice_id:row.exit_notice_id,read_at:null},transaction});
+    });
     res.json({success:true,data:row});
   }catch(error){console.error('Notification read failed:',error.message);res.status(500).json({message:'Unable to mark this notification as read.'});}
 }
@@ -31,7 +36,13 @@ export async function readAllNotifications(req,res) {
   try {
     const throughId=req.body.throughId===undefined?await InAppNotification.max('id',{where:{user_id:req.user.userId}}):Number(req.body.throughId);
     if(throughId!==null && (!Number.isInteger(throughId)||throughId<0))return res.status(400).json({message:'Invalid notification cutoff.'});
-    const [updated]=await InAppNotification.update({status:'read'}, {where:{user_id:req.user.userId,status:'unread',id:{[Op.lte]:throughId||0}}});
+    const where={user_id:req.user.userId,status:'unread',id:{[Op.lte]:throughId||0}};
+    const [updated]=await sequelize.transaction(async transaction=>{
+      const notices=await InAppNotification.findAll({where:{...where,exit_notice_id:{[Op.ne]:null}},attributes:['exit_notice_id'],transaction});
+      if(notices.length)await ExitNoticeRecipient.update({read_at:new Date()},{where:{
+        user_id:req.user.userId,notice_id:notices.map(n=>n.exit_notice_id),read_at:null},transaction});
+      return InAppNotification.update({status:'read'},{where,transaction});
+    });
     res.json({success:true,updated});
   }catch(error){console.error('Notification read-all failed:',error.message);res.status(500).json({message:'Unable to mark notifications as read.'});}
 }

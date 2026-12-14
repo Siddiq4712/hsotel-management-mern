@@ -107,8 +107,8 @@ api.interceptors.response.use(
     const status = error.response?.status;
     const backendMessage = String(error.response?.data?.message || '').toLowerCase();
     const requestUrl = String(error.config?.url || '');
-    if (status === 400 && requestUrl === '/auth/login') throw error;
-    const isLoginCall = requestUrl.includes('/auth/login') || requestUrl.includes('/auth/google/');
+    if (requestUrl === '/auth/login' || requestUrl.startsWith('/auth/google/') ||
+        requestUrl === '/auth/complete-student-activation') throw error;
     const isTokenProblem =
       error.response?.data?.code === 'ACCOUNT_INACTIVE' ||
       error.response?.data?.code === 'SESSION_EXPIRED' ||
@@ -117,14 +117,15 @@ api.interceptors.response.use(
       backendMessage.includes('jwt') ||
       backendMessage.includes('please log in again');
 
-    if (status === 401 && !isLoginCall && isTokenProblem) {
+    if (status === 401 && isTokenProblem) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       window.location.href = '/login';
       return Promise.reject(new Error('Unauthorized: Please log in again'));
     }
     const message = error.response?.data?.message || error.message || 'An unexpected error occurred';
-    if (requestUrl.startsWith('/oversight/') || requestUrl.startsWith('/outpass/')) return Promise.reject(Object.assign(new Error(message), { status }));
+    if (requestUrl.startsWith('/oversight/') || requestUrl.startsWith('/outpass/') ||
+        requestUrl.startsWith('/workflow-settings/exit-policy')) return Promise.reject(Object.assign(new Error(message), { status }));
     // Don't add "API Error:" prefix if it's just a 404 (Not Found)
     if (status === 404) {
       return Promise.reject(new Error(message));
@@ -447,6 +448,7 @@ export const studentAPI = {
   getFoodOrders: (params) => api.get('/student/food-orders', { params }),
   getFoodOrderById: (id) => api.get(`/student/food-orders/${id}`),
   cancelFoodOrder: (id) => api.put(`/student/food-orders/${id}/cancel`),
+  getMyMessOverview: (params) => api.get('/student/mess-overview', { params }),
   getMyDailyMessCharges: (params) => api.get('/student/daily-mess-charges', { params }),
 
 
@@ -707,6 +709,9 @@ export const workflowAPI = {
   updateHostelSettings: (hostelId, data) => api.put(`/admin/hostels/${hostelId}/workflow-settings`, data),
   getHostelSettingsHistory: (hostelId) => api.get(`/admin/hostels/${hostelId}/workflow-settings/history`),
   getMyHostelSettings: (params) => api.get('/workflow-settings/my-hostel', { params }),
+  listExitPolicyScopes: signal => api.get('/workflow-settings/exit-policy', { signal }),
+  getExitPolicy: (hostelId, scope, signal) => api.get(`/workflow-settings/exit-policy/${hostelId}/${scope}`, { signal }),
+  publishExitPolicy: (hostelId, scope, data) => api.put(`/workflow-settings/exit-policy/${hostelId}/${scope}`, data),
 };
 
 export default api;

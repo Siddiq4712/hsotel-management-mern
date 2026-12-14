@@ -47,7 +47,7 @@ export function ScreenPermission({ screen, children }) {
   const writes = actions.filter(action => action !== 'view' && action !== 'export');
   const readonly = writes.length > 0 && !writes.some(action => can(screen, action));
   return <ScreenPermissionContext.Provider value={screen}>
-    {readonly && <Alert type="info" showIcon title="View-only access" description="Changes are disabled for your role. You can still browse permitted information." style={{ margin: 16 }} />}
+    {readonly && <Alert persistent type="info" showIcon title="View-only access" description="Changes are disabled for your role. You can still browse permitted information." style={{ margin: 16 }} />}
     {children}
   </ScreenPermissionContext.Provider>;
 }

@@ -1,11 +1,12 @@
-import { App as AntdApp } from 'antd';
+import { useWorkspaceFeedback } from '../components/common/workspaceFeedback';
+
 
 /**
  * Custom hook for safe modal confirmations and messages
  * Suppresses Ant Design v5 theme context warnings
  */
 export const useMessActions = () => {
-  const { modal, message } = AntdApp.useApp();
+  const { modal, message } = useWorkspaceFeedback();
 
   // Suppress theme context warning by wrapping static functions
   const showDeleteConfirm = (config) => {

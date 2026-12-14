@@ -500,6 +500,15 @@ export const Holiday = sequelize.define('Holiday', {
   description: { type: DataTypes.TEXT, allowNull: true }
 }, { tableName: 'tbl_holiday', timestamps: true });
 
+export const ComplaintEvent = sequelize.define('ComplaintEvent', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  complaint_id: { type: DataTypes.INTEGER, allowNull: false, references: {model:'tbl_complaint',key:'id'}, onDelete:'CASCADE' },
+  actor_id: { type: DataTypes.INTEGER, allowNull: true },
+  status: { type: DataTypes.STRING(32), allowNull: false },
+  note: DataTypes.TEXT,
+  created_at: { type: DataTypes.DATE, allowNull:false, defaultValue:DataTypes.NOW },
+}, { tableName:'tbl_complaint_events', timestamps:false, indexes:[{fields:['complaint_id','id']}] });
+
 export const Complaint = sequelize.define('Complaint', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   student_id: { 
@@ -1247,6 +1256,9 @@ export const HostelNotice = sequelize.define('HostelNotice', {
 }, { tableName: 'tbl_hostelnotice', timestamps: true });
 
 export const InAppNotification = sequelize.define('InAppNotification', {
+  exit_notice_id: DataTypes.INTEGER,
+  link_type: DataTypes.STRING(32),
+  link_id: DataTypes.STRING(64),
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   user_id: { type: DataTypes.INTEGER, allowNull: false, references: { model: 'tbl_users', key: 'id' } },
   title: { type: DataTypes.STRING, allowNull: false },

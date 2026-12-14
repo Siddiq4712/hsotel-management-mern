@@ -9,7 +9,8 @@ export const TEXT_SIZES = Object.freeze([
 export const DEFAULT_TEXT_SIZE = 'default';
 export const MAX_TEXT_SCALE = 1.2;
 export const typography = Object.freeze({
-  pageTitle: 24, heroTitle: 22, amount: 29, section: 15, header: 14,
+  caption: 12, bodyLarge: 16, title: 20, page: 24,
+  pageTitle: 24, heroTitle: 20, amount: 29, section: 16, header: 14,
   item: 14, button: 14, body: 14, supporting: 12, metadata: 11, navigation: 11,
 });
 

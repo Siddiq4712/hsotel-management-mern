@@ -1,4 +1,5 @@
-import { Alert, Button, Card } from 'antd';
+import { Button, Card } from 'antd';
+import Alert from '../common/WorkspaceAlert';
 import EmptyState from './EmptyState';
 import "./ui.css";
 

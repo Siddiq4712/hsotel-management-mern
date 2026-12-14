@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import Screen from '../../components/common/Screen';
@@ -6,7 +7,7 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, ScrollView, ActivityIndicator, TouchableOpacity, Modal } from 'react-native';
+import { View, ScrollView, ActivityIndicator, Modal } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
 import { Wifi, Plus, Clock, DollarSign, CheckCircle, AlertCircle, TrendingUp, History } from 'lucide-react-native';

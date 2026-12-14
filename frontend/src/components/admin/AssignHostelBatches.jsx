@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Select, message } from 'antd';
+import { Modal, Select } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import { adminAPI } from '../../services/api';
 

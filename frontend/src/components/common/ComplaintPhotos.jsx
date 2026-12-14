@@ -1,9 +1,10 @@
+import { useWorkspaceFeedback } from './workspaceFeedback';
 import React, { useEffect, useRef, useState } from 'react';
-import { App, Button, Modal, Space, Spin, Typography } from 'antd';
+import { Button, Modal, Space, Spin, Typography } from 'antd';
 import { studentAPI, wardenAPI } from '../../services/api';
 
 export default function ComplaintPhotos({ role = 'student', complaint }) {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const photos = Array.isArray(complaint?.photos) ? complaint.photos : [];
   const [preview, setPreview] = useState(null);
   const [loadingKey, setLoadingKey] = useState(null);

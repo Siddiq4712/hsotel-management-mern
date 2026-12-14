@@ -5,7 +5,8 @@ import SelectionOptions from '../common/SelectionOptions';
 import Alert from '../common/WorkspaceAlert';
 import { PermissionPopconfirm as Popconfirm, PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Table, Form, Input, Select, message, Space, Typography, Checkbox, Row, Col, Skeleton, Divider, Tag, InputNumber } from 'antd';
+import { Table, Form, Input, Select, Space, Typography, Checkbox, Row, Col, Skeleton, Divider, Tag, InputNumber } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { 
   Plus, Trash2, LayoutGrid, RefreshCw, FilePlus, ClipboardCheck, Search, Download
 } from 'lucide-react';
@@ -331,7 +332,7 @@ const BedFeeManagement = () => {
               options={[{ value: 'all', label: 'All' }, { value: 'nec', label: 'NEC' }, { value: 'lapc', label: 'LAPC' }]}
             />
           </Space>
-          {addStudentError && <div role="alert"><Text type="danger">{addStudentError}</Text></div>}
+          {addStudentError && <Alert type="error" title={addStudentError} />}
           <Table
             size="small"
             loading={addStudentLoading}
@@ -441,7 +442,7 @@ const BedFeeManagement = () => {
           okText="Generate All"
         >
            <Form form={bulkForm} layout="vertical" onFinish={handleBulkSessionGenerate} className="mess-billing-form">
-              <Alert type="info" showIcon title="This applies the fee to every active student in the selected batch who requires a bed." />
+              <Alert persistent type="info" showIcon title="This applies the fee to every active student in the selected batch who requires a bed." />
               <Form.Item name="session_id" label="Target Batch" rules={[{ required: true }]}>
                 <Select placeholder="Select Batch">
                   {sessions.map(s => <Option key={s.id} value={s.id}>{s.name}</Option>)}

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Form, Modal, Select, message } from 'antd';
+import { Form, Modal, Select } from 'antd';
+import { message } from './workspaceFeedback';
 import { Building2, Warehouse } from 'lucide-react';
 import { StaffWorkspaceGuardContext } from '../../context/StaffWorkspaceContext';
 import './WorkspaceScope.css';

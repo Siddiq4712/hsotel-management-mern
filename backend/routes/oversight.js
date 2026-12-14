@@ -9,6 +9,7 @@ import { OVERSIGHT_COLLEGES, OVERSIGHT_ROLES, normalizeRole } from '../../shared
 import { PENDING_LEAVE_STATUSES } from '../../shared/workflowSettings.js';
 import { datePeriod, hostelPolicy, schoolToday } from '../services/inventoryBilling.js';
 import { loadDailyRateReport } from '../services/dailyRateReport.js';
+import { rateBreakdown } from '../services/messRateBreakdown.js';
 import { inventoryScope } from '../services/inventoryScope.js';
 import { consumptionMonth, dailyConsumptionInScope, findMonthlyConsumption, importedMonthlyConsumption } from '../services/monthlyConsumptionPeriod.js';
 import { getHostelWorkflowSettings } from '../services/workflowSettingsService.js';
@@ -473,28 +474,6 @@ async function rateFor(hostel, start, scope, access) {
   return { value: Number(data.dailyRate), month: start.slice(0, 7), source, scope: scopeLabel,
     spend: data.rateOnly ? null : Number(data.foodExpenses ?? data.totalExpenses ?? 0),
     manDays: data.rateOnly ? null : Number(data.totalManDays || 0), data };
-}
-
-const deductionLabels = { cashToken: 'Cash tokens sold', creditToken: 'Sister concern bills', specialOrders: 'Special food orders',
-  guestIncome: 'Guest meals', legacyUnclassified: 'Recorded deductions' };
-
-// The month's spending, income set against it, and man-days that produce the daily rate.
-function rateBreakdown(data) {
-  if (!data || data.rateOnly || !Array.isArray(data.expenses) || !Number(data.totalManDays)) return null;
-  const money = value => Math.round(Number(value || 0) * 100) / 100;
-  return {
-    expenses: data.expenses.map(row => ({ name: row.name, amount: money(row.amount) })).filter(row => row.amount)
-      .sort((a, b) => b.amount - a.amount),
-    gross: money(data.subTotal),
-    deductions: Object.entries(data.deductions || {}).map(([key, row]) => ({ name: deductionLabels[key] || key, amount: money(row?.amount) }))
-      .filter(row => row.amount),
-    totalDeductions: money(data.totalDeductions),
-    water: money(data.waterTotal),
-    food: money(data.foodExpenses ?? data.totalExpenses),
-    manDays: Number(data.totalManDays),
-    reductionDays: Number(data.totalReductionDays || 0),
-    rate: Number(data.dailyRate),
-  };
 }
 
 const publicRate = rate => {

@@ -10,9 +10,8 @@ import {
   Table,
   Tabs,
   Tag,
-  Typography,
-  message
-} from 'antd';
+  Typography} from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { ArrowUpRight, DoorOpen, MoveRight, RefreshCw, Search } from 'lucide-react';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import WorkspaceTableSummary from '../common/WorkspaceTableSummary';

@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { PermissionTouchable } from '../../auth/PermissionContext';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import HighlightCard, { highlightStyles } from '../../components/common/HighlightCard';
@@ -7,7 +8,7 @@ import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, FlatList, ActivityIndicator } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
 import { DollarSign, AlertTriangle, CheckCircle, Calendar, FileText, Download, CreditCard, Clock, XCircle, ExternalLink } from 'lucide-react-native';

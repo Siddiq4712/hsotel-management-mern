@@ -1,5 +1,7 @@
+import { useWorkspaceFeedback } from './workspaceFeedback';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Badge, Button, Drawer, Empty, Modal, Segmented, Spin } from 'antd';
+import { Badge, Button, Drawer, Empty, Modal, Segmented, Spin } from 'antd';
+import Alert from './WorkspaceAlert';
 import { Bell, CalendarCheck, Check, CheckCheck, Megaphone, MessageCircle, Package, Receipt, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { notificationAPI } from '../../services/api';
@@ -13,7 +15,7 @@ import {
 const icons={attendance:CalendarCheck,fee:Receipt,stock:Package,notice:Megaphone,complaint:MessageCircle};
 export default function NotificationBell() {
   const {user}=useAuth();
-  const {message}=App.useApp();
+  const {message}=useWorkspaceFeedback();
   const userId=user?.userId||user?.id;
   const [open,setOpen]=useState(false),[filter,setFilter]=useState('all');
   const [items,setItems]=useState([]),[unread,setUnread]=useState(0),[total,setTotal]=useState(0),[latestId,setLatestId]=useState(0);
@@ -80,7 +82,8 @@ export default function NotificationBell() {
       </button>
     </Badge>
     <Drawer title={<div className="flex items-center gap-2"><Bell size={20}/><span>Notifications</span><span className="text-xs font-normal text-slate-400">{unread} unread</span></div>}
-      size="min(450px, 96vw)" open={open} onClose={()=>setOpen(false)}>
+      size="min(450px, 96vw)" open={open} onClose={()=>setOpen(false)}
+      extra={<Button size="small" href="/exit-notices">Open Notices</Button>}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <Segmented aria-label="Notification filter" value={filter} onChange={setFilter} options={[{label:'All',value:'all'},{label:'Unread',value:'unread'}]}/>
         <div className="flex items-center gap-2"><Button size="small" aria-label="Refresh notifications" icon={<RefreshCw size={14}/>} onClick={()=>load()} disabled={loading}/>

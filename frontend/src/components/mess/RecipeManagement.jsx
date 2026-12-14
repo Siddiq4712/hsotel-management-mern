@@ -3,7 +3,8 @@ import { MessPageHeader } from './MessPageDesign';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
 import Alert from '../common/WorkspaceAlert';
 import React, { useState, useEffect, useCallback } from 'react';
-import { Table, Button, Tag, Space, message, Modal, Form, Input, Select, InputNumber } from 'antd';
+import { Table, Button, Tag, Space, Modal, Form, Input, Select, InputNumber } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Plus, Edit2, Trash2, Search, Save } from 'lucide-react';
 import { messAPI } from '../../services/api';
 
@@ -162,7 +163,7 @@ const RecipeManagement = () => {
             <TextArea rows={2} placeholder="Brief instructions..." />
           </Form.Item>
 
-          <Alert type="info" showIcon closable={false} title="Ingredient quantities per serving"
+          <Alert persistent type="info" showIcon closable={false} title="Ingredient quantities per serving"
             description="Enter the quantity for one serving. The system uses these amounts to calculate larger batches." />
 
           <Form.List name="items">

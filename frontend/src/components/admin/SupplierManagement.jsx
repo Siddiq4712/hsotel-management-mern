@@ -1,9 +1,10 @@
+import WorkspaceAlert from '../common/WorkspaceAlert';
 // components/admin/SupplierManagement.jsx
 import React, { useState, useEffect } from 'react';
 import { adminAPI } from '../../services/api';
 import { 
   Truck, Plus, Search, Edit, Trash2, Phone, Mail, 
-  MapPin, User, Filter, CheckCircle, AlertCircle 
+  MapPin, User, Filter
 } from 'lucide-react';
 
 const SupplierManagement = () => {
@@ -48,7 +49,6 @@ const SupplierManagement = () => {
 
   const showMessage = (type, text) => {
     setMessage({ type, text });
-    setTimeout(() => setMessage({ type: '', text: '' }), 5000);
   };
 
   const resetForm = () => {
@@ -193,20 +193,8 @@ const SupplierManagement = () => {
         </button>
       </div>
 
-      {message.text && (
-        <div className={`mb-4 p-3 rounded-control flex items-center ${
-          message.type === 'success' 
-            ? 'bg-green-100 border border-green-400 text-green-700' 
-            : 'bg-red-100 border border-red-400 text-red-700'
-        }`}>
-          {message.type === 'success' ? (
-            <CheckCircle size={20} className="mr-2" />
-          ) : (
-            <AlertCircle size={20} className="mr-2" />
-          )}
-          {message.text}
-        </div>
-      )}
+      {message.text && <WorkspaceAlert type={message.type} title={message.text} showIcon className="mb-4"
+        onDismiss={() => setMessage({ type: '', text: '' })} />}
 
       {/* Search and Filters */}
       <div className="mb-6 flex flex-col sm:flex-row gap-4">

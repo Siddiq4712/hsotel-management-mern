@@ -1,7 +1,8 @@
 import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import { Card, Form, InputNumber, message, Table, Tag, Space, Statistic, Row, Col, Typography, Divider } from 'antd';
+import { Card, Form, InputNumber, Table, Tag, Space, Statistic, Row, Col, Typography, Divider } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { wardenAPI } from '../../services/api';
 import moment from 'moment';
 

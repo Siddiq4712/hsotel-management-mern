@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import Screen from '../../components/common/Screen';
@@ -7,7 +8,7 @@ import colors from '../../theme/colors';
 import React, { useState } from 'react';
 import usePagedHistory from '../../hooks/usePagedHistory';
 import HistoryFooter from '../../components/common/HistoryFooter';
-import { View, ScrollView, ActivityIndicator, TouchableOpacity, Modal, FlatList, StyleSheet } from 'react-native';
+import { View, ScrollView, ActivityIndicator, Modal, FlatList, StyleSheet } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import { studentAPI } from '../../api/api';
 import { Search, Clock, CheckCircle, XCircle, Eye, Download, Calendar, Utensils, Info } from 'lucide-react-native';

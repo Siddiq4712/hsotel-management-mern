@@ -1,9 +1,10 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import { MessPageHeader } from './MessPageDesign';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect, useRef } from 'react';
-import { App as AntdApp, Form, Select, InputNumber, Input, Skeleton } from 'antd';
+import { Form, Select, InputNumber, Input, Skeleton } from 'antd';
 import { Plus, Trash2, Info } from 'lucide-react';
 import { messAPI, adminAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -19,7 +20,7 @@ function ChargeTotal({ label, description, amount }) {
   );
 }
 const RecordStudentSpecialMeal = ({ onSuccess }) => {
-  const { message } = AntdApp.useApp();
+  const { message } = useWorkspaceFeedback();
   const { user } = useAuth();
   const staff = useStaffWorkspace();
   const isAdmin = user?.role === 'admin';

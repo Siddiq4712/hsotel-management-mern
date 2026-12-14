@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Table, Button, Drawer, message, Typography, Select } from 'antd';
+import { Table, Button, Drawer, Typography, Select } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { messAPI } from '../../services/api';
 import moment from 'moment';
 import { DatePicker } from '../common/MomentPickers';

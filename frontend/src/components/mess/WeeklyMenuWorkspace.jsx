@@ -5,7 +5,8 @@ import { CalendarDays } from 'lucide-react';
 import { useScopeDraft } from '../common/WorkspaceScope';
 import { PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
 import React, { useEffect, useRef, useState } from 'react';
-import { Card, Checkbox, Input, InputNumber, Select, Space, Spin, Table, Tabs, Tag, Typography, message } from 'antd';
+import { Card, Checkbox, Input, InputNumber, Select, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -149,10 +150,10 @@ export default function WeeklyMenuWorkspace({ initialTab = 'today' }) {
         <Button disabled={busy} onClick={() => setDate(localToday())}>Today</Button><Button disabled={busy} onClick={load}>Refresh</Button>
       </div>
     </WorkspaceToolbar>
-    <Alert className="weekly-information" type="info" showIcon title="Your weekly plan repeats automatically" description="Change a meal or student count for this date only. Record the ingredients actually used after preparation." />
-    {monthlyPosted && <Alert type="info" showIcon title="This month was recorded through Monthly Entry."
+    <Alert persistent className="weekly-information" type="info" showIcon title="Your weekly plan repeats automatically" description="Change a meal or student count for this date only. Record the ingredients actually used after preparation." />
+    {monthlyPosted && <Alert persistent type="info" showIcon title="This month was recorded through Monthly Entry."
       action={<Link to={`/consumption-report?workspace=mess&month=${month}${planningHostelId ? `&hostel_id=${planningHostelId}` : ''}`}>View Consumption Report</Link>} />}
-    {dailyTotalPosted && <Alert type="info" showIcon title="A daily consumption total is already recorded for this date." />}
+    {dailyTotalPosted && <Alert persistent type="info" showIcon title="A daily consumption total is already recorded for this date." />}
     {monthStatus.error && <Alert type="error" showIcon title={monthStatus.error} />}
     {!metadata?.plans.length && <div className="mess-panel mess-inventory-empty">
       <MessEmpty icon={CalendarDays} title="No weekly plan" description="Start by creating your regular weekly plan.">
@@ -191,7 +192,7 @@ export default function WeeklyMenuWorkspace({ initialTab = 'today' }) {
     </Card>)}
   </>;
   const settingsPanel = configuration && <section className="mess-panel mess-form-panel weekly-settings">
-    <Alert className="weekly-information" type="info" showIcon title="Defaults for new weekly plans" description="Published plans keep their saved meal slots, timings and student count. Copy a plan into a new version to apply changed defaults. Administrators manage permissions." />
+    <Alert persistent className="weekly-information" type="info" showIcon title="Defaults for new weekly plans" description="Published plans keep their saved meal slots, timings and student count. Copy a plan into a new version to apply changed defaults. Administrators manage permissions." />
     <Field label="Default expected students"><InputNumber aria-label="Default expected students" min={0} max={100000} value={configuration.default_count} disabled={!permissions.settings}
       onChange={value => setConfiguration({ ...configuration, default_count: value })} /></Field>
     <Title level={4}>Meal slots and timings</Title>
@@ -237,7 +238,7 @@ export default function WeeklyMenuWorkspace({ initialTab = 'today' }) {
     <Modal permissionAction="generate" title="Publish weekly menu" open={!!planDraft} onCancel={() => !busy && setPlanDraft(null)} width={1200} confirmLoading={busy}
       okText="Publish plan" okButtonProps={{ disabled: !planDraft?.reason.trim() }} onOk={() => run(() => menuPlanningAPI.publish(planningHostelId,
         { ...planDraft, meals: planDraft.meals.filter(meal => meal.dishes.trim()) }), 'Weekly plan published', () => setPlanDraft(null))}>
-      {planDraft && <><Alert type="info" showIcon title="This creates a new plan version" description="Blank cells mean no meal planned. You can enter dishes freely; an ingredient template is optional. Existing daily changes and recorded meals keep their saved details." />
+      {planDraft && <><Alert persistent type="info" showIcon title="This creates a new plan version" description="Blank cells mean no meal planned. You can enter dishes freely; an ingredient template is optional. Existing daily changes and recorded meals keep their saved details." />
         <div className="weekly-form-grid">
           <Field label="Plan name"><Input aria-label="Plan name" value={planDraft.name} maxLength={120} onChange={e => setPlanDraft({ ...planDraft, name: e.target.value })} /></Field>
           <Field label="Plan type"><Select aria-label="Plan type" value={planDraft.kind} options={[{ value: 'regular', label: 'Regular weekly plan' }, { value: 'temporary', label: 'Temporary plan' }]}
@@ -263,7 +264,7 @@ export default function WeeklyMenuWorkspace({ initialTab = 'today' }) {
     <Modal permissionAction="edit" title={`Change ${override?.meal.slot.label || 'meal'} · ${date}`} open={!!override} confirmLoading={busy} onCancel={() => !busy && setOverride(null)}
       okText="Save for this date only" okButtonProps={{ disabled: !override?.reason.trim() }} onOk={() => run(() => menuPlanningAPI.override(planningHostelId, date, override.meal.slot_key,
         { ...override, meal: undefined, source_key: override.meal.source_key }), 'Date-specific change saved', () => setOverride(null))}>
-      {override && <><Alert type="info" title="The regular weekly plan continues after this date." />
+      {override && <><Alert persistent type="info" title="The regular weekly plan continues after this date." />
         <Field label="Dishes"><Input.TextArea aria-label="Override dishes" value={override.dishes} maxLength={1000} onChange={e => setOverride({ ...override, dishes: e.target.value,
           clear_ingredients: override.clear_ingredients || e.target.value !== override.meal.dishes })} /></Field>
         <Field label="Expected students"><InputNumber aria-label="Expected students" min={0} max={100000} value={override.expected_count} onChange={value => setOverride({ ...override, expected_count: value })} /></Field>
@@ -274,7 +275,7 @@ export default function WeeklyMenuWorkspace({ initialTab = 'today' }) {
     </Modal>
     <Modal permissionAction="create" title={`Record consumption · ${consumption?.meal.slot.label || ''}`} open={!!consumption} width={850} onCancel={() => !busy && setConsumption(null)}
       confirmLoading={busy} okText="Review and confirm" onOk={submitConsumption} okButtonProps={{ disabled: !consumption?.reason.trim() || !consumption?.items.length }}>
-      {consumption && <><Alert type="info" showIcon title="Enter actual ingredient quantities" description="Suggestions use the expected student count. Adjust them to what the kitchen actually used. This records inventory consumption; student attendance and billing eligibility are managed separately." />
+      {consumption && <><Alert persistent type="info" showIcon title="Enter actual ingredient quantities" description="Suggestions use the expected student count. Adjust them to what the kitchen actually used. This records inventory consumption; student attendance and billing eligibility are managed separately." />
         <p>{consumption.meal.dishes} · {consumption.meal.expected_count} expected students · {date}</p>
         <Table rowKey="_key" pagination={false} dataSource={consumption.items} scroll={{ x: 600 }} columns={[
           { title: 'Ingredient / stock unit', render: (_, row, index) => <Select aria-label={`Consumed ingredient ${index + 1}`} showSearch optionFilterProp="label" style={{ minWidth: 240, width: '100%' }} value={row.item_id || undefined} options={itemOptions}

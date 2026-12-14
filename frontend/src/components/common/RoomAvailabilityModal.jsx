@@ -1,5 +1,7 @@
+import { useWorkspaceFeedback } from './workspaceFeedback';
 import React, { useEffect, useState } from 'react';
-import { Alert, App, Button, DatePicker, Input, Modal, Radio, Skeleton, Tag, Tooltip } from 'antd';
+import { Button, DatePicker, Input, Modal, Radio, Skeleton, Tag, Tooltip } from 'antd';
+import Alert from './WorkspaceAlert';
 import { ArrowRight, Ban, CheckCircle2, MoveRight, Users } from 'lucide-react';
 import dayjs from 'dayjs';
 import './RoomAvailability.css';
@@ -82,7 +84,7 @@ function RoomMovePreview({ from, moves, unplaced }) {
  * or puts an unavailable room back into service. `setAvailability(roomId, body)` is the warden or admin API.
  */
 export default function RoomAvailabilityModal({ open, room, setAvailability, onClose, onChanged }) {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const restoring = room?.availability === 'unavailable';
   const [lookLoading, setLookLoading] = useState(false);
   const [lookError, setLookError] = useState('');

@@ -1,7 +1,8 @@
+import TouchableOpacity from './Touchable';
 import { Text } from "./ReferenceDesign";
 import colors from '../../theme/colors';
 import React from 'react';
-import { View, TouchableOpacity } from 'react-native';
+import { View } from 'react-native';
 import { User, Bed } from 'lucide-react-native';
 
 const StudentCard = ({ student, onPress, selected }) => {

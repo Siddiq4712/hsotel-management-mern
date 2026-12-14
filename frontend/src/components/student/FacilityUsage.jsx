@@ -1,8 +1,9 @@
+import WorkspaceAlert from '../common/WorkspaceAlert';
 import { PermissionNativeButton } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
 import { studentAPI } from '../../services/api';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
-import { Wifi, Plus, Clock, DollarSign, CheckCircle, AlertCircle } from 'lucide-react';
+import { Wifi, Plus, Clock, DollarSign } from 'lucide-react';
 
 const FacilityUsage = () => {
   const [facilities, setFacilities] = useState([]);
@@ -101,20 +102,8 @@ const FacilityUsage = () => {
       <WorkspaceContextHeader headingAs="h1" title="Hostel Facilities"
         description="Use available facilities and track your usage." />
 
-      {message.text && (
-        <div className={`mb-4 p-3 rounded-control flex items-center ${
-          message.type === 'success' 
-            ? 'bg-green-100 border border-green-400 text-green-700' 
-            : 'bg-red-100 border border-red-400 text-red-700'
-        }`}>
-          {message.type === 'success' ? (
-            <CheckCircle size={20} className="mr-2" />
-          ) : (
-            <AlertCircle size={20} className="mr-2" />
-          )}
-          {message.text}
-        </div>
-      )}
+      {message.text && <WorkspaceAlert type={message.type} title={message.text} showIcon className="mb-4"
+        onDismiss={() => setMessage({ type: '', text: '' })} />}
 
       {/* Available Facilities */}
       <div className="mb-8">

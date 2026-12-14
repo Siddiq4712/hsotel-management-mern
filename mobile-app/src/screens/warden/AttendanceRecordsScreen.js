@@ -1,3 +1,6 @@
+import TouchableOpacity from '../../components/common/Touchable';
+import useUnsavedChangesGuard from '../../hooks/useUnsavedChangesGuard';
+import { markRemaining, roomSections } from '../../utils/roster';
 import { withScreenPermission, PermissionTouchable } from '../../auth/PermissionContext';
 import { useEmbeddedHeader } from '../../components/common/ReferenceDesign';
 import colors from '../../theme/colors';
@@ -6,7 +9,7 @@ import Screen from '../../components/common/Screen';
 import Button from '../../components/common/Button';
 import { SearchField, AttendanceSort } from '../../components/warden/WardenUI';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, FlatList, ActivityIndicator, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, SectionList, FlatList, ActivityIndicator, StyleSheet } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import moment from 'moment';
@@ -19,12 +22,13 @@ const attendanceOptions = [['P', 'Present'], ['A', 'Absent'], ['OD', 'On duty']]
 const emptyRoster = [];
 const studentKey = student => String(student.userId ?? student.id);
 
-function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
+function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate, guardRef }) {
   const [date,setDate]=useState(new Date()),[picker,setPicker]=useState(false),[students,setStudents]=useState([]),[records,setRecords]=useState([]);
   const [search,setSearch]=useState(''),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false);
   const [loadError,setLoadError]=useState(false);
   const [changes,setChanges]=useState({});
   const embedded = useEmbeddedHeader();
+  const [initialMarks,setInitialMarks]=useState([]);
   const [attendanceFilter,setAttendanceFilter]=useState('all');
   const [sortBy,setSortBy]=useState('name');
   const attendanceDate = fixedDate || moment(date).format('YYYY-MM-DD');
@@ -56,7 +60,12 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
 
   const unsavedCount = Object.keys(changes).length;
   const changeCountLabel = `${unsavedCount} ${unsavedCount === 1 ? 'change' : 'changes'}`;
-  const saveLabel = saving ? 'Saving…' : unsavedCount ? `Save ${changeCountLabel}` : 'No unsaved changes';
+  const guard = useUnsavedChangesGuard(unsavedCount > 0, () => setChanges({}), 'Discard ' + changeCountLabel + '?');
+  useEffect(() => {
+    if (guardRef) guardRef.current = guard;
+    return () => { if (guardRef) guardRef.current = null; };
+  }, [guardRef, guard]);
+  const saveLabel = saving ? 'Saving…' : unsavedCount ? `Save ${changeCountLabel}` : 'All changes saved ✓';
 
   const sortedStudents = useMemo(() => sortAttendanceStudents(students, sortBy), [students, sortBy]);
   const searchTextByStudent = useMemo(() => new Map(students.map(student => [
@@ -72,9 +81,9 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
     if (attendanceFilter === 'all') return searchedStudents;
     return searchedStudents.filter(student => {
       const id = student.userId ?? student.id;
-      return !(changes[id] ?? recordMap[Number(id)]?.status);
+      return !initialMarks.includes(String(id)) && !recordMap[Number(id)]?.status;
     });
-  }, [loading, loadError, attendanceFilter, searchedStudents, changes, recordMap]);
+  }, [loading, loadError, attendanceFilter, searchedStudents, initialMarks, recordMap]);
   const savingRef=useRef(false);
   const load = useCallback(async (discardDraft = false) => {
     setLoading(true);
@@ -86,6 +95,7 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
       ]);
       setStudents(people.data.data || []);
       setRecords(attendance.data.data || []);
+      setInitialMarks([]);
       if (discardDraft) setChanges({});
     } catch {
       setLoadError(true);
@@ -110,10 +120,8 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
   const chooseDate = (event, value) => {
     setPicker(false);
     if (!value || event.type === 'dismissed' || moment(value).isSame(date, 'day')) return;
-    setLoading(true);
-    setLoadError(false);
-    setChanges({});
-    setDate(value);
+    if (savingRef.current || moment(value).isAfter(moment(), 'day')) return;
+    guard(() => { setLoading(true); setLoadError(false); setDate(value); });
   };
 
   const mark=useCallback((student_id,status)=>{
@@ -125,7 +133,7 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
   ), [students, recordMap]);
   const markAll=(status)=>{
     if(savingRef.current||loading||loadError||!editable.length)return;
-    setChanges(Object.fromEntries(editable.map(student=>[student.userId??student.id,status])));
+    setChanges(current => markRemaining(editable, recordMap, current, status));
   };
   const save=async()=>{
     if(savingRef.current||loading||loadError||!unsavedCount)return;
@@ -145,7 +153,7 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
   const renderStudent = useCallback(({ item, index }) => {
     const id = item.userId ?? item.id;
     const record = recordMap[Number(id)];
-    return <AttendanceRow
+    return <View style={{opacity:attendanceFilter === "unmarked" && changes[id] ? 0.7 : 1}}><AttendanceRow
       student={item}
       record={record}
       selectedStatus={changes[id] ?? record?.status}
@@ -153,11 +161,13 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
       isLast={index === visibleStudents.length - 1}
       disabled={saving || loading || loadError}
       onMark={mark}
-    />;
-  }, [recordMap, changes, visibleStudents.length, saving, loading, loadError, mark]);
+    /></View>;
+  }, [attendanceFilter, recordMap, changes, visibleStudents.length, saving, loading, loadError, mark]);
 
+  const List = sortBy === 'name' ? FlatList : SectionList;
+  const sections = useMemo(() => roomSections(visibleStudents), [visibleStudents]);
   return <Screen className="flex-1 bg-background"><Header/>
-    <FlatList
+    <List
       style={{flex:1}}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.listContent}
@@ -223,15 +233,15 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
 
           <View style={styles.statsGrid}>
             <View style={styles.statCell}>
-              <Text style={[styles.statNumber, { color: '#4ADE80' }]}>{progress.present}</Text>
+              <Text style={[styles.statNumber, { color: colors.presentOnDark }]}>{progress.present}</Text>
               <Text style={styles.statLabel}>Present</Text>
             </View>
             <View style={styles.statCell}>
-              <Text style={[styles.statNumber, { color: '#FCA5A5' }]}>{progress.absent}</Text>
+              <Text style={[styles.statNumber, { color: colors.absentOnDark }]}>{progress.absent}</Text>
               <Text style={styles.statLabel}>Absent</Text>
             </View>
             <View style={styles.statCell}>
-              <Text style={[styles.statNumber, { color: '#93C5FD' }]}>{progress.onDuty}</Text>
+              <Text style={[styles.statNumber, { color: colors.dutyOnDark }]}>{progress.onDuty}</Text>
               <Text style={styles.statLabel}>On duty</Text>
             </View>
             <View style={styles.statCell}>
@@ -241,60 +251,32 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
           </View>
         </View>}
 
-        <SearchField
-          accessibilityLabel="Search attendance"
-          placeholder="Search student"
-          value={search}
-          onChangeText={setSearch}
-        />
-
-        <View style={styles.filterPillsRow}>
-          {[['all', 'All students'], ['unmarked', 'Unmarked']].map(([key, label]) => {
-            const active = attendanceFilter === key;
-            return (
-              <TouchableOpacity
-                key={key}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setAttendanceFilter(key)}
-                style={[styles.filterPill, active && styles.filterPillActive]}
-              >
-                <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>{label}</Text>
-              </TouchableOpacity>
-            );
-          })}
+        <View style={{flexDirection:'row',alignItems:'center',gap:6}}>
+          <View style={{flex:1}}>
+            <SearchField accessibilityLabel="Search attendance" placeholder="Search" value={search} onChangeText={setSearch}/>
+          </View>
+          <Button variant={attendanceFilter==='unmarked'?'primary':'secondary'}
+            accessibilityState={{selected:attendanceFilter==='unmarked'}}
+            onPress={()=>{setInitialMarks(Object.keys(changes));setAttendanceFilter(attendanceFilter==='all'?'unmarked':'all');}}>Unmarked</Button>
+          <Button variant="ghost" accessibilityLabel="Sort students" onPress={()=>AppAlert.alert('Sort roster','Choose order',[
+            {text:'Name',onPress:()=>setSortBy('name')},
+            {text:'Room ↑',onPress:()=>setSortBy('room_asc')},
+            {text:'Room ↓',onPress:()=>setSortBy('room_desc')},
+          ])}>Sort</Button>
         </View>
-
-        <AttendanceSort value={sortBy} onChange={setSortBy} />
 
         <View style={styles.studentsHeader}>
           <Text style={styles.studentsHeading}>Students</Text>
-          <View style={styles.bulkButtons}>
-            <Button
-              permissionAction="edit"
-              variant="ghost"
-              disabled={saving || loading || loadError || !editable.length}
-              onPress={() => markAll('P')}
-              style={[styles.bulkPill, { backgroundColor: colors.successSoft }]}
-            >
-              <Text style={[styles.bulkPillText, { color: colors.success }]}>Present all</Text>
-            </Button>
-            <Button
-              permissionAction="edit"
-              variant="ghost"
-              disabled={saving || loading || loadError || !editable.length}
-              onPress={() => markAll('A')}
-              style={[styles.bulkPill, { backgroundColor: colors.dangerSoft }]}
-            >
-              <Text style={[styles.bulkPillText, { color: colors.danger }]}>Absent all</Text>
-            </Button>
-          </View>
+          <Button permissionAction="edit" variant="secondary" disabled={saving || loading || loadError || !editable.length}
+            onPress={() => AppAlert.alert('Mark remaining students', 'Saved and pending marks will stay unchanged.', [
+              {text:'Present', onPress:()=>markAll('P')}, {text:'Absent', onPress:()=>markAll('A')}, {text:'Cancel',style:'cancel'}
+            ])}>Mark remaining</Button>
         </View>
 
         {loading && <ActivityIndicator color={colors.primary} style={{ marginTop: 4 }} />}
       </View>}
-      data={visibleStudents}
+      {...(sortBy === 'name' ? {data:visibleStudents} : {sections, renderSectionHeader: ({section}) =>
+        <Text style={{padding:12,backgroundColor:colors.surface,fontWeight:'700'}}>Room {section.key} · {section.data.filter(s => changes[studentKey(s)] || recordMap[studentKey(s)]?.status).length}/{section.data.length} marked</Text>})}
       keyExtractor={studentKey}
       renderItem={renderStudent}
       ListEmptyComponent={!loading && !loadError && (
@@ -320,7 +302,7 @@ function AttendanceRecordsScreen({ attendanceAPI = wardenAPI, fixedDate }) {
       </Button>
     </View>
 
-    {picker && <DateTimePicker value={date} mode="date" onChange={chooseDate} />}
+    {picker && <DateTimePicker maximumDate={new Date()} value={date} mode="date" onChange={chooseDate} />}
   </Screen>;
 }
 
@@ -405,7 +387,7 @@ const styles=StyleSheet.create({
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   standaloneHeading: { flex: 1 },
   title: { fontSize: 24, fontWeight: '800', color: colors.primaryDark, letterSpacing: -0.4 },
-  refreshChip: { minHeight: 40, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  refreshChip: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
   refreshText: { fontSize: 12, fontWeight: '700', color: colors.primary },
   datePill: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -422,7 +404,7 @@ const styles=StyleSheet.create({
     gap: 10,
   },
   progressTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  progressEyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 1, color: colors.withOpacity('#FFFFFF', 0.65) },
+  progressEyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 1, color: colors.withOpacity(colors.card, 0.65) },
   unsavedBadge: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     backgroundColor: colors.warningSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4,
@@ -430,23 +412,23 @@ const styles=StyleSheet.create({
   unsavedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.warning },
   unsavedText: { fontSize: 11, fontWeight: '700', color: colors.warning },
   syncedBadge: {
-    backgroundColor: colors.withOpacity('#FFFFFF', 0.12),
+    backgroundColor: colors.withOpacity(colors.card, 0.12),
     borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4,
   },
   syncedText: { fontSize: 11, fontWeight: '600', color: colors.highlightDescription },
   progressCountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   progressBig: { fontSize: 28, fontWeight: '800', color: colors.highlightText, lineHeight: 32 },
-  progressTotal: { fontSize: 14, fontWeight: '600', color: colors.withOpacity('#FFFFFF', 0.72) },
-  progressTrack: { height: 8, borderRadius: 999, backgroundColor: colors.withOpacity('#FFFFFF', 0.16), overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: 999, backgroundColor: '#4ADE80' },
+  progressTotal: { fontSize: 14, fontWeight: '600', color: colors.withOpacity(colors.card, 0.72) },
+  progressTrack: { height: 8, borderRadius: 999, backgroundColor: colors.withOpacity(colors.card, 0.16), overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 999, backgroundColor: colors.presentOnDark },
   statsGrid: { flexDirection: 'row', gap: 8, paddingTop: 4 },
-  statCell: { flex: 1, gap: 2, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 12, backgroundColor: colors.withOpacity('#FFFFFF', 0.08) },
+  statCell: { flex: 1, gap: 2, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 12, backgroundColor: colors.withOpacity(colors.card, 0.08) },
   statNumber: { fontSize: 20, fontWeight: '800', lineHeight: 22 },
-  statLabel: { fontSize: 11, fontWeight: '600', color: colors.withOpacity('#FFFFFF', 0.65) },
+  statLabel: { fontSize: 11, fontWeight: '600', color: colors.withOpacity(colors.card, 0.65) },
 
   filterPillsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   filterPill: {
-    minHeight: 40, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999,
+    minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999,
     backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border,
   },
   filterPillActive: {
@@ -458,7 +440,7 @@ const styles=StyleSheet.create({
   studentsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4 },
   studentsHeading: { fontSize: 18, fontWeight: '800', color: colors.primaryDark },
   bulkButtons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  bulkPill: { minHeight: 40, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
+  bulkPill: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
   bulkPillText: { fontSize: 12, fontWeight: '700' },
 
   studentRowCard: {

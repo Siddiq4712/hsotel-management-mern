@@ -1,6 +1,7 @@
 import { PermissionButton as Button, PermissionPopconfirm as Popconfirm } from '../common/PermissionControls';
 import React, { useEffect, useState } from 'react';
-import { Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Plus, Edit3, Trash2 } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import AdditionalFoodStudentReport from './AdditionalFoodStudentReport';

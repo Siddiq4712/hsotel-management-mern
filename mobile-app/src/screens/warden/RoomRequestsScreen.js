@@ -1,3 +1,6 @@
+import DecisionBar from '../../components/common/DecisionBar';
+import ReviewSheet from '../../components/common/ReviewSheet';
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import MoreSectionNav from '../../components/common/MoreSectionNav';
@@ -6,7 +9,7 @@ import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, TouchableOpacity, Modal } from 'react-native';
+import { View, FlatList, Modal } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import { Picker } from '../../components/common/Picker';
 import { wardenAPI } from '../../api/api';
@@ -19,8 +22,6 @@ const RoomRequestsScreen = () => {
   const [loading, setLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
-  const [decision, setDecision] = useState('approved');
-  const [remarks, setRemarks] = useState('');
 
   useEffect(() => {
     fetchRequests();
@@ -38,15 +39,19 @@ const RoomRequestsScreen = () => {
     }
   };
 
-  const processRequest = async () => {
+  const processRequest = async (action,remarks) => {
+    setLoading(true);
     try {
+      const decision=action.toLowerCase();
       await wardenAPI.decideRoomRequest(selectedRequest.id, { decision, remarks });
-      AppAlert.alert('Success', `Request ${decision}`);
       setModalVisible(false);
-      fetchRequests();
-    } catch (error) {
-      AppAlert.alert('Error', error.message);
-    }
+      AppAlert.alert('Request '+decision);
+      await fetchRequests();
+      return true;
+    } catch(error) {
+      AppAlert.alert('Error',error.message);
+      return false;
+    } finally { setLoading(false); }
   };
 
   const renderRequest = ({ item }) => (
@@ -56,7 +61,7 @@ const RoomRequestsScreen = () => {
         <StatusBadge status={item.status} type="leave" />
       </View>
       <Text className="text-gray-600">Room {item.Room?.room_number}</Text>
-      <Button onPress={() => { setSelectedRequest(item); setModalVisible(true); }} className="bg-blue-600 p-2 rounded mt-2">
+      <Button permissionAction="approve" onPress={() => { setSelectedRequest(item); setModalVisible(true); }} className="bg-blue-600 p-2 rounded mt-2">
         <Text className="text-white text-center">Process</Text>
       </Button>
     </Card>
@@ -69,19 +74,10 @@ const RoomRequestsScreen = () => {
       <View className="p-4">
         <FlatList data={requests} renderItem={renderRequest} keyExtractor={item => item.id.toString()} />
       </View>
-      <Modal visible={modalVisible} animationType="slide">
-        <View className="flex-1 bg-white p-6">
-          <Text className="text-xl font-bold mb-4">Process Request</Text>
-          <Picker selectedValue={decision} onValueChange={setDecision}>
-            <Picker.Item label="Approve" value="approved" />
-            <Picker.Item label="Reject" value="rejected" />
-          </Picker>
-          <Input placeholder="Remarks" value={remarks} onChangeText={setRemarks} multiline className="border p-3 rounded mt-3" />
-          <Button onPress={processRequest} className="bg-indigo-600 p-4 rounded mt-4">
-            <Text className="text-white text-center font-bold">Confirm</Text>
-          </Button>
-        </View>
-      </Modal>
+      <ReviewSheet visible={modalVisible} busy={loading} title="Process room request" onClose={()=>setModalVisible(false)}
+        description={[selectedRequest?.Student?.userName,selectedRequest?.Room?.room_number].filter(Boolean).join(' · ')}>
+        <DecisionBar permissionScreen="room-requests" permissionAction="approve" parent busy={loading} onDecision={processRequest}/>
+      </ReviewSheet>
     </Screen>
   );
 };

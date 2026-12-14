@@ -1,5 +1,6 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Empty, Input, Modal, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { Button, Card, Empty, Input, Modal, Space, Table, Tabs, Tag, Typography } from 'antd';
 import moment from 'moment';
 import { Check, FileText, RefreshCw, Users, X } from 'lucide-react';
 import { tutorAPI } from '../../services/api';
@@ -11,7 +12,7 @@ import { categoryInfo } from '../../utils/reductionOptions';
 const { Text } = Typography;
 
 export default function TutorDashboard() {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [data, setData] = useState({ students: [], outpasses: [], leaves: [], reductions: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

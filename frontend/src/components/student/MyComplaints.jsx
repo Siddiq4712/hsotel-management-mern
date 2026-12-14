@@ -1,6 +1,7 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Input, Select, Space, Table, Tag, Typography } from 'antd';
+import { Input, Select, Space, Table, Tag, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import Alert from '../common/WorkspaceAlert';
 import StudentRequestPage from './StudentRequestPage';
@@ -40,7 +41,7 @@ const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const empty = { subject: '', category: '', priority: 'medium', description: '' };
 
 export default function MyComplaints() {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [values, setValues] = useState(empty);
   const [photos, setPhotos] = useState([]);
   const [complaints, setComplaints] = useState([]);

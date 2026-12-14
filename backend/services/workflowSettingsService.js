@@ -54,20 +54,22 @@ export async function getHostelWorkflowSettings(hostelId, { transaction, lock } 
   };
 }
 
-export async function saveHostelWorkflowSettings(hostelId, rawConfiguration, actor, expectedRevision = null) {
+export async function saveHostelWorkflowSettings(hostelId, rawConfiguration, actor, expectedRevision = null, exitPolicyUpdate = null, parentTransaction = null) {
   const numericId = Number(hostelId);
   if (!Number.isSafeInteger(numericId) || numericId <= 0) {
     throw Object.assign(new Error('Valid hostel ID is required.'), { status: 400 });
   }
 
   let configuration;
-  try {
-    configuration = validateWorkflowSettings(rawConfiguration);
-  } catch (error) {
-    throw Object.assign(error, { status: 400 });
+  if (!exitPolicyUpdate) {
+    try {
+      configuration = validateWorkflowSettings(rawConfiguration);
+    } catch (error) {
+      throw Object.assign(error, { status: 400 });
+    }
   }
 
-  return sequelize.transaction(async transaction => {
+  const write = async transaction => {
     const hostel = await Hostel.findByPk(numericId, { transaction, lock: transaction.LOCK.UPDATE });
     if (!hostel) throw Object.assign(new Error('Hostel not found.'), { status: 404 });
 
@@ -85,6 +87,22 @@ export async function saveHostelWorkflowSettings(hostelId, rawConfiguration, act
         new Error('Another administrator updated these workflow settings. Reload and try again.'),
         { status: 409 }
       );
+    }
+
+    if (exitPolicyUpdate) {
+      const current = normalizeWorkflowSettings(existing?.configuration, hostel.parent_approval_required);
+      try {
+        configuration = validateWorkflowSettings({
+          ...current,
+          hostel_exit: { ...current.hostel_exit, [exitPolicyUpdate.scope]: exitPolicyUpdate.entry },
+        });
+      } catch (error) {
+        throw Object.assign(error, { status: 400 });
+      }
+    } else if (existing?.configuration?.hostel_exit) {
+      configuration.hostel_exit = existing.configuration.hostel_exit;
+    } else {
+      delete configuration.hostel_exit;
     }
 
     const nextRevision = Number(existing?.revision || 0) + 1;
@@ -105,10 +123,12 @@ export async function saveHostelWorkflowSettings(hostelId, rawConfiguration, act
       );
     }
 
-    await hostel.update(
-      { parent_approval_required: Boolean(configuration.outpass.require_parent_approval) },
-      { transaction }
-    );
+    if (!exitPolicyUpdate) {
+      await hostel.update(
+        { parent_approval_required: Boolean(configuration.outpass.require_parent_approval) },
+        { transaction }
+      );
+    }
 
     await WorkflowSettingsChange.create(
       {
@@ -127,7 +147,8 @@ export async function saveHostelWorkflowSettings(hostelId, rawConfiguration, act
       revision: nextRevision,
       configuration,
     };
-  });
+  };
+  return parentTransaction ? write(parentTransaction) : sequelize.transaction(write);
 }
 
 export async function listWorkflowSettingsHistory(hostelId, limit = 15) {

@@ -1,3 +1,5 @@
+import { AppAlert as Alert } from '../../utils/appAlert';
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import HighlightCard, { highlightStyles } from '../../components/common/HighlightCard';
 import { Text } from "../../components/common/ReferenceDesign";
@@ -7,7 +9,7 @@ import colors from '../../theme/colors';
 import React, { useState } from 'react';
 import usePagedHistory from '../../hooks/usePagedHistory';
 import HistoryFooter from '../../components/common/HistoryFooter';
-import { View, FlatList, ActivityIndicator, Alert, TouchableOpacity } from 'react-native';
+import { View, FlatList, ActivityIndicator } from 'react-native';
 import { studentAPI } from '../../api/api';
 import { CreditCard, Calendar, DollarSign, CheckCircle, XCircle, Clock, Filter } from 'lucide-react-native';
 import moment from 'moment';

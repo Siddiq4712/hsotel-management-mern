@@ -1,3 +1,4 @@
+import WorkspaceAlert from '../common/WorkspaceAlert';
 import React, { useEffect, useState } from 'react';
 import { Avatar, Button, Popconfirm, Skeleton, Tag } from 'antd';
 import { Mail, Phone, User } from 'lucide-react';
@@ -223,7 +224,7 @@ export default function StudentProfileContent({ student, hostelName, profileAPI 
             </li>;
           })}
         </ul>
-        {guardianError && <p role="alert" className="warden-family-error">{guardianError}</p>}
+        {guardianError && <WorkspaceAlert type="error" title={guardianError} className="warden-family-error" />}
       </section>}
       {ims?.admission?.type && <ProfileFacts title="IMS admission" entries={[
         ['Student type', ims.admission.type], ['College joining date', formatDate(ims.admission.joinedAt)],

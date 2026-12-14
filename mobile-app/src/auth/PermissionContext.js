@@ -4,6 +4,7 @@ import TouchableOpacity from '../components/common/Touchable';
 import { Text } from '../components/common/ReferenceDesign';
 import api from '../api/api';
 import { useAuth } from '../hooks/useAuth';
+import useConfirmSignOut from '../hooks/useConfirmSignOut';
 import colors from '../theme/colors';
 import { typography } from '../theme/typography';
 import { can as allowed } from '../../shared-permissions';
@@ -68,7 +69,7 @@ export function PermissionTouchable({ permissionAction, permissionScreen, disabl
 }
 export function ScreenPermission({ screen, children }) {
   const { can, ready, error, refresh } = usePermissions();
-  const { logout } = useAuth();
+  const confirmSignOut = useConfirmSignOut();
   if (!ready && !error) {
     return (
       <View style={styles.loadingContainer}>
@@ -86,7 +87,7 @@ export function ScreenPermission({ screen, children }) {
           <TouchableOpacity accessibilityRole="button" onPress={refresh} style={styles.primaryButton}>
             <Text style={styles.primaryButtonText}>Refresh permissions</Text>
           </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" onPress={logout} style={styles.secondaryButton}>
+          <TouchableOpacity accessibilityRole="button" onPress={confirmSignOut} style={styles.secondaryButton}>
             <Text style={styles.secondaryButtonText}>Sign out</Text>
           </TouchableOpacity>
         </View>
@@ -183,14 +184,18 @@ export function withScreenPermission(Component, screen) {
   return GuardedScreen;
 }
 export function mobileRouteScreens(role, name) {
+  if(name==='BillDetail')return ['my-fees'];
+  if(name==='OrderDetail')return ['my-food'];
+  if(name==='MovementQueue')return [role==='warden'?'outpass-approvals':'gate-scan'];
+  if(name==='ComplaintDetail')return [role==='guest'?'guest-complaints':'my-complaints'];
   const common = { Dashboard: ['dashboard'], ParentDashboard: ['parent-portal'], ParentAttendance: ['parent-portal'], ParentRequests: ['parent-portal'], ParentAlerts: ['notifications'],
     SecurityDashboard: ['gate-activity'], SecurityActivity: ['gate-activity'], Scan: ['gate-scan'], ChangePassword: null };
   if (Object.prototype.hasOwnProperty.call(common, name)) return common[name];
   if (role === 'guest') return ({ GuestAttendance: ['guest-attendance'], GuestComplaints: ['guest-complaints'] })[name] || null;
-  if (role === 'warden') return ({ Attendance: ['attendance', 'gps-attendance'], Requests: ['leave-approvals', 'warden-reductions', 'outpass-approvals', 'complaint-management'],
+  if (role === 'warden') return ({ Attendance: ['attendance', 'gps-attendance', 'outpass-approvals'], Requests: ['exit-approvals', 'complaint-management'],
     More: ['students', 'warden-rooms', 'room-allotment', 'room-requests', 'mess-fees', 'holidays', 'suspensions', 'complaint-management', 'attendance'],
     Students: ['students'], EnrollStudent: ['students'], Rooms: ['room-allotment'], CreateRoom: ['warden-rooms'], RoomRequests: ['room-requests'],
     ViewLayout: ['warden-rooms'], Bills: ['mess-fees'], Holidays: ['holidays'], Suspensions: ['suspensions'], Complaints: ['complaint-management'] })[name] || null;
-  return ({ Attendance: ['gps-attendance', 'my-leaves', 'my-reductions', 'my-outpass', 'my-complaints'], MessCharges: ['my-fees', 'my-food', 'my-transactions'],
+  return ({ Attendance: ['gps-attendance', 'my-exit-requests', 'my-complaints'], MessCharges: ['my-fees', 'my-food', 'my-transactions'],
     Profile: ['my-profile'], FoodOrder: ['my-food'], MyFoodOrders: ['my-food'], Transactions: ['my-transactions'], Rooms: ['my-rooms'], Complaints: ['my-complaints'] })[name] || null;
 }

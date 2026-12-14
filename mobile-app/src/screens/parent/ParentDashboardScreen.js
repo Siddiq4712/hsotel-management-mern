@@ -1,3 +1,4 @@
+import NotificationBell from '../../components/common/NotificationBell';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { useParentStudent } from '../../hooks/useParentStudent';
 import Screen from '../../components/common/Screen';
@@ -10,33 +11,25 @@ import HighlightCard, { highlightStyles } from '../../components/common/Highligh
 import colors from '../../theme/colors';
 import React, { useState, useCallback, useMemo, useRef } from 'react';
 import { View, ScrollView, RefreshControl, ActivityIndicator, StyleSheet } from 'react-native';
-import { AppAlert } from '../../utils/appAlert';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
-import { clearDashboardCache, parentAPI, getDashboardResource } from '../../api/api';
+import { parentAPI, getDashboardResource } from '../../api/api';
 import { useAuth } from '../../hooks/useAuth';
 import { Picker } from '../../components/common/Picker';
+import { ExitApprovalsList } from '../exit/ExitStaff';
 import ParentDailyAttendance from './ParentDailyAttendance';
-import ParentRequestCard, { needsParentConsent, parentRequestFields } from './ParentRequestCard';
-import ParentRequestHistory from './ParentRequestHistory';
-import { Bell, LogOut, CalendarCheck, IndianRupee, FileText } from 'lucide-react-native';
+import { Bell, CalendarCheck, IndianRupee, FileText } from 'lucide-react-native';
 import moment from 'moment';
 
-const ParentDashboardScreen = ({ route }) => {
+const ParentDashboardScreen = ({ route,navigation }) => {
   const section = route?.params?.section || 'overview';
   const selection = useParentStudent();
-  const { logout } = useAuth();
   const dashboardRequest = useRef(0);
-  const notificationSource = useRef(null);
   const [students, setStudents] = useState([]);
   const [studentsStatus, setStudentsStatus] = useState('loading');
   const { selectedStudentId, setSelectedStudentId } = selection;
   const [dashboardData, setDashboardData] = useState(null);
   const [failedStudentId, setFailedStudentId] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [notifications, setNotifications] = useState([]);
-  const [alertsStatus, setAlertsStatus] = useState('loading');
-  const [consentSaving, setConsentSaving] = useState(null);
-  const [requestRevision, setRequestRevision] = useState(0);
 
   const fetchStudents = useCallback(async (force = false) => {
     try {
@@ -52,7 +45,6 @@ const ParentDashboardScreen = ({ route }) => {
   }, [setSelectedStudentId]);
 
   const fetchDashboard = useCallback(async (force = false) => {
-    if (section === 'requests') return;
     if (!selectedStudentId) {
       setDashboardData(null);
       return;
@@ -72,25 +64,10 @@ const ParentDashboardScreen = ({ route }) => {
     }
   }, [section, selectedStudentId]);
 
-  const fetchNotifications = useCallback(async (force = false) => {
-    try {
-      const res = await getDashboardResource('/parent/notifications', {}, { force });
-      if (notificationSource.current !== res.data.data) {
-        notificationSource.current = res.data.data;
-        setNotifications((res.data.data || []).slice(0, 5));
-      }
-      setAlertsStatus('ready');
-    } catch (err) {
-      console.error(err);
-      setAlertsStatus('error');
-    }
-  }, []);
-
   const refresh = async () => {
     setRefreshing(true);
     try {
-      if (section === 'requests') setRequestRevision(value => value + 1);
-      await Promise.all([fetchStudents(true), fetchDashboard(true), fetchNotifications(true)]);
+      await Promise.all([fetchStudents(true), fetchDashboard(true)]);
     } finally {
       setRefreshing(false);
     }
@@ -99,82 +76,49 @@ const ParentDashboardScreen = ({ route }) => {
   useAfterPaintFocusEffect(
     useCallback(() => {
       fetchStudents();
-      fetchNotifications();
-    }, [fetchStudents, fetchNotifications])
+
+    }, [section, fetchStudents])
   );
 
   useAfterPaintFocusEffect(useCallback(() => {
+    if(section==='requests')return;
     fetchDashboard();
     return () => { dashboardRequest.current += 1; };
-  }, [fetchDashboard]));
-
-  const handleMarkRead = async (id) => {
-    try {
-      await parentAPI.markNotificationRead(id);
-      setNotifications(prev => prev.map(n => n.id === id ? { ...n, status: 'read' } : n));
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const confirmConsent = (kind, item, decision) => {
-    const agreeing = decision === 'approved';
-    const summary = parentRequestFields(kind, item).map(([label, value]) => `${label}: ${value}`).join('\n');
-    AppAlert.alert(agreeing ? 'Give consent' : 'Decline request', summary, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: agreeing ? 'Give consent' : 'Decline', onPress: async () => {
-        setConsentSaving(`${kind}-${item.id}`);
-        try {
-          if (kind === 'outpass') await parentAPI.decideOutpass(item.id, decision);
-          else if (kind === 'leave') await parentAPI.decideLeave(item.id, decision);
-          else await parentAPI.decideReduction(item.id, decision);
-          clearDashboardCache();
-          if (section === 'requests') setRequestRevision(value => value + 1);
-          else await fetchDashboard(true);
-        } catch (error) {
-          AppAlert.alert('Decision failed', error.message || 'Could not save your decision.');
-        } finally {
-          setConsentSaving(null);
-        }
-      } },
-    ]);
-  };
-
-  const renderConsentActions = (kind, item) => (
-    <View style={styles.consentActions}>
-      <Button permissionAction="edit" variant="secondary" style={styles.consentBtn} disabled={consentSaving !== null}
-        onPress={() => confirmConsent(kind, item, 'declined')}>
-        <Text style={styles.declineLabel}>Decline</Text>
-      </Button>
-      <Button permissionAction="edit" style={styles.consentBtn} loading={consentSaving === `${kind}-${item.id}`} disabled={consentSaving !== null}
-        onPress={() => confirmConsent(kind, item, 'approved')}>Give consent</Button>
-    </View>
-  );
+  }, [section, fetchDashboard]));
 
   const hasCurrentStudent = dashboardData && String(dashboardData.student?.userId) === String(selectedStudentId);
-  const consentItems = hasCurrentStudent ? [
-    ['outpass', dashboardData.outpasses],
-    ['leave', dashboardData.leaves],
-    ['reduction', dashboardData.dayReductions],
-  ].flatMap(([kind, records]) => (records || []).filter(item => needsParentConsent(kind, item)).map(item => ({ kind, item }))) : [];
   const outstandingDues = useMemo(() => dashboardData ? (
     dashboardData.fees.filter(f => f.status !== 'paid').reduce((sum, f) => sum + parseFloat(f.amount), 0) +
     dashboardData.messBills.filter(b => b.status !== 'paid').reduce((sum, b) => sum + parseFloat(b.total_amount), 0)
   ).toFixed(0) : '0', [dashboardData]);
   const attendance = hasCurrentStudent ? dashboardData.attendanceSummary : null;
   const attendancePercent = attendance?.total ? Math.round(attendance.present / attendance.total * 100) : null;
-  const unreadCount = notifications.filter(item => item.status === 'unread').length;
 
-  const activePass = hasCurrentStudent ? (dashboardData.outpasses || []).find(pass =>
-    pass.status === 'outside' || (pass.status === 'late_return' && pass.exit_time && !pass.return_time)) : null;
   const studentName = hasCurrentStudent ? dashboardData.student?.userName : students.find(student => String(student.userId) === String(selectedStudentId))?.userName;
   const initials = (studentName || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase();
 
+  const switcher=<View style={{paddingHorizontal:16,paddingVertical:8}}>
+    {students.length>1?<Picker accessibilityLabel="Choose linked student" selectedValue={selectedStudentId} onValueChange={setSelectedStudentId}>
+      {students.map(s=><Picker.Item key={s.userId} label={[s.userName,s.roll_number].filter(Boolean).join(' · ')} value={s.userId}/>)}
+    </Picker>:<Text style={ui.sectionTitle}>{studentName}</Text>}
+    {studentsStatus==='error'&&<Button onPress={()=>fetchStudents(true)}>Retry linked students</Button>}
+  </View>;
+  if(section==='alerts')return <Screen>
+    <ReferenceHeader notifications={false} title="Alerts"/>
+    {switcher}
+    <NotificationBell inline/>
+  </Screen>;
+  if(section==='requests')return <Screen>
+    <ReferenceHeader notifications={false} title="Student requests"/>
+    {switcher}
+    {selectedStudentId?<ExitApprovalsList key={selectedStudentId} navigation={navigation} initialStudentId={selectedStudentId}/>:<Text>{studentsStatus==='loading'?'Loading…':'No linked student'}</Text>}
+  </Screen>;
   return <Screen>
-    <ReferenceHeader title={{ attendance: 'Student attendance', alerts: 'Alerts & notices', requests: 'Student requests' }[section] || 'Parent portal'} actions={<Button variant="ghost" onPress={logout} accessibilityLabel="Log out"><LogOut size={20} color={colors.mutedText} /></Button>} />
+    <ReferenceHeader notifications={false} title={{ attendance: 'Student attendance', alerts: 'Alerts & notices', requests: 'Student requests' }[section] || 'Parent portal'} />
+    {switcher}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.content, styles.content]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} />}>
-      {studentName && <HighlightCard style={styles.identity}>
+      {section==="overview" && studentName && <HighlightCard style={styles.identity}>
         <View style={styles.identityRow}>
           {!!initials && <View style={styles.avatar}><Text style={styles.initials}>{initials}</Text></View>}
           <View style={styles.identityDetails}>
@@ -182,25 +126,8 @@ const ParentDashboardScreen = ({ route }) => {
             {hasCurrentStudent && <Text style={highlightStyles.detail}>{[dashboardData.student?.roll_number, dashboardData.student?.Hostel?.name, dashboardData.room?.room_number && 'Room ' + dashboardData.room.room_number].filter(Boolean).join(' · ')}</Text>}
           </View>
         </View>
-        {hasCurrentStudent && section !== 'alerts' && !activePass &&
-          <Text style={highlightStyles.detail}>No active outpass</Text>}
       </HighlightCard>}
-      {students.length > 1 && <View style={styles.studentPicker}>
-        <Text style={styles.pickerLabel}>Switch student</Text>
-        <Picker accessibilityLabel="Choose linked student" selectedValue={selectedStudentId} onValueChange={setSelectedStudentId}>
-          {students.map(student => <Picker.Item key={student.userId} label={student.userName + ' · ' + (student.roll_number || 'No roll number')} value={student.userId} />)}
-        </Picker>
-      </View>}
-      {section !== 'alerts' && activePass && <ParentRequestCard kind="outpass" item={activePass} title="Active outpass" />}
-      {section === 'requests' && selectedStudentId && <ParentRequestHistory
-        key={selectedStudentId} studentId={selectedStudentId} revision={requestRevision} renderActions={renderConsentActions} />}
-      {section === 'overview' && consentItems.length > 0 && <>
-        <SectionTitle title={`Waiting for your consent (${consentItems.length})`} />
-        {consentItems.map(({ kind, item }) =>
-          <ParentRequestCard key={`${kind}-${item.id}`} kind={kind} item={item}>
-            {renderConsentActions(kind, item)}
-          </ParentRequestCard>)}
-      </>}
+
       {section !== 'alerts' && hasCurrentStudent && <>
         <Card style={styles.summary}>
           <View style={styles.summaryHeading}>
@@ -228,30 +155,14 @@ const ParentDashboardScreen = ({ route }) => {
             <View style={styles.alertIcon}><IndianRupee size={20} color={colors.primary} /></View>
             <View style={styles.identityDetails}>
               <Text accessibilityRole="header" style={ui.sectionTitle}>Outstanding dues</Text>
-              <Text style={ui.small}>Hostel fees and mess bills</Text>
+              <Text style={ui.small}>Fees ₹{dashboardData.fees.filter(f=>f.status!=='paid').reduce((n,f)=>n+Number(f.amount),0).toFixed(2)}</Text>
+              <Text style={ui.small}>Mess ₹{dashboardData.messBills.filter(f=>f.status!=='paid').reduce((n,f)=>n+Number(f.total_amount),0).toFixed(2)}</Text>
             </View>
             <Text style={[styles.summaryValue, Number(outstandingDues) > 0 && styles.amountDue]}>₹{outstandingDues}</Text>
           </View>
         </Card>}
       </>}
-      {section === 'alerts' && <><SectionTitle title={unreadCount ? `Alerts · ${unreadCount} unread` : 'Alerts'} action="Refresh" onPress={() => fetchNotifications(true)} />
-      {alertsStatus === 'loading' && <ActivityIndicator accessibilityLabel="Loading alerts" color={colors.primary} />}
-      {alertsStatus === 'error' && <Card style={styles.empty}><Text style={ui.description}>Unable to refresh alerts.</Text></Card>}
-      {notifications.map(item => <Card key={item.id} style={[styles.alert, item.status === 'unread' && styles.unread]}>
-        <View style={styles.alertHeading}>
-          <View style={styles.alertIcon}><Bell size={19} color={colors.primary} /></View>
-          <View style={{ flex: 1, gap: 5 }}>
-            <Text style={styles.cardTitle}>{item.title}</Text>
-            <Text style={ui.small}>{moment(item.createdAt).format('DD MMM YYYY, h:mm A')}</Text>
-          </View>
-          {item.status === 'unread' && <Text style={styles.unreadLabel}>Unread</Text>}
-        </View>
-        <Text style={ui.description}>{item.message}</Text>
-        {item.status === 'unread' && <Button variant="secondary" onPress={() => handleMarkRead(item.id)}>Acknowledge</Button>}
-      </Card>)}
-      {alertsStatus === 'ready' && notifications.length === 0 &&
-        <Card style={styles.empty}><Bell size={22} color={colors.mutedText} /><Text style={ui.description}>No alerts yet.</Text></Card>}
-      </>}
+
       {!hasCurrentStudent && (section !== 'requests' || !selectedStudentId) && (studentsStatus === 'loading' || (selectedStudentId && failedStudentId !== selectedStudentId) ?
         <View style={styles.loading}><ActivityIndicator accessibilityLabel="Loading student details" color={colors.primary} /></View> :
         <Card style={styles.empty}>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Empty, Form, Input, Modal, Skeleton, Table, Typography } from 'antd';
+import { Empty, Form, Input, Modal, Skeleton, Table, Typography } from 'antd';
+import Alert from '../common/WorkspaceAlert';
 import { Archive, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';

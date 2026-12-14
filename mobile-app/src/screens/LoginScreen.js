@@ -1,16 +1,17 @@
+import TouchableOpacity from '../components/common/Touchable';
+import NoticeCloseButton from '../components/common/NoticeCloseButton';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import colors from '../theme/colors';
 import { typography } from '../theme/typography';
 import { Text } from '../components/common/ReferenceDesign';
 import React, { useRef, useState } from 'react';
-import {
-  View, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView,
-  Keyboard, StatusBar, Image, StyleSheet } from 'react-native';
+import { View, KeyboardAvoidingView, Platform, ScrollView, Keyboard, StatusBar, Image, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
 import { useTemporaryMessage } from '../hooks/useTemporaryMessage';
 import { API_BASE_URL, authAPI } from '../api/api';
+import { googleSignInMessage, signInRequestMessage } from '../../../shared/signInMessages.js';
 import {
   User, Lock, Eye, EyeOff, Info, AlertCircle, ShieldCheck, Check, ArrowLeft, Type } from 'lucide-react-native';
 import { AntDesign } from '@expo/vector-icons';
@@ -70,10 +71,11 @@ const Rule = ({ met, children }) => (
   </View>
 );
 
-const ErrorBanner = ({ message }) => message ? (
+const ErrorBanner = ({ message, onDismiss }) => message ? (
   <View style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
     <AlertCircle size={20} color={colors.danger} />
     <Text style={styles.errorText}>{message}</Text>
+    <NoticeCloseButton onPress={onDismiss} />
   </View>
 ) : null;
 
@@ -97,10 +99,14 @@ const LoginScreen = ({ navigation }) => {
     Keyboard.dismiss();
     setShowError('');
 
-    if (!credentials.userName.trim() || !credentials.password.trim()) {
+    if (!credentials.userName.trim()) {
       setShowError(parentSignIn
-        ? 'Enter your registered mobile number and the student date of birth (DDMMYYYY).'
-        : 'Enter your username or roll number and your password.');
+        ? 'Enter your registered mobile number.'
+        : 'Enter your username or roll number.');
+      return;
+    }
+    if (parentSignIn ? !credentials.password.trim() : !credentials.password) {
+      setShowError(parentSignIn ? 'Enter the student’s date of birth.' : 'Enter your password.');
       return;
     }
 
@@ -117,7 +123,7 @@ const LoginScreen = ({ navigation }) => {
       }
     } catch (error) {
       console.error('Login exception:', error);
-      setShowError(error.message || 'Network error or server unreachable.');
+      setShowError(signInRequestMessage(error));
     } finally {
       setBusy('');
     }
@@ -146,7 +152,7 @@ const LoginScreen = ({ navigation }) => {
       setConfirmPassword('');
       setActivationToken('');
     } catch (error) {
-      setShowError(error.response?.data?.message || 'Unable to set your password.');
+      setShowError(signInRequestMessage(error, 'Unable to set your password. Try again.'));
     } finally {
       setBusy('');
     }
@@ -167,17 +173,19 @@ const LoginScreen = ({ navigation }) => {
       const result = await WebBrowser.openAuthSessionAsync(authUrl, 'hostelapp://auth/callback');
 
       if (result.type === 'success' && result.url) {
-        const { code } = Linking.parse(result.url).queryParams || {};
+        const { code, error } = Linking.parse(result.url).queryParams || {};
         if (typeof code !== 'string') {
-          setShowError('Google sign-in could not be completed.');
+          setShowError(googleSignInMessage(error));
           return;
         }
         const { data } = await authAPI.googleExchange({ code, verifier });
         if (data.activationToken) setActivationToken(data.activationToken);
-        else await completeExternalLogin(data.token, data.user);
+        else if (!(await completeExternalLogin(data.token, data.user)).success) {
+          setShowError('Could not save your sign-in on this device. Try again.');
+        }
       }
     } catch (error) {
-      setShowError('An error occurred during Google Sign-in.');
+      setShowError(signInRequestMessage(error, 'Unable to finish Google sign-in. Try again.'));
     } finally {
       setBusy('');
     }
@@ -227,7 +235,7 @@ const LoginScreen = ({ navigation }) => {
                     This is your first sign-in. Create a password to use from now on instead of your date of birth.
                   </Text>
 
-                  <ErrorBanner message={showError} />
+                  <ErrorBanner message={showError} onDismiss={() => setShowError('')} />
 
                   <Field
                     label="New password"
@@ -286,7 +294,7 @@ const LoginScreen = ({ navigation }) => {
                   <Text accessibilityRole="header" style={styles.title}>{parentSignIn ? 'Parent sign-in' : 'Welcome back'}</Text>
                   {!parentSignIn && <Text style={styles.subtitle}>Sign in to continue to your hostel account.</Text>}
 
-                  <ErrorBanner message={showError} />
+                  <ErrorBanner message={showError} onDismiss={() => setShowError('')} />
 
                   <Field
                     label={parentSignIn ? 'Registered mobile number' : 'Username or roll number'}
@@ -312,8 +320,7 @@ const LoginScreen = ({ navigation }) => {
                     returnKeyType="go"
                     textContentType={parentSignIn ? 'none' : 'password'}
                     autoComplete={parentSignIn ? 'off' : 'password'}
-                    keyboardType={parentSignIn ? 'number-pad' : 'default'}
-                    maxLength={parentSignIn ? 8 : undefined}
+                    maxLength={parentSignIn ? 10 : undefined}
                     onSubmitEditing={handleLogin}
                   />
 
@@ -364,7 +371,7 @@ const LoginScreen = ({ navigation }) => {
                     disabled={showLoading}
                     accessibilityLabel="Continue with Google"
                   >
-                    {busy === 'google' ? null : <AntDesign name="google" size={20} color="#DB4437" />}
+                    {busy === 'google' ? null : <AntDesign name="google" size={20} color={colors.google} />}
                     <Text style={styles.googleText}>Continue with Google</Text>
                   </Button>
                   </>}
@@ -415,7 +422,7 @@ const styles = StyleSheet.create({
   subtitle: { marginTop: 6, marginBottom: 20, color: colors.mutedText, fontSize: typography.body, lineHeight: 20 },
   error: {
     flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: colors.dangerSoft,
-    borderWidth: 1, borderColor: '#FECACA', borderRadius: 12, padding: 12, marginBottom: 16,
+    borderWidth: 1, borderColor: colors.dangerBorder, borderRadius: 12, padding: 12, marginBottom: 16,
   },
   errorText: { flex: 1, color: colors.danger, fontSize: typography.body, fontWeight: '500' },
   field: { marginBottom: 16 },

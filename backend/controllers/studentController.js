@@ -21,7 +21,7 @@ import {
 } from '../../shared/workflowSettings.js';
 import {
   User, HostelRoom, RoomType, MessBill, DailyMessCharge, MenuSchedule, MessDailyExpense, ExpenseType,
-  Leave, Complaint, Transaction, Attendance, Token, Rebate,
+  Leave, Complaint, ComplaintEvent, Transaction, Attendance, Token, Rebate,
   HostelFacilityRegister, HostelFacility, HostelFacilityType, Hostel, HostelLayout, RoomRequest,
   SpecialFoodItem, FoodOrder, FoodOrderItem, RoomAllotment, DailyConsumption, IncomeType, AdditionalIncome, StudentFee,
   DayReductionRequest, Enrollment, Suspension, ParentStudent, WorkflowApprovalStep
@@ -671,11 +671,35 @@ export const getComplaintById = async (req, res) => {
       include: [{ model: User, as: 'AssignedTo', attributes: ['userId', 'userName'], required: false }]
     });
     if (!complaint) return res.status(404).json({ success: false, message: 'Complaint not found' });
-    res.json({ success: true, data: complaint });
+    const events = await ComplaintEvent.findAll({where:{complaint_id:id},attributes:['status','note','created_at'],order:[['id','ASC']]});
+    res.json({ success: true, data: {...complaint.toJSON(),events} });
   } catch (error) {
     console.error('Complaint fetch error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
+};
+
+export const reopenComplaint = async (req,res,next) => {
+  const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
+  if (!note || note.length > 1000) return res.status(400).json({message:'Explain what still needs fixing in up to 1000 characters.'});
+  try {
+    const result = await sequelize.transaction(async transaction => {
+      const actor = req.user.userId;
+      if (req.user.role === 'guest' && !await getActiveGuestStay(actor,req.user.hostel_id,transaction)) return 403;
+      const row = await Complaint.findOne({where:{id:req.params.id,student_id:actor},transaction,lock:transaction.LOCK.UPDATE});
+      if (!row) return 404;
+      if (row.status !== 'resolved') return 409;
+      // Preserve the resolution of complaints created before event tracking.
+      if (!await ComplaintEvent.count({where:{complaint_id:row.id},transaction})) {
+        await ComplaintEvent.create({complaint_id:row.id,status:'resolved',note:row.resolution,
+          actor_id:null,created_at:row.resolved_date||row.updatedAt},{transaction});
+      }
+      await row.update({status:'submitted',resolution:null,resolved_date:null},{transaction});
+      await ComplaintEvent.create({complaint_id:row.id,actor_id:actor,status:'submitted',note},{transaction});
+      return 200;
+    });
+    return res.status(result).json(result===200 ? {success:true} : {message:'This complaint cannot be reopened.'});
+  } catch(error) { return next(error); }
 };
 
 export const updateComplaint = async (req, res) => {

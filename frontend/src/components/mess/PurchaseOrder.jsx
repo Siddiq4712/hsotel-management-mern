@@ -2,7 +2,8 @@ import { usePermissions } from '../../context/PermissionContext';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
 import { PermissionButton as Button, PermissionModal as Modal } from '../common/PermissionControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ConfigProvider, Form, Input, InputNumber, Select, Space, Table, Tabs, Typography, message } from 'antd';
+import { ConfigProvider, Form, Input, InputNumber, Select, Space, Table, Tabs, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
 import { Plus, Trash2 } from 'lucide-react';
@@ -145,7 +146,7 @@ export default function Purchases() {
       </>} />
     {canRecord && (optionsError
       ? <Alert type="error" showIcon title={optionsError} action={<Button onClick={loadOptions}>Retry</Button>} />
-      : !loadingOptions && !canOpenForm && <Alert type="info" showIcon title="An active supplier and at least one master item are required to record a purchase." />)}
+      : !loadingOptions && !canOpenForm && <Alert persistent type="info" showIcon title="An active supplier and at least one master item are required to record a purchase." />)}
     <Tabs className="mess-tabs mess-order-tabs" activeKey={canViewOrders ? tab : 'history'} onChange={setTab} destroyOnHidden items={[
       { key: 'history', label: 'Purchase History', children: <section className="mess-panel mess-order-panel">
         {error && <Alert showIcon type="error" title={error} />}
@@ -172,7 +173,7 @@ export default function Purchases() {
     ]} />
     <Modal title="Record Purchase" open={open} width={920} onCancel={() => !saving && setOpen(false)}
       onOk={() => form.submit()} okText="Save purchase & add stock" confirmLoading={saving} closable={!saving} mask={{ closable: !saving }} cancelButtonProps={{ disabled: saving }}>
-      <Alert type="info" showIcon title="Save only after the items have arrived."
+      <Alert persistent type="info" showIcon title="Save only after the items have arrived."
         description="This adds the received quantities to the selected inventory and records their purchase rates. It does not create a Daily Expenses entry. Ingredient consumption is costed separately." style={{ marginBottom: 20 }} />
       {scope?.name && !scope.headerScope && <Typography.Paragraph>Inventory · <strong>{scope.name}</strong></Typography.Paragraph>}
       {saveError && <Alert type="error" showIcon title={saveError} style={{ marginBottom: 16 }} />}

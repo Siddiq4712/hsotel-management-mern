@@ -1,9 +1,10 @@
+import ComplaintDetail from '../screens/student/ComplaintDetail';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, DeviceEventEmitter, ScrollView, StyleSheet, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
-import { CalendarCheck, LogOut, MessageSquare } from 'lucide-react-native';
+import { CalendarCheck, MessageSquare } from 'lucide-react-native';
 import moment from 'moment';
 import { guestAPI, staffAttendanceAPI } from '../api/api';
 import { ScreenPermission, usePermissions } from '../auth/PermissionContext';
@@ -23,12 +24,8 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
 function ResidentHeader({ title }) {
-  const { user, logout } = useAuth();
-  return <ReferenceHeader title={title} subtitle={user?.hostel?.name} notifications={false} settings={false} actions={
-    <Touchable accessibilityRole="button" accessibilityLabel="Sign out" onPress={logout} style={styles.signOut}>
-      <LogOut size={21} color={colors.primary} />
-    </Touchable>
-  } />;
+  const { user } = useAuth();
+  return <ReferenceHeader title={title} subtitle={user?.hostel?.name} notifications={false} />;
 }
 
 export function StaffNavigator() {
@@ -120,6 +117,7 @@ function ComplaintList(props) {
 function GuestComplaintStack() {
   return <Stack.Navigator screenOptions={{ headerShown: false }}>
     <Stack.Screen name="GuestComplaintList" component={ComplaintList} />
+    <Stack.Screen name="ComplaintDetail">{props=><ComplaintDetail {...props} guest/>}</Stack.Screen>
     <Stack.Screen name="ComplaintRequest" options={{ presentation: 'fullScreenModal' }}>
       {props => <GuestComplaints {...props} guest view="form" />}
     </Stack.Screen>

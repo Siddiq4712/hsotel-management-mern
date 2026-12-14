@@ -20,23 +20,27 @@ const oversightReports = [
 ];
 const principalMenu = [{ title: 'Workspace', items: [
   { id: 'dashboard', label: 'Hostel Overview', icon: Building2 }, ...oversightReports,
+  { id: 'workflow-settings', label: 'Workflow Settings', icon: Settings },
+  { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen },
 ] }];
 const associateWardenMenu = [{ title: 'Workspace', items: [
   { id: 'dashboard', label: 'Hostel Overview', icon: Building2 },
-  { id: 'today', label: 'Today', icon: CalendarDays }, ...oversightReports,
+  { id: 'today', label: 'Today', icon: CalendarDays },
+  { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen }, ...oversightReports,
+  { id: 'workflow-settings', label: 'Workflow Settings', icon: Settings },
 ] }];
 
 const MENU_STRUCTURE = {
   principal: principalMenu,
   associate_warden: associateWardenMenu,
   parent: [
-    { title: 'Workspace', items: [{ id: 'dashboard', label: 'Overview', icon: LayoutGrid }] },
+    { title: 'Workspace', items: [{ id: 'dashboard', label: 'Overview', icon: LayoutGrid }, { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen }] },
   ],
   tutor: [
-    { title: 'Workspace', items: [{ id: 'dashboard', label: 'Tutor Approvals', icon: ClipboardCheck }] },
+    { title: 'Workspace', items: [{ id: 'dashboard', label: 'Tutor Approvals', icon: ClipboardCheck }, { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen }] },
   ],
   security: [
-    { title: 'Main', items: [{ id: 'dashboard', label: 'Gate Console', icon: Home }] },
+    { title: 'Main', items: [{ id: 'dashboard', label: 'Gate Console', icon: Home }, { id:'exit-movement', label:'College Gate Pass Verification', icon:DoorOpen }] },
   ],
   admin: [
     { title: 'Workspace', items: [{ id: 'dashboard', label: 'Overview', icon: LayoutGrid }] },
@@ -54,6 +58,7 @@ const MENU_STRUCTURE = {
     {
       title: 'Requests',
       items: [
+        { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen },
         { id: 'days-reduc', label: 'Mess Reductions', icon: FileText },
         { id: 'outpass-logs', label: 'Gate Pass Logs', icon: Clipboard },
       ]
@@ -117,6 +122,9 @@ const MENU_STRUCTURE = {
       title: 'Miscellaneous',
       items: [
         { id: 'holidays', label: 'Holidays', icon: CalendarDays },
+        { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen },
+        { id: 'exit-movement', label: 'Hostel Checkout and Check-in', icon: DoorOpen },
+        { id: 'workflow-settings', label: 'Workflow Settings', icon: Settings },
         { id: 'rebate', label: 'Legacy Rebates', icon: CreditCard },
       ]
     },
@@ -153,6 +161,7 @@ const MENU_STRUCTURE = {
     {
       title: 'Requests',
       items: [
+        { id: 'exit-requests', label: 'Hostel Exit Requests', icon: DoorOpen },
         { id: 'my-leaves', label: 'My Leaves', icon: Calendar },
         { id: 'day-reduction', label: 'Mess Reductions', icon: FileText },
         { id: 'outpass', label: 'Gate Pass', icon: Clipboard },
@@ -163,7 +172,7 @@ const MENU_STRUCTURE = {
   ],
 
   mess: [
-    { title: 'Main', items: [{ id: 'dashboard', label: 'Dashboard', icon: Home }] },
+    { title: 'Main', items: [{ id: 'dashboard', label: 'Dashboard', icon: Home }, { id:'exit-strength', label:'Verified Mess Strength', icon:Users }] },
     {
       title: 'Menu Management',
       items: [
@@ -240,7 +249,12 @@ const Sidebar = ({ currentView, setCurrentView, isOpen, setIsOpen, isCollapsed, 
 
   const filteredMenu = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return (MENU_STRUCTURE[role] || []).map(section => ({
+    const sections = MENU_STRUCTURE[role] || [];
+    const notices = {title:'Communication',items:[{
+      id:'exit-notices',label:'Notices',icon:MessageCircle,
+      screens:['notifications','oversight-hostel'],
+    }]};
+    return [...sections, notices].map(section => ({
       ...section,
       items: section.items.filter(item => (!item.adminOnly || user?.role === 'admin')
         && (item.screens || [screenForView(item.id, role)]).some(screen => can(screen))

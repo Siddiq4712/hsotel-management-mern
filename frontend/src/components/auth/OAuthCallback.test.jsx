@@ -56,3 +56,19 @@ it('does not accept a login token or user record from the callback URL', async (
   expect(localStorage.getItem('token')).toBeNull();
   expect(authAPI.googleExchange).not.toHaveBeenCalled();
 });
+
+it('shows the reason Google sign-in was refused by the server', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  sessionStorage.setItem('googleLoginVerifier', 'test-verifier');
+  const reason = 'Sign in with your password in the NEC Hostel mobile app.';
+  authAPI.googleExchange.mockRejectedValue({ response: { status: 403, data: { message: reason } } });
+
+  render(<AuthProvider>
+    <MemoryRouter initialEntries={['/auth/callback#code=test-code']}>
+      <Routes><Route path="/auth/callback" element={<OAuthCallback />} /></Routes>
+    </MemoryRouter>
+  </AuthProvider>);
+
+  expect(await screen.findAllByText(reason)).not.toHaveLength(0);
+  expect(localStorage.getItem('token')).toBeNull();
+});

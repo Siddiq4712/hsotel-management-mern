@@ -1,7 +1,8 @@
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { DatePicker } from '../common/MomentPickers';
 import React, { useEffect, useState } from 'react';
-import { Form, Input, Select, Typography, Row, Col, Space, Divider, message, ConfigProvider } from 'antd';
+import { Form, Input, Select, Typography, Row, Col, Space, Divider, ConfigProvider } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import StudentRequestPage from './StudentRequestPage';
 import { RequestPanel } from '../common/RequestQueue';

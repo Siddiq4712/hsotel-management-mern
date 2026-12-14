@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Col, Empty, Input, Modal, Row, Select, Spin, Tag, message } from 'antd';
+import { Button, Checkbox, Col, Empty, Input, Modal, Row, Select, Spin, Tag } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Search, UserMinus, Users } from 'lucide-react';
 import { adminAPI } from '../../services/api';
 import { roomHasOccupants } from '../../utils/roomDirectory';

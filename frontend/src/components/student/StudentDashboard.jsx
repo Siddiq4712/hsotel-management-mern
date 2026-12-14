@@ -1,10 +1,12 @@
 import MomentMonthSelector from '../common/MomentMonthSelector';
+import StudentExitRequests from './StudentExitRequests';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
 import { Link } from 'react-router-dom';
 import { usePermissions } from '../../context/PermissionContext';
 import { screenForView } from '../../../../shared/permissions.js';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Alert, Button, Skeleton, Tag } from 'antd';
+import { Button, Skeleton, Tag } from 'antd';
+import Alert from '../common/WorkspaceAlert';
 import {
   ArrowUpRight, Bed, CalendarDays, ChevronLeft, ChevronRight, Clock, CreditCard,
   FileText, Home, LayoutGrid, LogOut, Receipt, RefreshCw, Utensils,
@@ -195,6 +197,7 @@ const StudentDashboard = () => {
         actions={<Button icon={<RefreshCw size={16} />} loading={loading} onClick={fetchDashboardData}>Refresh</Button>}
       />
 
+      <StudentExitRequests summary />
       {profileError && <Alert showIcon type="error" title="Could not load your hostel details" description={profileError} />}
 
       <dl className="student-metrics" aria-label="Hostel details" aria-busy={loading}>

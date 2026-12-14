@@ -1,12 +1,6 @@
+import TouchableOpacity from '../common/Touchable';
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  ScrollView,
-  StyleSheet,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DoorOpen, X } from 'lucide-react-native';
 import { wardenAPI } from '../../api/api';

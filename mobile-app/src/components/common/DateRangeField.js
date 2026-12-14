@@ -1,6 +1,7 @@
+import TouchableOpacity from './Touchable';
 import { Text } from "./ReferenceDesign";
 import React, { useState } from 'react';
-import { View, Modal, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Modal, ScrollView, StyleSheet } from 'react-native';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import moment from 'moment';
 import Button from './Button';

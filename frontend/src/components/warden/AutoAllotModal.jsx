@@ -1,5 +1,7 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, App, Empty, Modal, Segmented, Select, Skeleton, Table, Tag, Tooltip } from 'antd';
+import { Empty, Modal, Segmented, Select, Skeleton, Table, Tag, Tooltip } from 'antd';
+import Alert from '../common/WorkspaceAlert';
 import { AlertTriangle, BedDouble, CheckCircle2, DoorOpen, Layers, ListOrdered, RotateCcw, Sparkles, Users, XCircle } from 'lucide-react';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { wardenAPI } from '../../services/api';
@@ -54,7 +56,7 @@ function SettingsGroup({ icon: Icon, title, children }) {
 function AutoAllotModal({ open, onClose, onApplied, waitingStudents = [], availableRooms = [], residentType = 'student' }) {
   const staffMode = residentType === 'staff';
   const noun = staffMode ? 'staff member' : 'student';
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [policyLoading, setPolicyLoading] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [applying, setApplying] = useState(false);

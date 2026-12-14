@@ -4,10 +4,12 @@ import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Card, Form, Input, Button, InputNumber,
-  Typography, Row, Col, message,
+  Typography, Row, Col,
   Space, Skeleton,
-  Tag, Modal, Switch, Alert, Tabs, Table
+  Tag, Modal, Switch, Tabs, Table
 } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import {
   Building, Phone, Mail, Users, RotateCcw, Plus
 } from 'lucide-react';

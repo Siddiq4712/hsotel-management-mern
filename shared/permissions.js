@@ -7,12 +7,13 @@ const crud = ['view', 'create', 'edit', 'delete'];
 const students = ['student'];
 const screen = (id, label, group, roles, actions = ['view'], views = [], note = '') => ({ id, label, group, roles: ['admin', ...roles.filter(r => r !== 'admin')], actions, views, note });
 export const SCREENS = [
-  screen('dashboard', 'Dashboard', 'General', ['warden', 'mess', ...students, 'parent', 'tutor', 'security'], ['view'], ['dashboard']),
-  screen('notifications', 'Notifications', 'General', ['warden', 'mess', ...students, 'parent', 'tutor', 'security'], ['view', 'edit']),
+  screen('dashboard', 'Dashboard', 'General', ['warden', 'mess', ...students, 'parent', 'tutor', 'security'], ['view'], ['dashboard','exit-strength']),
+  screen('notifications', 'Notifications', 'General', ['warden', 'mess', ...students, 'parent', 'tutor', 'security', 'associate_warden', 'principal'], ['view', 'edit'], ['exit-notices']),
   screen('screen-permissions', 'Screen Permissions', 'Administration', [], ['view', 'edit'], ['screen-permissions']),
   screen('activity-logs', 'Activity Logs', 'Administration', [], ['view', 'edit', 'delete'], ['activity-logs']),
   screen('hostels', 'Manage Hostels', 'Administration', [], crud, ['hostels', 'create-hostel']),
-  screen('workflow-settings', 'Workflow Settings', 'Administration', ['warden', 'associate_warden'], ['view', 'edit'], ['workflow-settings']),
+  screen('exit-approvals', 'Exit Approvals', 'Student services', ['warden','associate_warden','principal'], ['view','approve'], ['exit-approvals']),
+  screen('workflow-settings', 'Workflow Settings', 'Administration', ['warden', 'associate_warden', 'principal'], ['view', 'edit'], ['workflow-settings']),
   screen('oversight-academics', 'Academics Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['academics-overview']),
   screen('oversight-hostel', 'Hostel Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['dashboard', 'today', 'hostel-overview']),
   screen('oversight-mess', 'Mess Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['mess-overview']),
@@ -41,7 +42,7 @@ export const SCREENS = [
   screen('holidays', 'Holidays', 'Students', ['warden'], crud, ['holidays']),
   screen('warden-reductions', 'Mess Reductions (Warden)', 'Students', ['warden'], ['view', 'approve'], ['warden-day-red']),
   screen('rebate-approvals', 'Legacy Rebates', 'Students', ['warden'], ['view', 'approve'], ['rebate']),
-  screen('outpass-approvals', 'Outpass Approval', 'Students', ['warden'], ['view', 'approve'], ['outpass-approval']),
+  screen('outpass-approvals', 'Outpass Approval', 'Students', ['warden'], ['view', 'approve'], ['outpass-approval','exit-movement']),
   screen('warden-rooms', 'Manage Rooms / Layout (Warden)', 'Rooms', ['warden'], crud, ['create-room', 'view-layout']),
   screen('room-allotment', 'Room Allotment', 'Rooms', ['warden'], ['view', 'create'], ['room-allotment']),
   screen('room-requests', 'Room Requests', 'Rooms', ['warden'], ['view', 'approve'], ['approve-room-requests']),
@@ -64,6 +65,7 @@ export const SCREENS = [
   screen('income-entry', 'Income Entry / Additional Income', 'Reports & billing', ['mess', 'warden'], ['view', 'create'], ['income-deduction-entry', 'hostel-additional-income']),
   screen('credit-tokens', 'Credit Tokens / Concerns', 'Reports & billing', ['mess'], crud, ['sister-bill-concern']),
   screen('my-profile', 'My Profile', 'Student services', students, ['view', 'edit'], ['profile']),
+  screen('my-exit-requests', 'Hostel Exit Requests', 'Student services', students, ['view', 'create', 'delete'], ['exit-requests']),
   screen('my-leaves', 'My Leaves / Apply Leave', 'Student services', students, crud, ['my-leaves', 'apply-leave']),
   screen('my-complaints', 'My Complaints / Submit Complaint', 'Student services', students, crud, ['my-complaints', 'submit-complaint']),
   screen('my-reductions', 'My Mess Reductions', 'Student services', students, ['view', 'create', 'edit', 'delete'], ['day-reduction']),
@@ -75,13 +77,15 @@ export const SCREENS = [
   screen('my-facilities', 'Facility Usage', 'Student services', students, crud, ['facilities']),
   screen('my-outpass', 'My Outpass', 'Student services', students, ['view', 'create', 'delete'], ['outpass']),
   screen('parent-portal', 'Linked Student / Attendance / Profile', 'Parent services', ['parent'], ['view', 'edit'], [], 'Parent overview and attendance share the linked-student response.'),
-  screen('tutor-portal', 'Tutor Approvals / Assigned Students', 'Tutor services', ['tutor'], ['view', 'approve'], ['tutor-approvals'], 'Tutors can review and decide assigned students’ outpass, leave, and mess reduction requests.'),
+  screen('tutor-portal', 'Tutor Approvals / Assigned Students', 'Tutor services', ['tutor'], ['view', 'approve'], ['tutor-approvals', 'exit-approvals'], 'Tutors can review and decide assigned students’ outpass, leave, and mess reduction requests.'),
   screen('gate-activity', 'Gate Activity / Students Outside', 'Security', ['security'], ['view']),
-  screen('gate-scan', 'Scan / Verify Gate Pass', 'Security', ['security'], ['view', 'create']),
+  screen('gate-scan', 'Scan / Verify Gate Pass', 'Security', ['security'], ['view', 'create'], ['exit-movement']),
 ];
 export const screenById = Object.fromEntries(SCREENS.map(s => [s.id, s]));
 export function defaultPermissions() {
-  return Object.fromEntries(Object.keys(ROLE_LABELS).map(role => [role, Object.fromEntries(SCREENS.map(s => [s.id, s.roles.includes(role) ? normalizeActions(s.actions) : []]))]));
+  return Object.fromEntries(Object.keys(ROLE_LABELS).map(role => [role, Object.fromEntries(SCREENS.map(s => [
+    s.id, s.roles.includes(role) && !(role === 'principal' && s.id === 'workflow-settings') ? (role === 'principal' && s.id === 'exit-approvals' ? ['view'] : normalizeActions(s.actions)) : [],
+  ]))]));
 }
 export function can(grants, role, id, action = 'view') {
   role = normalizePermissionRole(role);

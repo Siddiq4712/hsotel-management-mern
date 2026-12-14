@@ -1,7 +1,8 @@
 import { cornerRadius } from '../../theme/cornerRadius';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Table, Space, Tag, Modal, Form, Input, Select, Row, Col, ConfigProvider, message, Segmented } from 'antd';
+import { Table, Space, Tag, Modal, Form, Input, Select, Row, Col, ConfigProvider, Segmented } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Plus } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import InventoryPageHeader, { inventoryTheme } from './InventoryPageHeader';

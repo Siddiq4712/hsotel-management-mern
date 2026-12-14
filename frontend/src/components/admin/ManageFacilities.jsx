@@ -1,6 +1,7 @@
+import WorkspaceAlert from '../common/WorkspaceAlert';
 import React, { useState, useEffect } from 'react';
 import { adminAPI } from '../../services/api';
-import { Wifi, Plus, Building, CheckCircle, AlertCircle } from 'lucide-react';
+import { Wifi, Plus, Building } from 'lucide-react';
 
 const ManageFacilities = () => {
   const [facilities, setFacilities] = useState([]);
@@ -131,20 +132,8 @@ const ManageFacilities = () => {
         </button>
       </div>
 
-      {message.text && (
-        <div className={`mb-4 p-3 rounded-control flex items-center ${
-          message.type === 'success' 
-            ? 'bg-green-100 border border-green-400 text-green-700' 
-            : 'bg-red-100 border border-red-400 text-red-700'
-        }`}>
-          {message.type === 'success' ? (
-            <CheckCircle size={20} className="mr-2" />
-          ) : (
-            <AlertCircle size={20} className="mr-2" />
-          )}
-          {message.text}
-        </div>
-      )}
+      {message.text && <WorkspaceAlert type={message.type} title={message.text} showIcon className="mb-4"
+        onDismiss={() => setMessage({ type: '', text: '' })} />}
 
       <div className="workspace-data-panel">
         <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">

@@ -1,9 +1,10 @@
+import { useWorkspaceFeedback } from './workspaceFeedback';
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Button, App, Spin } from 'antd';
+import { Modal, Button, Spin } from 'antd';
 import { reductionAPI } from '../../services/api';
 
 export default function ReductionEvidence({ role, request }) {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [preview, setPreview] = useState(null), [loading, setLoading] = useState(false);
   const version = useRef(0), previewUrl = useRef(null);
   const releasePreview = () => {

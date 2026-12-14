@@ -1,6 +1,8 @@
 import { Alert } from 'react-native';
 
-export const FEEDBACK_DURATION_MS = 5000;
+import { NOTIFICATION_DURATION_MS } from '../../../shared/notificationPolicy';
+
+export const FEEDBACK_DURATION_MS = NOTIFICATION_DURATION_MS;
 
 const listeners = new Set();
 let current = null;

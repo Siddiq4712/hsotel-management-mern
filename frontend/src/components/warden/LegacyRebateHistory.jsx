@@ -37,7 +37,7 @@ export default function LegacyRebateHistory() {
   return <section className="module-page" aria-labelledby="rebate-history-title">
     <WorkspacePageHeader id="rebate-history-title" title="Legacy Rebates" icon={CreditCard}
       description={hostelName || 'Review previously recorded rebate amounts.'} />
-    <Alert type="info" showIcon className="mb-4" title="Legacy rebate history"
+    <Alert persistent type="info" showIcon className="mb-4" title="Legacy rebate history"
       description="Use Mess Reductions to submit supporting documents or process new requests." />
     <Card>
       <WorkspaceToolbar className="mb-4">

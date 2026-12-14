@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Op } from 'sequelize';
-import { InAppNotification } from '../models/index.js';
+import { ExitNoticeRecipient } from '../models/exitNotices.js';
+import { InAppNotification, sequelize } from '../models/index.js';
 import { listNotifications, readNotification, readAllNotifications } from '../controllers/notificationController.js';
 
 const response=()=>({code:200,status(code){this.code=code;return this;},json(body){this.body=body;return this;}});
@@ -27,12 +28,25 @@ test('reading another user notification returns not found without updating it',a
     assert.equal(res.code,404);
   }finally{InAppNotification.findOne=original;}
 });
-test('mark-all respects owner and the displayed cutoff so newer alerts stay unread',async()=>{
+test('mark-all respects owner and the displayed cutoff so newer alerts stay unread',async t=>{
+  const tx={};
+  t.mock.method(sequelize,'transaction',callback=>callback(tx));
+  t.mock.method(InAppNotification,'findAll',async ({where,transaction})=>{
+    assert.equal(transaction,tx);
+    assert.equal(where.user_id,12);
+    assert.equal(where.id[Op.lte],40);
+    return [{exit_notice_id:21}];
+  });
+  const sync=t.mock.method(ExitNoticeRecipient,'update',async (values,{where,transaction})=>{
+    assert.equal(transaction,tx);
+    assert.deepEqual(where,{user_id:12,notice_id:[21],read_at:null});
+    assert.ok(values.read_at instanceof Date);
+  });
   const original=InAppNotification.update;
   try {
     InAppNotification.update=async(values,{where})=>{assert.deepEqual(values,{status:'read'});assert.equal(where.user_id,12);assert.equal(where.status,'unread');assert.equal(where.id[Op.lte],40);return [3];};
     const res=response();await readAllNotifications({user:{userId:12},body:{throughId:40,user_id:99}},res);
-    assert.equal(res.body.updated,3);
+    assert.equal(res.body.updated,3);assert.equal(sync.mock.callCount(),1);
     const invalid=response();await readAllNotifications({user:{userId:12},body:{throughId:-1}},invalid);assert.equal(invalid.code,400);
   }finally{InAppNotification.update=original;}
 });

@@ -1,5 +1,8 @@
+import { statusTone } from '../../theme/status';
+import TouchableOpacity from '../common/Touchable';
+import AppHeader from '../common/AppHeader';
 import React from 'react';
-import { View, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { View, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, ChevronRight } from 'lucide-react-native';
 import { Text } from '../common/ReferenceDesign';
@@ -11,14 +14,7 @@ import colors from '../../theme/colors';
 import { typography } from '../../theme/typography';
 
 export function RequestHeader({ title, description, navigation, busy = false }) {
-  return <SafeAreaView edges={['top']} style={requestStyles.headerSafe}>
-    <View style={requestStyles.header}>
-      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Go back" disabled={busy}
-        onPress={() => navigation.goBack()} style={requestStyles.back}><ArrowLeft size={21} color={colors.text} /></TouchableOpacity>
-      <View style={{ flex: 1, gap: 3 }}><Text accessibilityRole="header" style={requestStyles.headerTitle}>{title}</Text>
-        <Text style={requestStyles.small}>{description}</Text></View>
-    </View>
-  </SafeAreaView>;
+  return <AppHeader title={title} subtitle={description} back busy={busy} onBack={()=>navigation.goBack()} notifications={false} settings={false}/>;
 }
 
 export function RequestPage({ title, description, navigation, busy, children, contentStyle }) {
@@ -65,7 +61,8 @@ export function NewRequestCard({ icon: Icon, title, description, button, onPress
 }
 
 export function ApplicationCard({ title, reference, status, dates, onPress, onEditResubmit, correctionRemarks, children }) {
-  const tone = /reject|expired|late/.test(status) ? 'danger' : /approv|completed/.test(status) ? 'success' : /cancel/.test(status) ? 'mutedText' : 'warning';
+  const rawTone = statusTone('request',status);
+  const tone = rawTone === 'neutral' ? 'mutedText' : rawTone;
   const statusText = { pending_admin: 'Pending review', approved_by_admin: 'Approved', approved_by_warden: 'Approved', rejected_by_admin: 'Rejected', rejected_by_warden: 'Rejected', needs_correction: 'Needs correction' }[status] || status?.replace(/_/g, ' ');
   return <Card style={{ padding: 16, gap: 10, marginBottom: 12 }}>
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -82,7 +79,7 @@ export function ApplicationCard({ title, reference, status, dates, onPress, onEd
       <Button onPress={onEditResubmit} accessibilityLabel={`Edit and resubmit ${reference}`} style={{ flex: 1, paddingHorizontal: 8 }}>
         <Text style={{ color: colors.buttonText, fontSize: 12, fontWeight: '700' }}>Edit & resubmit</Text>
       </Button>
-    </View> : <TouchableOpacity accessibilityRole="button" accessibilityLabel={`View details for ${title}, ${reference}`} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 40, alignSelf: 'flex-start' }}>
+    </View> : <TouchableOpacity accessibilityRole="button" accessibilityLabel={`View details for ${title}, ${reference}`} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, alignSelf: 'flex-start' }}>
       <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>View details</Text><ChevronRight size={16} color={colors.primary} />
     </TouchableOpacity>}{children}
   </Card>;

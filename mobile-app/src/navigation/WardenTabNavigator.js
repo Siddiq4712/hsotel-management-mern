@@ -1,42 +1,48 @@
+import { usePermissions } from '../auth/PermissionContext';
+import { ExitMovementScreen } from '../screens/exit/ExitStaff';
 import React, { useEffect } from 'react';
 import { View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { Home, CheckSquare, FileText, QrCode, MoreHorizontal, Percent } from 'lucide-react-native';
+import { Home, CheckSquare, FileText, MoreHorizontal } from 'lucide-react-native';
 import MobileTabBar from '../components/common/MobileTabBar';
 import colors from '../theme/colors';
 import WardenDashboardScreen from '../screens/warden/WardenDashboardScreen';
 import AttendanceManagementScreen from '../screens/warden/AttendanceManagementScreen';
 import GPSAttendanceScreen from '../screens/warden/GPSAttendanceScreen';
-import LeaveRequestsScreen from '../screens/warden/LeaveRequestsScreen';
-import MessReductionsScreen from '../screens/MessReductionsScreen';
-import GatePassRequestsScreen from '../screens/warden/GatePassRequestsScreen';
 import MoreScreen from '../screens/warden/MoreScreen';
-import RequestsScreen, { requestAliases } from '../screens/warden/RequestsScreen';
 import WardenRequestDetailsScreen from '../screens/warden/WardenRequestDetailsScreen';
+import RequestsScreen, { requestAliases } from '../screens/warden/RequestsScreen';
 import Screen from '../components/common/Screen';
 import Header from '../components/common/Header';
 import { PageIntro, Segments, EmbeddedHeader } from '../components/common/ReferenceDesign';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
-function AttendanceFrame({ mode, navigation, children }) {
-  return <Screen><Header /><View style={{ padding: 16, paddingBottom: 8, gap: 10 }}>
+function AttendanceFrame(props) {
+  const {can} = usePermissions();
+  const guardRef = React.useRef(null);
+  const [selected, setSelected] = React.useState(props.route.name === 'GPSAttendance' ? 'gps' : 'manual');
+  const items = [['manual','Manual','attendance'],['gps','GPS','gps-attendance'],['movement','Verification','outpass-approvals']]
+    .filter(([, ,permission])=>can(permission)).map(([key,title])=>[key,title]);
+  const mode = items.some(([key])=>key===selected) ? selected : items[0]?.[0];
+  return <Screen><Header /><View style={{padding:16,gap:10}}>
     <PageIntro title="Attendance" />
-    <Segments items={[[ 'manual', 'Manual roster' ], [ 'gps', 'GPS session' ]]}
-      value={mode} onChange={value => navigation.navigate(value === 'manual' ? 'AttendanceRecords' : 'GPSAttendance')} />
-  </View><EmbeddedHeader value={true}>{children}</EmbeddedHeader></Screen>;
-}
-function ManualAttendance(props) {
-  return <AttendanceFrame mode="manual" navigation={props.navigation}><AttendanceManagementScreen {...props} /></AttendanceFrame>;
-}
-function GPSAttendance(props) {
-  return <AttendanceFrame mode="gps" navigation={props.navigation}><GPSAttendanceScreen {...props} /></AttendanceFrame>;
+    {items.length > 1 && <Segments scrollable items={items} value={mode} onChange={value => {
+      if (value === mode) return;
+      if (guardRef.current) guardRef.current(() => setSelected(value));
+      else setSelected(value);
+    }}/>}
+  </View><EmbeddedHeader value={true}>
+    {mode==='manual'&&<AttendanceManagementScreen {...props} guardRef={guardRef} />}
+    {mode==='gps'&&<GPSAttendanceScreen {...props} />}
+    {mode==='movement'&&<ExitMovementScreen />}
+  </EmbeddedHeader></Screen>;
 }
 function AttendanceNavigator() {
   return <Stack.Navigator initialRouteName="AttendanceRecords" screenOptions={{ headerShown: false }}>
-    <Stack.Screen name="AttendanceRecords" component={ManualAttendance} />
-    <Stack.Screen name="GPSAttendance" component={GPSAttendance} />
+    <Stack.Screen name="AttendanceRecords" component={AttendanceFrame} />
+    <Stack.Screen name="GPSAttendance" component={AttendanceFrame} />
   </Stack.Navigator>;
 }
 const tabs = [

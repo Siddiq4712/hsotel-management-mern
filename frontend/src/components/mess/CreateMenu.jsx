@@ -1,10 +1,11 @@
 import { cornerRadius } from '../../theme/cornerRadius';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Card, Table, Button, Tag, Space, message, Modal,
+  Card, Table, Button, Tag, Space, Modal,
   Form, Input, Select, InputNumber, Typography,
   Divider, List, ConfigProvider, theme, DatePicker, Row, Col
 } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import dayjs from 'dayjs';
 import {
   Plus, Trash2, Search, ChefHat, Save, 

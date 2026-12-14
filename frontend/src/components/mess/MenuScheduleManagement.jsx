@@ -1,7 +1,8 @@
 import { cornerRadius } from '../../theme/cornerRadius';
 import { PermissionPopconfirm as Popconfirm } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Table, Button, Space, Tag, DatePicker, Select, message, Modal, List, Typography, Row, Col, ConfigProvider, theme, Skeleton, Divider, Empty } from 'antd';
+import { Table, Button, Space, Tag, DatePicker, Select, Modal, List, Typography, Row, Col, ConfigProvider, theme, Skeleton, Divider, Empty } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';

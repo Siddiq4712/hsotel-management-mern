@@ -21,7 +21,7 @@ import {
 import { PENDING_LEAVE_STATUSES } from '../../shared/workflowSettings.js';
 import { outpassClearanceAuditFields } from '../services/outpassRequests.js';
 
-async function resolveAssignedStudents(user) {
+export async function resolveAssignedStudents(user) {
   const email = String(user?.userMail || user?.verified_email || '').trim().toLowerCase();
   if (!email) return [];
   let rolls = [];
@@ -40,7 +40,7 @@ async function resolveAssignedStudents(user) {
   });
 }
 
-async function verifyTutorOwnsStudent(tutorUser, student) {
+export async function verifyTutorOwnsStudent(tutorUser, student) {
   const tutorEmail = String(tutorUser?.userMail || tutorUser?.verified_email || '').trim().toLowerCase();
   if (!tutorEmail || !student?.roll_number) return false;
   const assigned = await resolveStudentTutor(student);

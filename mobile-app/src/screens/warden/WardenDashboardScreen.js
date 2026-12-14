@@ -12,15 +12,15 @@ import React, { useState, useCallback, useMemo } from 'react';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import { ActivityIndicator, View, ScrollView, RefreshControl, StyleSheet } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
-import * as Location from 'expo-location';
 import { getDashboardResource } from '../../api/api';
 import Header from '../../components/common/Header';
+import { loadApprovals, needsDecision } from '../exit/ExitStaff';
+import { useExitData } from '../exit/ExitUI';
 import WardenHomeDetails from '../../components/warden/WardenHomeDetails';
 import RoomOccupancyDetailsModal from '../../components/warden/RoomOccupancyDetailsModal';
 import {
   Users,
   Bed,
-  Clock,
   MapPin,
   CheckCircle2,
   DoorOpen, TriangleAlert,
@@ -29,66 +29,18 @@ import {
 import moment from 'moment';
 
 
-// STATIC HOSTEL COORDS (Change these to your hostel's actual location)
-const HOSTEL_LAT = 9.1474619;
-const HOSTEL_LON = 77.8276993;
-const ALLOWED_RADIUS = 50; // meters
-
 const WardenDashboardScreen = ({ navigation }) => {
   const { can } = usePermissions();
+  const showExits=can('exit-approvals');
+  const approvals=useExitData(showExits?loadApprovals:null);
+  const pending=showExits?(approvals.data?.data||[]).filter(needsDecision):[];
+  const waiting=showExits&&approvals.loading;
+  const failed=showExits&&!!approvals.error;
   const [stats, setStats] = useState(null);
   const [statsLoadError, setStatsLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [detailRefresh, setDetailRefresh] = useState(0);
-  const [isVerifying, setIsVerifying] = useState(false); // GPS Loading state
-  const [isVerified, setIsVerified] = useState(false);   // GPS Success state
   const [roomDetailsOpen, setRoomDetailsOpen] = useState(false);
-
-  // --- GPS LOGIC ---
-  const calculateDistance = (lat1, lon1, lat2, lon2) => {
-    const R = 6371e3; 
-    const p1 = (lat1 * Math.PI) / 180;
-    const p2 = (lat2 * Math.PI) / 180;
-    const dp = ((lat2 - lat1) * Math.PI) / 180;
-    const dl = ((lon2 - lon1) * Math.PI) / 180;
-    const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
-    return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-  };
-
-  const handleGPSVerify = async () => {
-    setIsVerifying(true);
-    try {
-      let { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        AppAlert.alert('Permission Denied', 'Please enable location to verify presence.');
-        return;
-      }
-
-      let location = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-
-      const distance = calculateDistance(
-        location.coords.latitude,
-        location.coords.longitude,
-        HOSTEL_LAT,
-        HOSTEL_LON
-      );
-
-      if (distance <= ALLOWED_RADIUS) {
-        setIsVerified(true);
-        AppAlert.alert('Success', 'Location verified! You are in the hostel.');
-        // Optional: Call API to log warden's daily check-in
-      } else {
-        setIsVerified(false);
-        AppAlert.alert('Out of Range', `You are ${Math.round(distance)}m away from the hostel.`);
-      }
-    } catch (error) {
-      AppAlert.alert('Error', 'Could not fetch location.');
-    } finally {
-      setIsVerifying(false);
-    }
-  };
 
   // --- API LOGIC ---
   const fetchStats = useCallback(async (force = false) => {
@@ -109,32 +61,33 @@ const WardenDashboardScreen = ({ navigation }) => {
   const onRefresh = () => {
     setDetailRefresh(value => value + 1);
     setRefreshing(true);
-    fetchStats(true).finally(() => setRefreshing(false));
+    Promise.all([fetchStats(true),approvals.refresh()]).finally(() => setRefreshing(false));
   };
 
   const actions = useMemo(() => [
     { label: 'Attendance', icon: CalendarCheck, onPress: () => navigation.navigate('Attendance') },
     { label: 'Bills', icon: DollarSign, onPress: () => navigation.navigate('More', { screen: 'Bills', initial: false }) },
     { label: 'Complaints', icon: MessageSquare, color: colors.warning, backgroundColor: colors.warningSoft, onPress: () => navigation.navigate('More', { screen: 'Complaints', initial: false }) },
-    { label: 'Gate passes', icon: QrCode, onPress: () => navigation.navigate('Requests', { kind: 'passes', request: Date.now() }) },
+    ...(showExits?[{ label:'Exit requests', icon:FileText, onPress:()=>navigation.navigate('ExitApprovalsList') }]:[]),
+    ...(can('outpass-approvals')?[{ label:'Verification', icon:QrCode, onPress:()=>navigation.navigate('ExitMovement') }]:[]),
     { label: 'GPS Attendance', icon: MapPin, color: colors.accent, backgroundColor: colors.accentSoft, onPress: () => navigation.navigate('Attendance', { screen: 'GPSAttendance', initial: false }) },
-    { label: 'Leaves', icon: Clock, onPress: () => navigation.navigate('Requests', { kind: 'leave', request: Date.now() }) },
-    { label: 'Reductions', icon: FileText, onPress: () => navigation.navigate('Requests', { kind: 'reductions', request: Date.now() }) },
     { label: 'Rooms', icon: Bed, onPress: () => navigation.navigate('More', { screen: 'Rooms', initial: false }) },
     { label: 'Students', icon: Users, onPress: () => navigation.navigate('More', { screen: 'Students', initial: false }) },
-  ], [navigation]);
+  ].filter(action=>{
+    const screen={Attendance:'attendance',Bills:'mess-fees',Complaints:'complaint-management','GPS Attendance':'gps-attendance',Rooms:'room-allotment',Students:'students'}[action.label];
+    return !screen||can(screen);
+  }), [navigation,can,showExits]);
 
   const queues = [
-    { kind: 'leave', screen: 'leave-approvals', label: 'Leave requests', count: Number(stats?.pendingLeaves || 0) },
-    { kind: 'passes', screen: 'outpass-approvals', label: 'Gate passes', count: Number(stats?.outpasses?.pending || 0) },
+    { kind:'exit', screen:'exit-approvals', label:'Exit requests', count:pending.length },
     { kind: 'complaints', screen: 'complaint-management', label: 'Complaints', count: Number(stats?.pendingComplaints || 0) },
-  ];
+  ].filter(queue=>can(queue.screen));
   const pendingTotal = queues.reduce((total, queue) => total + queue.count, 0);
   const nextQueue = queues.find(queue => queue.count > 0 && can(queue.screen));
-  const allClear = Boolean(stats) && pendingTotal === 0;
+  const allClear = Boolean(stats) && !failed && !waiting && pendingTotal === 0;
   const PriorityIcon = allClear ? CheckCircle2 : FileText;
-  const priorityTitle = !stats
-    ? statsLoadError ? 'Could not load requests' : 'Loading requests…'
+  const priorityTitle = !stats || waiting || failed
+    ? statsLoadError || failed ? 'Could not load requests' : 'Loading requests…'
     : allClear ? 'No requests need review' : pendingTotal === 1 ? '1 request needs review' : `${pendingTotal} requests need review`;
 
   return <Screen className="flex-1 bg-background">
@@ -179,7 +132,6 @@ const WardenDashboardScreen = ({ navigation }) => {
         {[
           ['Students', stats?.totalStudents, Users],
           ['Free rooms', stats?.availableRooms, DoorOpen],
-          ['Pending', stats ? pendingTotal : null, TriangleAlert],
         ].map(([label, value, Icon]) => <Card key={label} style={styles.metric}>
           <Icon size={23} color={colors.highlightStart} />
           <Text adjustsFontSizeToFit minimumFontScale={0.7} numberOfLines={1} style={styles.metricValue}>{value ?? '—'}</Text>
@@ -187,10 +139,10 @@ const WardenDashboardScreen = ({ navigation }) => {
         </Card>)}
       </View>
       <QuickActionsRow actions={actions} />
-      <WardenHomeDetails navigation={navigation} refreshToken={detailRefresh} />
+      <WardenHomeDetails navigation={navigation} refreshToken={detailRefresh} approvals={showExits?approvals:null} pending={pending} />
       <SectionTitle title="Room occupancy analysis" />
       <Card style={{ gap: 12 }}>
-        <RoomOccupancyBreakdown stats={stats} />
+        {roomDetailsOpen && <RoomOccupancyBreakdown stats={stats} />}
         <View style={styles.occupancyTrack}>
           {(stats?.totalRooms ?? 0) > 0 && (
             <>
@@ -209,7 +161,7 @@ const WardenDashboardScreen = ({ navigation }) => {
               }`
             : 'Loading room occupancy…'}
         </Text>
-        {(stats?.roomAnalysis?.byRoomType || []).slice(0, 3).map((roomType) => (
+        {roomDetailsOpen && (stats?.roomAnalysis?.byRoomType || []).slice(0, 3).map((roomType) => (
           <View key={`${roomType.hostelId}-${roomType.roomTypeId}`} style={styles.floorRow}>
             <Text style={styles.floorLabel}>{roomType.roomTypeName} ({roomType.capacity}-bed)</Text>
             <Text style={styles.floorMeta}>
@@ -235,17 +187,7 @@ const WardenDashboardScreen = ({ navigation }) => {
         <AttendanceBreakdown records={stats?.attendanceStatus} />
         <Text style={ui.small}>{stats ? (stats.totalTodayAttendance ?? 0) + ' recorded entries' : 'Loading attendance summary…'}</Text>
       </Card>
-      <Card style={{ gap: 14 }}>
-        <View style={styles.locationHeading}>
-          <View style={styles.locationIcon}><MapPin size={21} color={colors.accent} /></View>
-          <View style={{ flex: 1, gap: 4 }}><Text style={ui.sectionTitle}>Your location</Text><Text style={ui.small}>Local check only; does not mark attendance.</Text></View>
-        </View>
-        <Button onPress={handleGPSVerify} disabled={isVerifying} loading={isVerifying}
-          style={isVerified ? { backgroundColor: colors.success } : undefined}>
-          {isVerified && <CheckCircle2 size={19} color={colors.card} />}
-          <Text style={{ color: colors.card, fontWeight: '700' }}>{isVerified ? 'Location verified' : 'Verify my location'}</Text>
-        </Button>
-      </Card>
+
     </ScrollView>
   </Screen>;
 };
@@ -272,12 +214,10 @@ const styles = StyleSheet.create({
   priorityQueueLabel: { color: colors.mutedText, fontSize: 12, textAlign: 'center' },
   reviewButton: { gap: 6 },
   reviewText: { color: colors.buttonText, fontSize: 14, fontWeight: '700', flexShrink: 1, textAlign: 'center' },
-  locationHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   occupancyTrack: { flexDirection: 'row', height: 8, borderRadius: 4, backgroundColor: colors.surface, overflow: 'hidden', gap: 2 },
   occupancySegment: { height: '100%' },
   floorRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, borderTopWidth: 1, borderTopColor: colors.border },
   floorLabel: { fontSize: 13, fontWeight: '600', color: colors.text },
   floorMeta: { fontSize: 12, color: colors.mutedText },
-  locationIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
 });
 export default withScreenPermission(WardenDashboardScreen, 'dashboard');

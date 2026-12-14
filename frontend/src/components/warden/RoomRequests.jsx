@@ -1,3 +1,4 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import RequestQueue, { filterRequests, requestPagination, RequestSearch } from '../common/RequestQueue';
 import RequestActions, { requestActionsColumnWidth } from '../common/RequestActions';
 import RequestReviewDialog from '../common/RequestReviewDialog';
@@ -7,7 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import WorkspaceAlert from '../common/WorkspaceAlert';
 import { useWorkspaceScope } from '../common/WorkspaceScope';
 import { useAuth } from '../../context/AuthContext';
-import { Table, Tag, Select, Space, Typography, Input, ConfigProvider, App as AntdApp } from 'antd';
+import { Table, Tag, Select, Space, Typography, Input, ConfigProvider } from 'antd';
 import { 
   Home, User, Clock, CheckCircle2, XCircle, 
   RefreshCw, ClipboardList
@@ -24,7 +25,7 @@ const { TextArea } = Input;
 const RoomRequests = () => {
   const scope = useWorkspaceScope();
   const { user } = useAuth();
-  const { message } = AntdApp.useApp();
+  const { message } = useWorkspaceFeedback();
   const { can } = usePermissions();
   const canDecide = can('room-requests', 'approve');
   const [requests, setRequests] = useState([]);

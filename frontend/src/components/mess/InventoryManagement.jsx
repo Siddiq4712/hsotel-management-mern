@@ -2,7 +2,9 @@ import { PermissionButton as Button, PermissionModal as Modal } from '../common/
 import { exportWorkbook } from '../../utils/reportExport';
 import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect, useMemo } from 'react';
-import { Card, Table, Space, message, Form, Select, InputNumber, Tabs, Typography, Tag, Input, Alert, ConfigProvider, Skeleton } from 'antd';
+import { Card, Table, Space, Form, Select, InputNumber, Tabs, Typography, Tag, Input, ConfigProvider, Skeleton } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import { AlertTriangle, Edit3, PackageX, ShoppingBag } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import moment from 'moment';

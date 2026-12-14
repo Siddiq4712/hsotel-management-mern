@@ -136,6 +136,10 @@ function buildFcmMessage(tokenRow, item) {
     title,
     body,
   };
+  if (item.link_type && item.link_id) {
+    stringData.link_type=String(item.link_type);
+    stringData.link_id=String(item.link_id);
+  }
   if (item.data && typeof item.data === 'object') {
     for (const [k, v] of Object.entries(item.data)) {
       if (v !== undefined && v !== null) stringData[k] = String(v);

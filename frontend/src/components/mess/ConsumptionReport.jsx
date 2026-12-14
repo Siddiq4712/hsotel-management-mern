@@ -2,7 +2,8 @@ import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import { exportWorkbook } from '../../utils/reportExport';
 import React, { useState, useEffect } from 'react';
-import { Card, Table, Space, Typography, ConfigProvider, Skeleton, Row, Col, Statistic, message, Divider, Tooltip } from 'antd';
+import { Card, Table, Space, Typography, ConfigProvider, Skeleton, Row, Col, Statistic, Divider, Tooltip } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { 
   FileText, Download, BarChart3, Calendar, 
   RefreshCw, FileDown, PieChart, TrendingUp 

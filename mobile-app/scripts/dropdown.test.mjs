@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const { transformSync } = require('@babel/core');
 const colors = require('../src/theme/colors');
+
+test('Mobile selectors use the shared Dropdown instead of native picker imports', () => {
+  const root = new URL('../src/', import.meta.url);
+  const offenders = readdirSync(root, { recursive: true })
+    .filter(path => /\.[jt]sx?$/.test(path))
+    .filter(path => /['"]@react-native-picker\/picker['"]/.test(readFileSync(new URL(path, root), 'utf8')));
+  assert.deepEqual(offenders, [], 'Use components/common/Dropdown for option lists: ' + offenders.join(', '));
+});
 
 function flattenStyle(style) {
   if (!style) return {};

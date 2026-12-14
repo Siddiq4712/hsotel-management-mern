@@ -1,6 +1,11 @@
+import TouchableOpacity from './Touchable';
+import { useNavigation } from '@react-navigation/native';
+import { notificationTarget } from '../../utils/notificationLinks';
+import { normalizeRole } from '../../utils/role';
+import { Segments } from './ReferenceDesign';
 import { Text } from './ReferenceDesign';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, DeviceEventEmitter, Modal, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, AppState, DeviceEventEmitter, Modal, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
@@ -57,13 +62,16 @@ function StatusBanner({ title, subtitle }) {
 }
 
 // A new account gets a fresh inbox; requests from an old account cannot populate it.
-export default function NotificationBell() {
+export default function NotificationBell({inline=false}) {
   const { user } = useAuth();
   const userId = user?.userId ?? user?.id;
-  return userId ? <AccountNotifications key={String(userId)} userId={userId} /> : null;
+  return userId ? <AccountNotifications key={String(userId)} userId={userId} inline={inline} /> : null;
 }
 
-export function AccountNotifications({ userId }) {
+export function AccountNotifications({ userId, inline=false }) {
+  const navigation=useNavigation();
+  const {user}=useAuth();
+  const [filter,setFilter]=useState('all');
   const focused = useIsFocused();
   const [appState, setAppState] = useState(AppState.currentState || 'active');
   const [open, setOpen] = useState(false);
@@ -176,7 +184,7 @@ export function AccountNotifications({ userId }) {
     const timer = setInterval(() => load(false, true), 30000);
     const pushSub = DeviceEventEmitter.addListener(FCM_NOTIFICATION_EVENT, (event) => {
       load(false, true);
-      if (event?.action === 'opened') setOpen(true);
+      if (event?.action === 'opened') setOpen(false);
     });
     return () => { request.current++; fetching.current = 0; clearInterval(timer); pushSub.remove(); };
   }, [focused, appState, load]);
@@ -184,7 +192,13 @@ export function AccountNotifications({ userId }) {
   const read = async item => {
     setSelected(item);
     setSelectedFromCache(offline);
-    if (item.status === 'read' || offline || writing.current) return;
+    if (item.status === 'read' || offline) return;
+    if(writing.current){
+      try{await notificationAPI.markRead(item.id);}
+      catch{if(mounted.current)setError('Unable to mark this notification as read.');return;}
+      if(mounted.current)load();
+      return;
+    }
     writing.current = true;
     request.current++;
     fetching.current = 0;
@@ -260,15 +274,15 @@ export function AccountNotifications({ userId }) {
     }
   };
 
-  const sections = useMemo(() => groupNotificationsByDay(items), [items]);
+  const target=notificationTarget(normalizeRole(user?.role),selected);
+  const sections = useMemo(() => groupNotificationsByDay(filter==='all'?items:items.filter(item=>item.status==='unread')), [items,filter]);
   const selectedMeta = useMemo(() => selected ? getNotificationMeta(selected.type) : null, [selected]);
   const selectedTime = useMemo(
     () => selected?.createdAt ? formatNotificationTime(selected.createdAt, new Date(), { detailed: true }) : '',
     [selected]
   );
 
-  return (
-    <>
+  const bell = (
       <TouchableOpacity
         accessibilityRole="button"
         accessibilityLabel={`Notifications${unread ? `, ${unread} unread` : ''}`}
@@ -282,19 +296,17 @@ export function AccountNotifications({ userId }) {
             <Text allowSmallText style={styles.badgeText}>{unread > 99 ? '99+' : unread}</Text>
           </View>
         )}
-      </TouchableOpacity>
-
-      <Modal visible={open} animationType="slide" onRequestClose={closeOrBack}>
-        <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.page}>
+      </TouchableOpacity>);
+  const content=(<SafeAreaView edges={inline?[]:['top', 'left', 'right', 'bottom']} style={styles.page}>
           <View style={styles.header}>
-            <TouchableOpacity
+            {(!inline||selected)&&<TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={selected ? 'Back to notifications' : 'Close notifications'}
               onPress={closeOrBack}
               style={styles.backButton}
             >
               <ChevronLeft size={24} color={colors.text} />
-            </TouchableOpacity>
+            </TouchableOpacity>}
             <Text accessibilityRole="header" style={styles.headerTitle}>
               {selected ? 'Notification' : 'Notifications'}
             </Text>
@@ -311,6 +323,7 @@ export function AccountNotifications({ userId }) {
             )}
           </View>
 
+          {!selected&&<Segments value={filter} onChange={setFilter} items={[['all','All'],['unread','Unread']]}/>}
           {selected ? (
             <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
               {(offline || selectedFromCache) && (
@@ -327,6 +340,7 @@ export function AccountNotifications({ userId }) {
                 </Text>
                 <View style={styles.detailDivider} />
                 <Text selectable style={styles.detailBody}>{selected.message}</Text>
+                {target&&!offline&&<Button onPress={()=>{setOpen(false);setSelected(null);navigation.navigate(target.screen,target.params);}}>{target.label}</Button>}
                 {!!error && !offline && <Text style={styles.errorText}>{error}</Text>}
               </View>
             </ScrollView>
@@ -402,8 +416,7 @@ export function AccountNotifications({ userId }) {
                             key={String(item.id)}
                             accessibilityRole="button"
                             accessibilityLabel={`${isUnread ? 'Unread' : 'Read'} notification: ${item.title}`}
-                            accessibilityState={{ disabled: working }}
-                            disabled={working}
+
                             activeOpacity={0.7}
                             onPress={() => read(item)}
                             style={[styles.rowItem, itemIndex > 0 && styles.rowDivider]}
@@ -442,10 +455,8 @@ export function AccountNotifications({ userId }) {
               )}
             </ScrollView>
           )}
-        </SafeAreaView>
-      </Modal>
-    </>
-  );
+    </SafeAreaView>);
+  return inline ? content : <>{bell}<Modal visible={open} animationType="slide" onRequestClose={closeOrBack}>{content}</Modal></>;
 }
 
 const styles = StyleSheet.create({

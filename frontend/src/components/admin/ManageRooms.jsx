@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Col, Button, Space, Tag, Modal, Input, message, Form, InputNumber, Select, Row, Table, Typography } from 'antd';
+import { Card, Col, Button, Space, Tag, Modal, Input, Form, InputNumber, Select, Row, Table, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Plus, RefreshCw, Search, UserPlus } from 'lucide-react';
 import { adminAPI } from '../../services/api';
 import { availabilityOptions, categoryOptions, filterRooms, occupancyOptions, roomHasOccupants } from '../../utils/roomDirectory';

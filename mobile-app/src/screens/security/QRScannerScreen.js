@@ -1,3 +1,4 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission, usePermissions } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import useForegroundScreen from '../../hooks/useForegroundScreen';
@@ -7,7 +8,7 @@ import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
 import colors from '../../theme/colors';
 import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
+import { View, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { outpassAPI } from '../../api/api';

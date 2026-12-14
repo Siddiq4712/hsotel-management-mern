@@ -1,6 +1,7 @@
 import { DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect } from 'react';
-import { Card, Table, Tabs, Spin, message, Button, Select, Empty, Row, Col } from 'antd';
+import { Card, Table, Tabs, Spin, Button, Select, Empty, Row, Col } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { ReloadOutlined, CalendarOutlined, FilterOutlined } from '@ant-design/icons';
 import api from '../../services/api';
 import moment from 'moment';

@@ -18,6 +18,23 @@ test('parent number formats share one normalized login identifier', () => {
   assert.equal(normalizeParentPhone('98765,43210'), null);
 });
 
+test('parent sign-in explains missing and invalid input before looking up accounts', async t => {
+  const query = t.mock.method(sequelize, 'query', async () => assert.fail('Invalid input must not query IMS'));
+  const cases = [
+    ['', '', /enter your registered mobile number/i],
+    ['1234567890', '01022006', /valid 10-digit Indian mobile number/i],
+    ['9876543210', '', /enter the student’s date of birth/i],
+    ['9876543210', '31/02/2006', /valid student date of birth/i],
+  ];
+  for (const [parentPhone, studentDob, expected] of cases) {
+    const res = { set() {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+    await parentPhoneLogin({ path: '/login', body: { parentPhone, studentDob } }, res);
+    assert.equal(res.code, 400);
+    assert.match(res.body.message, expected);
+  }
+  assert.equal(query.mock.callCount(), 0);
+});
+
 test('phone login creates and reuses a child-specific account only after eligible enrollment', async context => {
   const { mock } = context;
   const secret = process.env.JWT_SECRET;

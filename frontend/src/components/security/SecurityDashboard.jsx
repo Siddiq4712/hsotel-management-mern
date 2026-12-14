@@ -2,9 +2,11 @@ import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  Alert, Card, Typography, Tabs, Table, Tag,
-  Button, Input, message, ConfigProvider, Space, Avatar
+  Card, Typography, Tabs, Table, Tag,
+  Button, Input, ConfigProvider, Space, Avatar
 } from 'antd';
+import Alert from '../common/WorkspaceAlert';
+import { message } from '../common/workspaceFeedback';
 import { 
   Shield, Key, CheckCircle, LogOut, RefreshCw, Users
 } from 'lucide-react';
@@ -15,7 +17,7 @@ import moment from 'moment';
 
 const { Title, Text } = Typography;
 
-const SecurityDashboard = () => {
+const SecurityDashboard = ({ onOpenGatePass }) => {
   const { logout } = useAuth();
   const { can } = usePermissions();
   const canViewActivity = can('gate-activity');
@@ -209,6 +211,7 @@ const SecurityDashboard = () => {
                 >
                   Verify & Log
                 </Button>
+                {onOpenGatePass&&<Button onClick={onOpenGatePass}>College gate pass scanner</Button>}
               </form>
 
               {/* Scan result display panel */}

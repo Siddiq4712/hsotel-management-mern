@@ -1,6 +1,7 @@
 import MomentMonthSelector from '../common/MomentMonthSelector';
 import React, { useState, useEffect } from 'react';
-import { Card, Table, message, Spin, Typography, Tag, Select, Row, Col, Statistic } from 'antd';
+import { Card, Table, Spin, Typography, Tag, Select, Row, Col, Statistic } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { CheckCircle, XCircle, Clock, Calendar } from 'lucide-react';
 import { studentAPI } from '../../services/api';
 import moment from 'moment';

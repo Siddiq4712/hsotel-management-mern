@@ -7,7 +7,8 @@ import { PermissionButton as Button, PermissionModal as Modal } from '../common/
 import { DatePicker } from '../common/MomentPickers';
 import { useScopeDraft } from '../common/WorkspaceScope';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Card, Tag, message, Select, InputNumber, Typography, Row, Col, Spin } from 'antd';
+import { Card, Tag, Select, InputNumber, Typography, Row, Col, Spin } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import { CheckCircle2, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { adminAPI, messAPI } from '../../services/api';
@@ -282,7 +283,7 @@ const SinglePageDailyConsumption = ({ showHeader = true, active = true, revision
         {showHeader && <MessPageHeader title="Daily Consumption"
           description={!staff?.headerScope && !sharedMode && selectedHostelName ? selectedHostelName : 'Record each item’s total quantity used on the selected date.'} />}
         <Card className="mess-meal-controls">
-          {sharedMode && <Alert className="mess-notice" type="info" showIcon title="Shared inventory entry"
+          {sharedMode && <Alert persistent className="mess-notice" type="info" showIcon title="Shared inventory entry"
             description={`Enter the total quantity used across ${(inventory?.hostels || []).map(hostel => hostel.name).join(', ')}. Stock is deducted once and the ingredient cost belongs to this inventory's shared billing group.`} />}
           {/* Date Selector & Action */}
           <WorkspaceToolbar className="workspace-toolbar-labeled">
@@ -327,9 +328,9 @@ const SinglePageDailyConsumption = ({ showHeader = true, active = true, revision
           <Paragraph>Loading Mess Raw Material Inventory Stock...</Paragraph>
         </div>}
         {loadError && <Alert type="error" showIcon title={loadError} />}
-        {monthlyPosted && <Alert type="info" showIcon title="This month was recorded through Monthly Entry."
+        {monthlyPosted && <Alert persistent type="info" showIcon title="This month was recorded through Monthly Entry."
           action={<Link to={`/consumption-report?workspace=mess&month=${month}${needsHostel && selectedHostel ? `&hostel_id=${selectedHostel}` : ''}`}>View Consumption Report</Link>} />}
-        {!monthlyPosted && dayPosted && <Alert type="info" showIcon title="Consumption is already recorded for this date."
+        {!monthlyPosted && dayPosted && <Alert persistent type="info" showIcon title="Consumption is already recorded for this date."
           action={<Link to={`/consumption-report?workspace=mess&month=${month}${needsHostel && selectedHostel ? `&hostel_id=${selectedHostel}` : ''}`}>View Consumption Report</Link>} />}
         {monthStatus.error && <Alert type="error" showIcon title={monthStatus.error} />}
         {canEnterStock && <>

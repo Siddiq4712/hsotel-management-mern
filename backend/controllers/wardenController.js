@@ -11,7 +11,7 @@ import moment from 'moment';
 import { getHistoricalBilling } from '../utils/historicalBilling.js';
 import { 
   User, Enrollment, RoomAllotment, HostelRoom, RoomType, Session,
-  Attendance, GPSAttendance, Leave, Complaint, Suspension, Holiday, Fee, MessBill, Hostel, RoomRequest,
+  Attendance, GPSAttendance, Leave, Complaint, ComplaintEvent, Suspension, Holiday, Fee, MessBill, Hostel, RoomRequest,
   DayReductionRequest, ReductionDay, Rebate, DailyRateLog, HostelLayout, AdditionalCollection, AdditionalCollectionType, Role, sequelize,
   Outpass, StudentFee
 } from '../models/index.js';
@@ -1953,6 +1953,7 @@ export const getComplaints = async (req, res) => {
          };
       }
 
+      if (req.query.id) whereClause.id = Number(req.query.id);
       const complaints = await Complaint.findAll({
          where: whereClause,
          include: [
@@ -1975,6 +1976,10 @@ export const getComplaints = async (req, res) => {
          ]
       });
 
+      if(req.query.id && complaints.length){
+        const latest=await ComplaintEvent.findOne({where:{complaint_id:complaints[0].id},order:[['id','DESC']]});
+        if(latest?.status==='submitted')complaints[0].setDataValue('reopen_note',latest.note);
+      }
       res.json({ success: true, data: complaints });
    } catch (error) {
       console.error('Complaints fetch error:', error);
@@ -2055,12 +2060,17 @@ export const updateComplaint = async (req, res) => {
          updateData.assigned_to = assigned_to;
       }
       
-      if (status === 'resolved' && resolution) {
-         updateData.resolution = resolution;
-         updateData.resolved_date = new Date();
+      const note = typeof resolution === 'string' ? resolution.trim() : '';
+      if (['resolved','closed'].includes(status)) {
+         if (!note) return res.status(400).json({ success:false, message:'Enter a resolution note.' });
+         updateData.resolution = note;
+         if (status === 'resolved') updateData.resolved_date = new Date();
       }
-
-      await complaint.update(updateData);
+      await sequelize.transaction(async transaction => {
+         await complaint.update(updateData,{transaction});
+         if (status) await ComplaintEvent.create({ complaint_id:id, actor_id:req.user.userId, status,
+            note:updateData.resolution || null },{transaction});
+      });
 
       const updatedComplaint = await Complaint.findByPk(id, {
          include: [

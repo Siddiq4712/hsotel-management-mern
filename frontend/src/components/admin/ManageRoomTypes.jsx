@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Button, Space, Modal, Input, message, Form, InputNumber, Table, Select, Tag, Typography } from 'antd';
+import { Card, Button, Space, Modal, Input, Form, InputNumber, Table, Select, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Plus, RefreshCw, Search } from 'lucide-react';
 import { adminAPI } from '../../services/api';
 import WorkspaceAlert from '../common/WorkspaceAlert';

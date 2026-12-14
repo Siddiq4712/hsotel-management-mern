@@ -1,7 +1,8 @@
 import { PermissionPopconfirm as Popconfirm, PermissionButton as Button } from '../common/PermissionControls';
 import { exportWorkbook } from '../../utils/reportExport';
 import React, { useState, useEffect, useMemo } from 'react';
-import { Card, Table, Space, Select, InputNumber, message, Modal, Form, Switch, Tag, Tabs, Typography, Input, Row, Col, ConfigProvider, Skeleton, Divider, Tooltip } from 'antd';
+import { Card, Table, Space, Select, InputNumber, Modal, Form, Switch, Tag, Tabs, Typography, Input, Row, Col, ConfigProvider, Skeleton, Divider, Tooltip } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import {
   Plus, FileSpreadsheet, Trash2, Search, Link, Store, 
   Package, LayoutGrid, CheckCircle2, Info, ChevronRight, X, Filter

@@ -1,7 +1,8 @@
 import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import { Card, Row, Col, Statistic, Select, Table, message, Space, Modal, Spin } from 'antd';
+import { Card, Row, Col, Statistic, Select, Table, Space, Modal, Spin } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { DollarOutlined, UserOutlined, CalendarOutlined, FileTextOutlined } from '@ant-design/icons';
 import api from '../../services/api';
 import moment from 'moment';

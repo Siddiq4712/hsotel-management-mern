@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Input, Modal, Radio, Spin } from 'antd';
+import { Input, Modal, Radio, Spin } from 'antd';
+import Alert from './WorkspaceAlert';
 import { BedDouble, Search } from 'lucide-react';
 import { residentKind } from '../../../../shared/roomAllocationRules';
 import './AssignResidentToRoomModal.css';

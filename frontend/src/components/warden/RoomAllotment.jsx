@@ -1,5 +1,7 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Checkbox, Empty, Input, Modal, Progress, Segmented, Select, Skeleton, Space, Tag } from 'antd';
+import { Checkbox, Empty, Input, Modal, Progress, Segmented, Select, Skeleton, Space, Tag } from 'antd';
+import Alert from '../common/WorkspaceAlert';
 import { ArrowRight, DoorOpen, RefreshCw, Search, Sparkles, Users } from 'lucide-react';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import WorkspaceContextHeader from '../common/WorkspaceContextHeader';
@@ -10,7 +12,7 @@ import AutoAllotModal from './AutoAllotModal';
 import './RoomAllotment.css';
 
 function RoomAllotment() {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const hostelName = useWardenHostelName();
   const [students, setStudents] = useState([]);
   const [rooms, setRooms] = useState([]);

@@ -1,3 +1,4 @@
+import { ensureMobileWorkflowSchema } from './services/mobileWorkflowSchema.js';
 import permissionRoutes from './routes/permissions.js';
 import { ensurePermissionPolicy } from './services/permissions.js';
 import { ensureOversightSchema } from './services/oversightAssignments.js';
@@ -24,6 +25,7 @@ import { ensureBatchSchema } from './services/batchSchema.js';
 import { ensureAutoAllocationSchema } from './services/autoAllocationSchema.js';
 import { ensureResidentSchema } from './services/residentSchema.js';
 import { ensureWorkflowSchema } from './services/workflowSchema.js';
+import { ensureExitRequestSchema } from './models/exitRequest.js';
 import { ensureAdmissionSchema } from './services/admissionSchema.js';
 import { ensureRoomTemplateSchema } from './services/roomTemplateSchema.js';
 import { configureUserTable } from './services/userTable.js';
@@ -32,6 +34,11 @@ import authRoutes from './routes/auth.js';
 import { guestMobileRouter, mobileAccessRouter, staffMobileRouter } from './routes/mobileAccess.js';
 import adminRoutes from './routes/admin.js';
 import wardenRoutes from './routes/warden.js';
+import exitNotices from './routes/exitNotices.js';
+import { processExitNoticeDeliveries } from './services/exitNotices.js';
+import exitMovement from './routes/exitMovement.js';
+import exitApprovals from './routes/exitApprovals.js';
+import { migratePending } from './services/exitApprovals.js';
 import studentRoutes from './routes/student.js';
 import messRoutes from './routes/mess.js';
 import attendanceRoutes from './routes/attendanceRoutes.js';
@@ -86,6 +93,9 @@ app.use('/api/permissions', permissionRoutes);
 app.use('/api/oversight', oversightRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/warden', wardenRoutes);
+app.use('/api/exit-notices', exitNotices);
+app.use('/api/exit-movement', exitMovement);
+app.use('/api/exit-approvals', exitApprovals);
 app.use('/api/student', studentRoutes);
 app.use('/api/mess', messRoutes);
 app.use('/api/attendance', attendanceRoutes);
@@ -158,6 +168,9 @@ configureUserTable(sequelize)
   .then(() => ensureWorkflowSchema(sequelize))
   .then(() => ensureAdmissionSchema(sequelize))
   .then(() => sequelize.sync())
+  .then(() => ensureMobileWorkflowSchema(sequelize))
+  .then(() => ensureExitRequestSchema())
+  .then(() => migratePending())
   .then(() => ensurePermissionPolicy())
   .then(() => ensureOversightSchema())
   .then(() => ensureRoomTemplateSchema(sequelize))
@@ -181,6 +194,9 @@ configureUserTable(sequelize)
 
     await createDefaultAdmin();
 
+    const dispatchNotices = () => processExitNoticeDeliveries().catch(error=>console.error('Exit notice queue:',error.name));
+    dispatchNotices();
+    setInterval(dispatchNotices,30000).unref();
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });

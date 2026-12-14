@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Button, Empty, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { ArrowUpRight } from 'lucide-react';
 import WorkspaceToolbar from '../common/WorkspaceToolbar';
 import { wardenListPagination } from './WardenWorkspace';

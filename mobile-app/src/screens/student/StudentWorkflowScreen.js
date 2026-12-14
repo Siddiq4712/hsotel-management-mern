@@ -13,16 +13,12 @@ import { StudentPresentation, useStudentVisible } from '../../components/student
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
 import GPSAttendanceScreen from './GPSAttendanceScreen';
-import MyLeavesScreen from './MyLeavesScreen';
-import OutpassStatusScreen from './OutpassStatusScreen';
-import MessReductionsScreen from '../MessReductionsScreen';
+import { StudentExitList } from '../exit/StudentExit';
 import MyComplaintsScreen from './MyComplaintsScreen';
 
 const sections = [
+  ['exit', 'Exit requests'],
   ['attendance', 'Attendance'],
-  ['leave', 'Leave'],
-  ['reduction', 'Reduction'],
-  ['gatepass', 'Gate Pass'],
   ['complaint', 'Complaint'],
 ];
 const statuses = {
@@ -98,12 +94,10 @@ export default function StudentWorkflowScreen({ navigation, route }) {
   const { can } = usePermissions();
   const allowedSections = sections.filter(([key]) => can(({
     attendance: 'gps-attendance',
-    leave: 'my-leaves',
-    reduction: 'my-reductions',
-    gatepass: 'my-outpass',
+    exit: 'my-exit-requests',
     complaint: 'my-complaints',
   })[key]));
-  const initial = sections.some(([key]) => key === route.params?.workflow) ? route.params.workflow : 'attendance';
+  const initial = sections.some(([key]) => key === route.params?.workflow) ? route.params.workflow : allowedSections[0]?.[0];
   const [section, setSection] = useState(initial);
   const [visited, setVisited] = useState({ [initial]: true });
   const segmentScroll = useRef(null);
@@ -118,11 +112,7 @@ export default function StudentWorkflowScreen({ navigation, route }) {
   useEffect(() => {
     const key = route.params?.workflow;
     if (sections.some(([value]) => value === key)) choose(key);
-    const form = { leave: 'ApplyLeave', reduction: 'MessReductionRequest', gatepass: 'OutpassRequest' }[key];
-    if (form && route.params?.view === 'form') {
-      navigation.setParams({ view: 'history' });
-      navigation.navigate(form);
-    }
+    if (['leave','reduction','gatepass'].includes(key)) choose('exit');
   }, [route.params?.workflow, route.params?.view, route.params?.request, choose, navigation]);
   useEffect(() => { if (!allowedSections.some(([key]) => key === section) && allowedSections.length) choose(allowedSections[0][0]); }, [section, allowedSections.map(([key]) => key).join(','), choose]);
   return <View style={styles.page}>
@@ -151,9 +141,7 @@ export default function StudentWorkflowScreen({ navigation, route }) {
     </ScrollView>
     <View style={styles.panel}>
       {can('gps-attendance') && visited.attendance && <WorkflowPanel active={section === 'attendance'}><AttendanceSection /></WorkflowPanel>}
-      {can('my-leaves') && visited.leave && <WorkflowPanel active={section === 'leave'}><MyLeavesScreen navigation={navigation} /></WorkflowPanel>}
-      {can('my-reductions') && visited.reduction && <WorkflowPanel active={section === 'reduction'}><MessReductionsScreen studentLayout embedded view="history" navigation={navigation} /></WorkflowPanel>}
-      {can('my-outpass') && visited.gatepass && <WorkflowPanel active={section === 'gatepass'}><OutpassStatusScreen navigation={navigation} /></WorkflowPanel>}
+      {can('my-exit-requests') && section === 'exit' && <StudentExitList navigation={navigation} />}
       {can('my-complaints') && visited.complaint && <WorkflowPanel active={section === 'complaint'}><MyComplaintsScreen navigation={navigation} /></WorkflowPanel>}
     </View>
   </View>;

@@ -1,7 +1,9 @@
+import TouchableOpacity from '../../components/common/Touchable';
+import useConfirmSignOut from '../../hooks/useConfirmSignOut';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import React, { useCallback, useRef, useState } from 'react';
-import { View, ScrollView, Image, TouchableOpacity, Linking, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, ScrollView, Image, Linking, StyleSheet, ActivityIndicator } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import { BedDouble, MessageSquare, ReceiptText, Utensils, ChevronRight, Building2, LogOut, UserRound, ShieldCheck, Settings } from 'lucide-react-native';
@@ -14,7 +16,8 @@ import Button from '../../components/common/Button';
 import colors from '../../theme/colors';
 
 function StudentAccountScreen({ navigation }) {
-  const { user, logout } = useAuth();
+  const confirmSignOut = useConfirmSignOut();
+  const { user } = useAuth();
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -47,7 +50,6 @@ function StudentAccountScreen({ navigation }) {
   const menu = [
     [Settings, 'Settings', 'Adjust text size and preview your preference', () => navigation.navigate('Settings')],
     [BedDouble, 'Room details & requests', 'View layout, occupants and availability', () => navigation.navigate('Rooms')],
-    [MessageSquare, 'Complaints', 'Submit an issue and follow its progress', () => navigation.navigate('Complaints')],
     [ReceiptText, 'Transaction history', 'View recorded payments and adjustments', () => navigation.navigate('MessCharges', { screen: 'Transactions' })],
     [Utensils, 'Additional food orders', 'View requests and serving dates', () => navigation.navigate('MessCharges', { screen: 'MyFoodOrders' })],
   ];
@@ -60,22 +62,9 @@ function StudentAccountScreen({ navigation }) {
           : <View style={[styles.avatar, styles.placeholder]}><UserRound size={34} color={colors.primary} /></View>}
         <Text style={styles.name}>{name}</Text>
         <Text style={styles.subtitle}>{[hostel, room?.room_number && `Room ${room.room_number}`].filter(Boolean).join(' · ') || 'Student account'}</Text>
-        <Text style={styles.role}>STUDENT</Text>
       </View>
       {loading && <ActivityIndicator color={colors.primary} />}
       {error ? <Card><Text style={styles.subtitle}>{error}</Text><Button variant="secondary" onPress={() => load(true)}>Retry</Button></Card> : null}
-      <HighlightCard gradientColors={[colors.highlightEnd, colors.highlightStart]} style={styles.web}>
-        <View style={styles.webHeading}>
-          <View style={styles.webIcon}><Building2 size={21} color={colors.buttonBackground} /></View>
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text style={styles.webTitle}>Web dashboard</Text>
-            <Text allowSmallText style={styles.webDescription}>Open account tools in your browser.</Text>
-          </View>
-        </View>
-        <Button variant="secondary" onPress={openWeb} style={styles.webButton}>
-          <Text allowSmallText style={styles.webButtonText}>Open web access</Text><ChevronRight size={15} color={colors.highlightEnd} />
-        </Button>
-      </HighlightCard>
       <Text style={styles.label}>STUDENT SERVICES</Text>
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         {menu.map(([Icon, label, detail, onPress], index) => <TouchableOpacity key={label} onPress={onPress}
@@ -104,9 +93,8 @@ function StudentAccountScreen({ navigation }) {
           <ChevronRight size={18} color={colors.mutedText} />
         </TouchableOpacity>
       </Card>
-      <Button variant="ghost" onPress={() => AppAlert.alert('Sign out', 'Sign out of your student account?', [
-        { text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: logout },
-      ])} style={{ borderWidth: 1, borderColor: colors.dangerTint, backgroundColor: colors.card, padding: 14 }}>
+      <Button variant="ghost" onPress={openWeb}>Open web dashboard</Button>
+      <Button variant="ghost" onPress={confirmSignOut} style={{ borderWidth: 1, borderColor: colors.dangerTint, backgroundColor: colors.card, padding: 14 }}>
         <LogOut size={18} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '600', marginLeft: 8 }}>Sign out</Text>
       </Button>
     </ScrollView>

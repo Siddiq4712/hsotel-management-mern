@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, message } from 'antd';
+import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Lock, Mail, Pencil, Plus, RefreshCw, Search, Trash2, User, Users } from 'lucide-react';
 import { normalizeRole, OVERSIGHT_COLLEGES } from '../../../../shared/roles.js';
 import { useAuth } from '../../context/AuthContext';

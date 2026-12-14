@@ -1,8 +1,9 @@
+import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { Text } from "../../components/common/ReferenceDesign";
 import colors from '../../theme/colors';
 import React, { useEffect, useMemo, useState, useCallback } from "react";
-import { View, ScrollView, ActivityIndicator, TouchableOpacity, StyleSheet, Dimensions, Modal, Image } from 'react-native';
+import { View, ScrollView, ActivityIndicator, StyleSheet, Dimensions, Modal, Image } from 'react-native';
 import { AppAlert } from '../../utils/appAlert';
 import { SafeAreaView } from "react-native-safe-area-context";
 import { 
@@ -233,7 +234,7 @@ const BlueprintCell = ({ type, blueprint, liveRoom, myRequests, onPress }) => {
         {liveRoom && <Text style={styles.occCount}>{liveRoom.occupancy_count}/{capacity}</Text>}
       </View>
       <View style={[styles.cellFooter, isRequested && { backgroundColor: colors.success }, isFull && { backgroundColor: colors.warning }]}>
-        <Text style={styles.footerText}>{isRequested ? "REQD" : config.name.toUpperCase()}</Text>
+        <Text numberOfLines={1} style={styles.footerText}>{isRequested ? 'Requested' : isFull ? 'Full' : config.name}</Text>
       </View>
     </TouchableOpacity>
   );
@@ -318,10 +319,10 @@ const styles = StyleSheet.create({
   headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   iconBox: { backgroundColor: colors.primaryDark, padding: 8, borderRadius: 4 },
   title: { fontSize: 18, fontWeight: '900', color: colors.primaryDark, fontStyle: 'italic' },
-  subtitle: { fontSize: 8, fontWeight: '800', color: colors.primary, letterSpacing: 1 },
+  subtitle: { fontSize: 12, fontWeight: '800', color: colors.primary, letterSpacing: 1 },
   legendRow: { flexDirection: 'row', gap: 15, marginBottom: 20 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  legendText: { fontSize: 8, fontWeight: '900', color: colors.mutedText },
+  legendText: { fontSize: 12, fontWeight: '900', color: colors.mutedText },
   gridOuter: { marginHorizontal: -16 },
   gridContainer: { paddingHorizontal: 40, alignItems: 'center' },
   blueprintFrame: { borderWidth: 4, borderColor: colors.primaryDark, backgroundColor: colors.card },
@@ -334,17 +335,17 @@ const styles = StyleSheet.create({
   fullCell: { borderColor: colors.warning, backgroundColor: colors.warningSoft },
   inactiveCell: { opacity: 0.1 },
   cellHeader: { flexDirection: 'row', justifyContent: 'space-between', borderBottomWidth: 0.5, borderBottomColor: colors.border, paddingBottom: 2 },
-  cellNo: { fontSize: 8, fontWeight: '900', color: colors.primaryDark },
+  cellNo: { fontSize: 12, fontWeight: '900', color: colors.primaryDark },
   cellBody: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  occCount: { fontSize: 7, fontWeight: '900', color: colors.mutedText, marginTop: 2 },
+  occCount: { fontSize: 12, fontWeight: '900', color: colors.mutedText, marginTop: 2 },
   cellFooter: { backgroundColor: colors.primaryDark, paddingVertical: 2, marginHorizontal: -4, marginBottom: -4 },
-  footerText: { color: colors.card, fontSize: 7, fontWeight: '900', textAlign: 'center' },
+  footerText: { color: colors.card, fontSize: 12, fontWeight: '900', textAlign: 'center' },
   entranceLabel: { backgroundColor: colors.warning, paddingHorizontal: 30, paddingVertical: 6, marginVertical: 10 },
   entranceText: { color: colors.card, fontSize: 10, fontWeight: '900', letterSpacing: 4 },
   modalOverlay: { flex: 1, backgroundColor: colors.withOpacity(colors.primaryDark, 0.7), justifyContent: 'center', padding: 20 },
   modalContent: { backgroundColor: colors.card, borderWidth: 4, borderColor: colors.primaryDark },
   modalHeader: { padding: 20, flexDirection: 'row', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: colors.surface },
-  modalLabel: { fontSize: 8, fontWeight: '800', color: colors.primary },
+  modalLabel: { fontSize: 12, fontWeight: '800', color: colors.primary },
   modalTitle: { fontSize: 32, fontWeight: '900', color: colors.primaryDark },
   occupantList: { padding: 20, maxHeight: 300 },
   sectionTitle: { fontSize: 10, fontWeight: '900', color: colors.primaryDark, marginBottom: 15 },
@@ -353,10 +354,10 @@ const styles = StyleSheet.create({
   occAvatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   fullImg: { width: '100%', height: '100%' },
   occName: { fontSize: 11, fontWeight: '900', color: colors.primaryDark },
-  occRoll: { fontSize: 8, fontWeight: '700', color: colors.mutedText },
+  occRoll: { fontSize: 12, fontWeight: '700', color: colors.mutedText },
   modalFooter: { padding: 20, borderTopWidth: 1, borderTopColor: colors.surface },
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.background, paddingBottom: 5 },
-  infoLabel: { fontSize: 9, fontWeight: '800', color: colors.mutedText },
+  infoLabel: { fontSize: 12, fontWeight: '800', color: colors.mutedText },
   infoVal: { fontSize: 10, fontWeight: '900', color: colors.primaryDark },
   bookingBtn: { backgroundColor: colors.buttonBackground, padding: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
   bookingText: { color: colors.card, fontSize: 12, fontWeight: '900', letterSpacing: 1 },

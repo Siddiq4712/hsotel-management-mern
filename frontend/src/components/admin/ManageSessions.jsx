@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Calendar, Plus, RefreshCw, Search } from 'lucide-react';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
@@ -55,7 +56,7 @@ export default function ManageSessions() {
   return <section className="module-page" aria-labelledby="manage-batches-title">
     <WorkspacePageHeader id="manage-batches-title" title="Manage Batches" icon={Calendar}
       description="Set up batches by college, admission year, and gender, then assign them to hostels." />
-    <Alert type="info" showIcon title="One batch belongs to one hostel. A hostel can contain multiple batches." description="Configure each college, admission year and gender. Create LAPC batches for the LAPC hostel and import its students through Excel. In Manage Inventories, assign the boys’ and LAPC hostels to one inventory with Shared inventory billing for a common daily rate. Historical bills keep their original hostel and amounts." className="mb-4" />
+    <Alert persistent type="info" showIcon title="One batch belongs to one hostel. A hostel can contain multiple batches." description="Configure each college, admission year and gender. Create LAPC batches for the LAPC hostel and import its students through Excel. In Manage Inventories, assign the boys’ and LAPC hostels to one inventory with Shared inventory billing for a common daily rate. Historical bills keep their original hostel and amounts." className="mb-4" />
     <Card>
       <WorkspaceToolbar className="mb-4">
         <Input aria-label="Search batches" className="workspace-search" prefix={<Search size={16} aria-hidden="true" />}

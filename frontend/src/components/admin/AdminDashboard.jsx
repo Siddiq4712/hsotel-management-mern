@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Card, Typography, Button, Skeleton, Modal, notification, Tag } from 'antd';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Card, Button, Skeleton, Modal, Tag } from 'antd';
+import { notification } from '../common/workspaceFeedback';
 import { Monitor } from 'lucide-react';
 import {
   Chart as ChartJS, ArcElement, Tooltip as ChartTooltip, Legend,
@@ -14,7 +15,6 @@ import './AdminWorkspace.css';
 
 ChartJS.register(ArcElement, ChartTooltip, Legend, CategoryScale, LinearScale, BarElement);
 
-const { Text } = Typography;
 const BLUE = '#2454ed';
 const roleColors = { Student: BLUE, Warden: '#7652c6', Mess: '#147d71', Admin: '#c88013', Parent: '#7587a3' };
 
@@ -34,6 +34,8 @@ const AdminDashboard = () => {
 
   // New States for Screen Sharing
   const [activeShare, setActiveShare] = useState(null);
+  const [pendingShares, setPendingShares] = useState([]);
+  const announcedShares = useRef(new Set());
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
   // --- DATA FETCHING ---
@@ -62,18 +64,15 @@ const AdminDashboard = () => {
       // Filter for unread "share" type notifications
       const shares = res.data.data.filter(n => n.type === 'share' && n.status === 'unread');
       
+      setPendingShares(shares);
       shares.forEach(share => {
+        if (announcedShares.current.has(share.id)) return;
+        announcedShares.current.add(share.id);
         notification.info({
-          message: <Text strong>Live Screen Share</Text>,
+          title: "Live Screen Share",
           description: `Mess Manager from "${share.hostelName}" is sharing the Daily Rate Ledger.`,
           icon: <Monitor size={20} className="text-blue-500" />,
-          btn: (
-            <Button type="primary" size="small" onClick={() => handleOpenShare(share)}>
-              View Live Screen
-            </Button>
-          ),
-          key: share.id, // Prevents duplicate notifications
-          duration: 0, // Stay until Admin clicks or closes
+          key: share.id,
         });
       });
     } catch (e) {
@@ -92,6 +91,7 @@ const AdminDashboard = () => {
   }, [fetchDashboardData, checkLiveNotifications]);
 
   const handleOpenShare = (share) => {
+    setPendingShares(current => current.filter(item => item.id !== share.id));
     setActiveShare(share);
     setIsShareModalOpen(true);
     // Mark as read in backend
@@ -131,6 +131,12 @@ const AdminDashboard = () => {
       <WorkspacePageHeader id="admin-overview-title" title="Hostel Administration" description="A clear view of your hostel operations.">
         <Button onClick={fetchDashboardData}>Refresh</Button>
       </WorkspacePageHeader>
+
+      {pendingShares.map(share => (
+        <Button key={share.id} onClick={() => handleOpenShare(share)}>
+          View Live Screen · {share.hostelName}
+        </Button>
+      ))}
 
       <dl className="admin-metrics admin-overview-metrics">
         {[

@@ -1,7 +1,8 @@
 import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Row, Col, Table, message, Typography, Space, Divider, ConfigProvider, Skeleton, Tooltip, Modal, Statistic } from 'antd';
+import { Card, Row, Col, Table, Typography, Space, Divider, ConfigProvider, Skeleton, Tooltip, Modal, Statistic } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import SelectionOptions from '../common/SelectionOptions';
 import {

@@ -32,6 +32,7 @@
       "./plugins/withApiNetworkSecurity",
       "expo-web-browser",
       "expo-font",
+      ["expo-image-picker", {"photosPermission":"Choose photos to attach to a hostel complaint.","cameraPermission":"Take a photo for a complaint or scan a hostel pass.","microphonePermission":false}],
       "expo-notifications"
     ]
   }

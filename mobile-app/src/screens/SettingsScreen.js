@@ -1,5 +1,9 @@
+import TouchableOpacity from '../components/common/Touchable';
+import useConfirmSignOut from '../hooks/useConfirmSignOut';
 import React from 'react';
-import { View, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { useAuth } from '../hooks/useAuth';
+import { View, ScrollView, StyleSheet } from 'react-native';
 import { Check } from 'lucide-react-native';
 import Screen from '../components/common/Screen';
 import ReferenceHeader from '../components/common/ReferenceHeader';
@@ -12,10 +16,14 @@ import { TEXT_SIZES, typography, textSizeOption } from '../theme/typography';
 import { useTextSize } from '../theme/TextSizeContext';
 
 export default function SettingsScreen() {
+  const confirmSignOut = useConfirmSignOut();
+  const { user }=useAuth();
+  const navigation=useNavigation();
   const { preference, ready, saving, saveError, changeTextSize } = useTextSize();
   return <Screen>
     <ReferenceHeader title="Settings" back notifications={false} settings={false} />
     <ScrollView contentContainerStyle={ui.content}>
+      {user&&<Button variant="secondary" onPress={()=>navigation.navigate('ExitServices')}>Hostel exit services</Button>}
       <PageIntro title="Text size" description="Choose a comfortable reading size for the app." />
       <Card style={styles.options}>
         <View accessibilityRole="radiogroup" accessibilityLabel="Text size">
@@ -44,6 +52,7 @@ export default function SettingsScreen() {
       </Text>
       <Text style={ui.small}>Text size changes throughout the app. Buttons, icons and spacing keep their proportions. Longer text may wrap onto another line.</Text>
       <Button variant="secondary" disabled={!ready} onPress={() => changeTextSize('default')}>Reset to Default</Button>
+      {user && <Button variant="ghost" onPress={confirmSignOut}>Sign out</Button>}
     </ScrollView>
   </Screen>;
 }

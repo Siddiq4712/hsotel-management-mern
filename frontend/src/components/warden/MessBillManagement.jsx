@@ -1,7 +1,8 @@
 import MomentMonthSelector from '../common/MomentMonthSelector';
 import { PermissionNativeButton, PermissionPopconfirm as Popconfirm, PermissionButton as Button } from '../common/PermissionControls';
 import React, { useState, useEffect } from 'react';
-import { Card, message, Table, Row, Col, Typography, Tooltip, Spin, Collapse, Badge, Empty } from 'antd';
+import { Card, Table, Row, Col, Typography, Tooltip, Spin, Collapse, Badge, Empty } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import Alert from '../common/WorkspaceAlert';
 import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkspaceTableSummary from '../common/WorkspaceTableSummary';

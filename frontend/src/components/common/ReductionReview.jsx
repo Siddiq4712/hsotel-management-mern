@@ -1,3 +1,4 @@
+import { useWorkspaceFeedback } from './workspaceFeedback';
 import RequestQueue, { filterRequests, requestPagination, RequestSearch } from './RequestQueue';
 import RequestActions, { requestActionsColumnWidth } from './RequestActions';
 import RequestReviewDialog from './RequestReviewDialog';
@@ -7,7 +8,7 @@ import { Check, RefreshCw } from 'lucide-react';
 import { useScopeDraft } from './WorkspaceScope';
 import { PermissionButton as Button, PermissionModal } from './PermissionControls';
 import React, { useCallback, useEffect, useState } from 'react';
-import { App, Input, Select, Space, Table, Tag } from 'antd';
+import { Input, Select, Space, Table, Tag } from 'antd';
 import Alert from './WorkspaceAlert';
 import { adminAPI, reductionAPI } from '../../services/api';
 import { useStaffWorkspace } from '../../context/StaffWorkspaceContext';
@@ -24,7 +25,7 @@ export default function ReductionReview({ role: screenRole }) {
   const role = staff ? staff.role : screenRole;
   const { can } = usePermissions();
   const canDecide = can(role === 'admin' ? 'admin-reductions' : 'warden-reductions', 'approve');
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [rows, setRows] = useState([]), [hostels, setHostels] = useState([]);
   const [filters, setFilters] = useState({ status: 'pending_admin', category: 'all', hostel_id: 'all' });
   const [search, setSearch] = useState(''), [loading, setLoading] = useState(false);
@@ -120,7 +121,7 @@ export default function ReductionReview({ role: screenRole }) {
         {pendingPreApprovalSummary(selected).length > 0 && (
           <Alert type="warning" showIcon title={`Awaiting ${pendingPreApprovalSummary(selected).join(' and ')} approval before final staff approval.`} />
         )}
-        <Alert type="info" showIcon title="How approval affects billing"
+        <Alert persistent type="info" showIcon title="How approval affects billing"
           description="Approved internship or OD dates are marked OD. Approved medical or study holiday dates are marked Absent. Approved operational days reduce food charges only." />
         {selected.Decisions?.length > 0 && <div><strong className="request-review-label">Decision history</strong>
           {selected.Decisions.slice().sort((a, b) => a.id - b.id).map(d => <div key={d.id}><strong>{d.action}</strong> · {d.Actor?.userName || d.actor_role} · {new Date(d.createdAt).toLocaleString()}<div>{d.remarks}</div></div>)}

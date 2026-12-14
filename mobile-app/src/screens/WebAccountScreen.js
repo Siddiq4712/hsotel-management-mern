@@ -1,9 +1,11 @@
+import TouchableOpacity from '../components/common/Touchable';
+import useConfirmSignOut from '../hooks/useConfirmSignOut';
 import QuickActionsRow from '../components/common/QuickActionsRow';
 import { Monitor, LogOut, Settings } from 'lucide-react-native';
 import { useNavigation } from '@react-navigation/native';
 import colors from '../theme/colors';
 import React from 'react';
-import { Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import { AppAlert } from '../utils/appAlert';
 import { Text } from '../components/common/ReferenceDesign';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,7 +14,8 @@ import { API_BASE_URL } from '../api/api';
 import { normalizeRole } from '../utils/role';
 
 export default function WebAccountScreen() {
-  const { user, logout } = useAuth();
+  const confirmSignOut = useConfirmSignOut();
+  const { user } = useAuth();
   const navigation = useNavigation();
   const role = normalizeRole(user?.role) || 'unassigned';
   const webUrl = process.env.EXPO_PUBLIC_WEB_URL ||
@@ -27,9 +30,11 @@ export default function WebAccountScreen() {
   };
 
   const actions = [
+    ...(['associate_warden','principal','admin','mess'].includes(role)?
+      [{ label:'Exit services',icon:Monitor,onPress:()=>navigation.navigate('ExitServices') }]:[]),
     { label: 'Settings', icon: Settings, onPress: () => navigation.navigate('Settings') },
     { label: 'Open web dashboard', icon: Monitor, onPress: openDashboard },
-    { label: 'Switch account', icon: LogOut, onPress: logout },
+    { label: 'Switch account', icon: LogOut, onPress: confirmSignOut },
   ];
 
   return (
@@ -38,8 +43,7 @@ export default function WebAccountScreen() {
         <Text style={styles.title}>You are signed in</Text>
         <Text style={styles.account}>{user?.username || 'Your account'} · {role}</Text>
         <Text style={styles.description}>
-          This account has no mobile dashboard. Use the web app for its features.
-          Mobile dashboards are available for Student, Warden, Security, and Parent accounts.
+          Open Exit services for the mobile tools available to this account. Use the web dashboard for other operations.
         </Text>
         <QuickActionsRow title="Account actions" actions={actions} style={{ marginVertical: 12 }} />
         <Text style={styles.hint}>The web app must be running. Sign in again in the browser.</Text>

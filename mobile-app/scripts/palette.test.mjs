@@ -1,3 +1,4 @@
+import { statusTone } from '../src/theme/status.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -38,6 +39,7 @@ function loadStatusBadge() {
     'react-native': { View: 'View', StyleSheet: { create: v => v } },
     './ReferenceDesign': { Text: 'Text' },
     '../../theme/colors': colors,
+    '../../theme/status': {statusTone},
     'lucide-react-native': {
       CheckCircle: IconStub('CheckCircle'),
       Clock: IconStub('Clock'),

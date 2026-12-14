@@ -1,3 +1,4 @@
+import { statusTone } from '../../theme/status';
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -12,12 +13,9 @@ import colors from '../../theme/colors';
 export default function WardenRequestCard({ kind = 'Request', studentMeta, previewReason = false, queueActions, ...details }) {
   const navigation = useNavigation();
   const { title, reference, status, statusLabel, submittedBy, fromDate, toDate, includeTime, reason, duration, children } = details;
-  const tone = /reject|urgent|late_return|expired/.test(status) ? 'danger'
-    : /approv|completed|resolved/.test(status) ? 'success'
-    : /in_progress|outside|confirmed|preparing/.test(status) ? 'primary'
-    : /cancel|closed/.test(status) ? 'mutedText' : 'warning';
+  const rawTone = statusTone('request',status);
+  const tone = rawTone === 'neutral' ? 'mutedText' : rawTone;
   const fill = tone === 'mutedText' ? colors.offlineSoft : colors[tone + 'Soft'];
-  const requestKind = { 'Leave request': 'leave', 'Gate pass': 'passes', Reduction: 'reductions', Complaint: 'complaints' }[kind];
   return <Card style={styles.card}>
     <View style={styles.top}><Text style={styles.reference}>{kind.toUpperCase()}{reference ? ' · #' + reference : ''}</Text>
       <Text style={[styles.badge, { color: colors[tone], backgroundColor: fill }]}>{statusLabel || String(status || 'Unknown').replaceAll('_', ' ')}</Text>
@@ -30,7 +28,7 @@ export default function WardenRequestCard({ kind = 'Request', studentMeta, previ
     </View>}
     {previewReason && !!reason && <Text style={styles.reason} numberOfLines={2}>{reason}</Text>}
     <View style={styles.actions}>
-      <Button variant="secondary" onPress={() => navigation.navigate('WardenRequestDetails', { kind: requestKind, requestId: reference })} style={styles.action}>View details</Button>
+      <Button variant="secondary" onPress={() => navigation.navigate('WardenRequestDetails', { kind: 'complaints', requestId: reference })} style={styles.action}>View details</Button>
       {(queueActions === undefined ? children : queueActions) && <View style={styles.action}>{queueActions === undefined ? children : queueActions}</View>}
     </View>
   </Card>;

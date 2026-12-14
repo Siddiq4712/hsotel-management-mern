@@ -1,6 +1,7 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import { PermissionButton as Button } from '../common/PermissionControls';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Input, Modal, Select, Space, Table, Tag } from 'antd';
+import { Input, Modal, Select, Space, Table, Tag } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import StudentRequestPage from './StudentRequestPage';
 import StudentApplicationDetails from './StudentApplicationDetails';
@@ -13,7 +14,7 @@ import { WorkflowStepsTags } from '../common/WorkflowStageBadge';
 
 const empty = { category: '', from_date: '', to_date: '', reason: '', activity: '' };
 export default function MessReductionApplication() {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [values, setValues] = useState(empty), [file, setFile] = useState(null), [editing, setEditing] = useState(null);
   const [rows, setRows] = useState([]), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState('request');
@@ -79,7 +80,7 @@ export default function MessReductionApplication() {
     return row.status === statusFilter;
   });
   const requestForm = <div className="student-request-tab-content">
-    <Alert type="info" showIcon message="Documented requests need warden or admin approval"
+    <Alert persistent type="info" showIcon message="Documented requests need warden or admin approval"
       description="Attendance and billing are separate. Only approved operational days reduce food charges. Approval marks the requested dates OD for internship/OD, or Absent for medical leave/study holiday. Water and other charges are unchanged." />
     <RequestPanel title={editing ? `Resubmit request #${editing.id}` : 'Apply for a reduction'} padded>
       <form onSubmit={submit} className="student-request-form space-y-4">

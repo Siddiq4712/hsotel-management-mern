@@ -1,5 +1,6 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Button, Form, Input, Select, Table, Tag, Typography } from 'antd';
+import { Button, Form, Input, Select, Table, Tag, Typography } from 'antd';
 import { Pencil, Plus, RefreshCw, Ruler, Search, Trash2 } from 'lucide-react';
 import { messAPI } from '../../services/api';
 import WorkspaceAlert from '../common/WorkspaceAlert';
@@ -16,7 +17,7 @@ const types = [
 ];
 
 export default function UOMManagement() {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [units, setUnits] = useState([]);
   const [type, setType] = useState();
   const [search, setSearch] = useState('');

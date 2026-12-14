@@ -6,7 +6,8 @@ import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
 import WorkspaceAlert from '../common/WorkspaceAlert';
 import { useWardenHostelName } from './WardenWorkspace';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Table, Tag, Input, Select, Typography, Row, Col, Space, Modal, message, ConfigProvider, Form } from 'antd';
+import { Table, Tag, Input, Select, Typography, Row, Col, Space, Modal, ConfigProvider, Form } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { 
   CalendarDays, Plus, Calendar, Edit3, Trash2, Search, RefreshCw,
   Info, PartyPopper, ShieldCheck

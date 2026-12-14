@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import WorkspaceTableSummary from '../common/WorkspaceTableSummary';
-import { Typography, Row, Col, Button, Space, Select, ConfigProvider, Tag, Modal, Input, message, Form, Table } from 'antd';
+import { Typography, Row, Col, Button, Space, Select, ConfigProvider, Tag, Modal, Input, Form, Table } from 'antd';
+import { message } from '../common/workspaceFeedback';
 import { Wrench, Plus, CheckCircle2, AlertCircle, XCircle, User, RefreshCw, Search, ShieldAlert, Info, Clock, Activity } from 'lucide-react';
 import { adminAPI } from '../../services/api';
 import moment from 'moment';

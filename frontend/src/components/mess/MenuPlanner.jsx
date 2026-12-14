@@ -1,7 +1,8 @@
+import { useWorkspaceFeedback } from '../common/workspaceFeedback';
 import { PermissionPopconfirm as Popconfirm } from '../common/PermissionControls';
 import { Calendar, DatePicker } from '../common/MomentPickers';
 import React, { useState, useEffect } from 'react';
-import { Card, Badge, Button, Modal, Form, Select, InputNumber, Typography, Space, List, Tag, Row, Col, Tooltip, Spin, Divider, ConfigProvider, Skeleton, App as AntdApp } from 'antd';
+import { Card, Badge, Button, Modal, Form, Select, InputNumber, Typography, Space, List, Tag, Row, Col, Tooltip, Spin, Divider, ConfigProvider, Skeleton } from 'antd';
 // Lucide icons for consistency
 import {
   CalendarDays, Plus, Eye, Trash2, CheckCircle2, 
@@ -15,7 +16,7 @@ const { Option } = Select;
 const { Text, Title } = Typography;
 
 const MenuPlanner = () => {
-  const { message } = AntdApp.useApp();
+  const { message } = useWorkspaceFeedback();
   const [menus, setMenus] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);

@@ -8,13 +8,13 @@ const require = createRequire(import.meta.url);
 const { transformSync } = require('@babel/core');
 const source = readFileSync(new URL('../src/utils/appAlert.js', import.meta.url), 'utf8');
 const { code } = transformSync(source, {
-  babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'],
+  babelrc: false, configFile: false, plugins: [require.resolve('@babel/plugin-transform-modules-commonjs')],
 });
 
 function loadAlerts(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const alert = t.mock.fn();
-  const context = { exports: {}, require: () => ({ Alert: { alert } }), setTimeout, clearTimeout };
+  const context = { exports: {}, require: id => id === 'react-native' ? { Alert: { alert } } : { NOTIFICATION_DURATION_MS: 5000 }, setTimeout, clearTimeout };
   vm.runInNewContext(code, context);
   return { ...context.exports, alert };
 }

@@ -1,5 +1,6 @@
+import { useWorkspaceFeedback } from './workspaceFeedback';
 import React, { useState } from 'react';
-import { App, Button, Modal } from 'antd';
+import { Button, Modal } from 'antd';
 import { Briefcase, GraduationCap, X } from 'lucide-react';
 import './RoomAvailability.css';
 
@@ -9,7 +10,7 @@ import './RoomAvailability.css';
  * Rooms with students in them cannot become staff rooms; the server skips them and they are listed.
  */
 export default function RoomCategoryBar({ selectedRooms, setRoomCategories, onClear, onChanged }) {
-  const { message } = App.useApp();
+  const { message } = useWorkspaceFeedback();
   const [saving, setSaving] = useState(null);
   const [skipped, setSkipped] = useState(null);
   if (!selectedRooms.length && !skipped) return null;
