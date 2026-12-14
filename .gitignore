@@ -10,3 +10,9 @@ config.json
 .expo/
 mobile-app/.expo
 mobile-app/.expo/
+
+# Credentials, archives, build logs and build output
+/secrets/
+*.zip
+*.log
+/output/
