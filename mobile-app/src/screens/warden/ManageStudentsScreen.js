@@ -1,43 +1,56 @@
-import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
-import { Text } from "../../components/common/ReferenceDesign";
-import MoreSectionNav from '../../components/common/MoreSectionNav';
-import Screen from '../../components/common/Screen';
+import { Segments, Text } from '../../components/common/ReferenceDesign';
 import Button from '../../components/common/Button';
-import Input from '../../components/common/Input';
+import Touchable from '../../components/common/Touchable';
 import colors from '../../theme/colors';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { AppAlert } from '../../utils/appAlert';
-import { View, FlatList, ActivityIndicator, Modal, ScrollView } from 'react-native';
-
+import { View, FlatList, Modal, ScrollView, StyleSheet, RefreshControl } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { X, UserPlus } from 'lucide-react-native';
 import { wardenAPI } from '../../api/api';
-import Header from '../../components/common/Header';
 import ImsProfileDetails from '../../components/common/ImsProfileDetails';
-import { User, Search, ChevronRight } from 'lucide-react-native';
+import WardenPage, { ListState, RecordRow, StatTiles } from '../../components/warden/WardenPage';
+import { SearchField, StudentIdentity } from '../../components/warden/WardenUI';
 
-const ManageStudentsScreen = () => {
+const roomOf = student => {
+  const allotment = student.tbl_RoomAllotments?.[0];
+  return allotment ? { number: allotment.HostelRoom?.room_number, type: allotment.HostelRoom?.RoomType?.name } : null;
+};
+
+const ManageStudentsScreen = ({ navigation }) => {
   const [students, setStudents] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [enrollmentYear, setEnrollmentYear] = useState('');
-  const [selectedStudent, setSelectedStudent] = useState(null);
-  const [modalVisible, setModalVisible] = useState(false);
+  const [year, setYear] = useState('all');
+  const [room, setRoom] = useState('all');
+  const [selected, setSelected] = useState(null);
   const [ims, setIms] = useState(null);
   const [savingGuardian, setSavingGuardian] = useState(null);
 
-  useEffect(() => {
-    fetchStudents();
-  }, []);
+  const fetchStudents = async () => {
+    setError('');
+    try {
+      const response = await wardenAPI.getStudents();
+      setStudents(response.data.data || []);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not load students.');
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { fetchStudents(); }, []);
 
-  const selectedId = selectedStudent?.userId ?? selectedStudent?.id;
+  const selectedId = selected?.userId ?? selected?.id;
   useEffect(() => {
-    if (!modalVisible || selectedId == null) return;
+    if (selectedId == null) return;
     const request = new AbortController();
     wardenAPI.getStudentProfileRecords(selectedId, request.signal)
       .then(({ data }) => { if (!request.signal.aborted) setIms(data.data?.ims ?? null); })
       .catch(() => { if (!request.signal.aborted) setIms(null); });
     return () => request.abort();
-  }, [modalVisible, selectedId]);
+  }, [selectedId]);
 
   const updateGuardian = async relative => {
     setSavingGuardian(relative.id);
@@ -49,13 +62,12 @@ const ManageStudentsScreen = () => {
         ? { ...contact, loginOverride: data.data.loginOverride, canOverrideLogin: !contact.approved || data.data.loginOverride }
         : contact
       ) }));
-    } catch (error) {
-      AppAlert.alert('Could not update parent sign-in', error.response?.data?.message || 'Please try again.');
+    } catch (err) {
+      AppAlert.alert('Could not update parent sign-in', err.response?.data?.message || 'Please try again.');
     } finally {
       setSavingGuardian(null);
     }
   };
-
   const confirmGuardianUpdate = relative => AppAlert.alert(
     relative.loginOverride ? 'Remove the parent sign-in override?' : 'Allow parent sign-in for this mobile number?',
     relative.phone,
@@ -64,205 +76,84 @@ const ManageStudentsScreen = () => {
       onPress: () => updateGuardian(relative),
     }]
   );
+  const closeProfile = () => { if (savingGuardian === null) { setSelected(null); setIms(null); } };
 
-  const closeProfile = () => { if (savingGuardian === null) setModalVisible(false); };
+  const years = useMemo(() => [...new Set(students.map(s => s.enrollment_year).filter(Boolean))].sort((a, b) => String(b).localeCompare(String(a))).slice(0, 3), [students]);
+  const unassigned = students.filter(s => !roomOf(s)).length;
+  const query = search.trim().toLowerCase();
+  const rows = students.filter(s => (year === 'all' || String(s.enrollment_year) === year)
+    && (room === 'all' || (room === 'none' ? !roomOf(s) : !!roomOf(s)))
+    && (!query || [s.userName, s.roll_number, s.department, roomOf(s)?.number].join(' ').toLowerCase().includes(query)));
 
-  const fetchStudents = async (yearOverride) => {
-    setLoading(true);
-    try {
-      const yearValue =
-        typeof yearOverride === 'string' ? yearOverride : enrollmentYear;
-      const trimmedYear = yearValue?.trim();
-      const response = await wardenAPI.getStudents(
-        trimmedYear ? { enrollment_year: trimmedYear } : undefined
-      );
-      setStudents(response.data.data || []);
-    } catch (error) {
-      console.error('Error fetching students:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const header = <View style={{ gap: 12, paddingBottom: 4 }}>
+    <StatTiles items={[['Students', loading ? '—' : students.length], ['In a room', loading ? '—' : students.length - unassigned, 'success'], ['Waiting for a room', loading ? '—' : unassigned, unassigned ? 'warning' : 'text']]} />
+    <SearchField accessibilityLabel="Search students" placeholder="Name, roll number, department or room" value={search} onChangeText={setSearch} />
+    {years.length > 1 && <Segments scrollable items={[['all', 'All batches'], ...years.map(y => [String(y), String(y)])]} value={year} onChange={setYear} />}
+    <Segments items={[['all', 'Everyone'], ['room', 'In a room'], ['none', 'Waiting']]} value={room} onChange={setRoom} />
+    {!loading && !error && <Text style={styles.count}>{rows.length} of {students.length} students</Text>}
+  </View>;
 
-  const getRoomInfo = (student) => {
-    const allotment = student.tbl_RoomAllotments?.[0];
-    return allotment
-      ? {
-          roomNumber: allotment.HostelRoom?.room_number,
-          type: allotment.HostelRoom?.RoomType?.name
-        }
-      : null;
-  };
+  return <WardenPage title="Students" scroll={false}
+    action={<Button variant="ghost" accessibilityLabel="Enrol a student" onPress={() => navigation.navigate('EnrollStudent')}><UserPlus size={21} color={colors.primary} /></Button>}>
+    <FlatList data={loading || error ? [] : rows} keyExtractor={item => String(item.id)} keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ gap: 10, paddingBottom: 24 }} ListHeaderComponent={header}
+      refreshControl={<RefreshControl refreshing={false} onRefresh={fetchStudents} tintColor={colors.primary} />}
+      ListEmptyComponent={<ListState loading={loading} error={error} onRetry={fetchStudents} empty
+        emptyTitle={students.length ? 'No students match these filters' : 'No students enrolled yet'}
+        emptyAction={students.length ? <Button variant="secondary" onPress={() => { setSearch(''); setYear('all'); setRoom('all'); }}>Clear filters</Button> : null} />}
+      renderItem={({ item }) => {
+        const info = roomOf(item);
+        return <RecordRow name={item.userName} onPress={() => setSelected(item)}
+          accessibilityLabel={`${item.userName}, ${info ? 'room ' + info.number : 'no room'}`}
+          meta={[item.roll_number, item.department, item.enrollment_year].filter(Boolean).join(' · ') || 'No roll number'}
+          trailing={<Text style={[styles.room, !info && { color: colors.warning }]}>{info ? `Room ${info.number}` : 'No room'}</Text>} />;
+      }} />
 
-  const renderStudent = ({ item }) => {
-    const roomInfo = getRoomInfo(item);
-
-    return (
-      <TouchableOpacity
-        onPress={() => {
-          setIms(null);
-          setSelectedStudent(item);
-          setModalVisible(true);
-        }}
-        className="bg-white p-4 rounded-2xl mb-3 border border-gray-100 flex-row items-center justify-between"
-      >
-        <View className="flex-row items-center flex-1">
-          <View className="bg-blue-100 p-3 rounded-full mr-4">
-            <User size={20} color={colors.primary} />
-          </View>
-          <View>
-            <Text className="font-bold text-gray-900">{item.userName}</Text>
-            <Text className="text-gray-500 text-sm">
-              Roll: {item.roll_number || 'N/A'}
-            </Text>
-            <Text className="text-gray-500 text-xs">
-              Enrollment Year: {item.enrollment_year || 'N/A'}
-            </Text>
-          </View>
+    <Modal visible={!!selected} animationType="slide" onRequestClose={closeProfile}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        <View style={styles.sheetHead}>
+          <Text accessibilityRole="header" style={styles.sheetTitle}>Student profile</Text>
+          <Touchable accessibilityRole="button" accessibilityLabel="Close profile" onPress={closeProfile} disabled={savingGuardian !== null} style={styles.close}>
+            <X size={22} color={colors.mutedText} />
+          </Touchable>
         </View>
-
-        <View className="items-end">
-          {roomInfo ? (
-            <>
-              <Text className="font-medium text-gray-900">
-                Room {roomInfo.roomNumber}
-              </Text>
-              <Text className="text-gray-500 text-xs">{roomInfo.type}</Text>
-            </>
-          ) : (
-            <Text className="text-orange-600 text-sm font-medium">
-              Not Assigned
-            </Text>
-          )}
-          <ChevronRight size={18} color={colors.mutedText} />
-        </View>
-      </TouchableOpacity>
-    );
-  };
-
-  const filteredStudents = students.filter(
-    (s) =>
-      s.userName?.toLowerCase().includes(search.toLowerCase()) ||
-      s.roll_number?.toLowerCase().includes(search.toLowerCase())
-  );
-
-  return (
-    <Screen className="flex-1 bg-background">
-      <Header />
-      <MoreSectionNav />
-
-      <View className="p-4 flex-1">
-        <Text className="text-2xl font-bold text-indigo-900 mb-4">
-          Manage Students
-        </Text>
-
-        <View className="relative mb-4">
-          <Search
-            size={20}
-            color={colors.mutedText}
-            style={{ position: 'absolute', left: 12, top: 14 }}
-          />
-          <Input
-            placeholder="Search by name or roll..."
-            value={search}
-            onChangeText={setSearch}
-            className="pl-12 pr-4 py-3 bg-white rounded-xl border border-gray-200"
-          />
-        </View>
-
-        <View className="mb-4">
-          <Text className="text-sm font-semibold text-gray-700 mb-2">
-            Filter by Enrollment Year
-          </Text>
-          <View className="flex-row flex-wrap items-center">
-            <Input
-              placeholder="e.g. 2025"
-              value={enrollmentYear}
-              onChangeText={setEnrollmentYear}
-              keyboardType="number-pad"
-              maxLength={4}
-              className="w-full mb-3 px-4 py-3 bg-white rounded-xl border border-gray-200"
-            />
-            <Button
-              onPress={() => fetchStudents()}
-              className="flex-1 mr-2 px-4 py-3 bg-blue-600 rounded-xl"
-            >
-              <Text className="text-white font-semibold">Apply</Text>
-            </Button>
-            <Button variant="secondary"
-              onPress={() => {
-                setEnrollmentYear('');
-                fetchStudents('');
-              }}
-              className="flex-1 ml-2 px-4 py-3 bg-gray-100 rounded-xl"
-            >
-              <Text className="text-gray-700 font-semibold">Clear</Text>
-            </Button>
-          </View>
-        </View>
-
-        {loading ? (
-          <ActivityIndicator size="large" color={colors.primary} />
-        ) : (
-          <FlatList
-            data={filteredStudents}
-            renderItem={renderStudent}
-            keyExtractor={(item) => item.id.toString()}
-            ListEmptyComponent={
-              <Text className="text-center text-gray-400 mt-10">
-                No students found
-              </Text>
-            }
-          />
-        )}
-      </View>
-
-      <Modal visible={modalVisible} animationType="slide" onRequestClose={closeProfile}>
-        <View className="flex-1 bg-white">
-          <View className="p-4 border-b flex-row justify-between">
-            <Text className="text-xl font-bold">Student Details</Text>
-            <TouchableOpacity onPress={closeProfile} disabled={savingGuardian !== null}>
-              <Text className="text-gray-500">Close</Text>
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled" className="p-4">
-            {selectedStudent && (
-              <>
-                <Text className="text-2xl font-bold">
-                  {selectedStudent.userName}
-                </Text>
-                <Text className="text-gray-500 mb-4">
-                  Roll: {selectedStudent.roll_number || 'N/A'}
-                </Text>
-                <Text className="text-gray-500 mb-2">
-                  Enrollment Year: {selectedStudent.enrollment_year || 'N/A'}
-                </Text>
-                <Text className="text-gray-500 mb-4">
-                  Department: {selectedStudent.department || 'N/A'}
-                </Text>
-
-                <Text className="font-bold mb-2">Room Assignment</Text>
-                {getRoomInfo(selectedStudent) ? (
-                  <Text className="text-green-600 mb-4">
-                    Room {getRoomInfo(selectedStudent).roomNumber}
-                  </Text>
-                ) : (
-                  <Text className="text-orange-600 mb-4">Not Assigned</Text>
-                )}
-              </>
-            )}
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+          {selected && <>
+            <View style={styles.card}>
+              <StudentIdentity name={selected.userName} meta={selected.roll_number || 'No roll number'} />
+              <View style={styles.facts}>
+                {[['Department', selected.department], ['Batch', selected.enrollment_year],
+                  ['Room', roomOf(selected) ? `${roomOf(selected).number}${roomOf(selected).type ? ' · ' + roomOf(selected).type : ''}` : 'Not assigned']]
+                  .map(([label, value]) => <View key={label} style={styles.fact}>
+                    <Text style={styles.factLabel}>{label}</Text>
+                    <Text style={[styles.factValue, label === 'Room' && !roomOf(selected) && { color: colors.warning }]}>{value || '—'}</Text>
+                  </View>)}
+              </View>
+            </View>
             <ImsProfileDetails ims={ims} renderGuardianAction={relative => (
               <Button variant="secondary" permissionAction="edit" disabled={savingGuardian !== null}
                 loading={savingGuardian === relative.id} onPress={() => confirmGuardianUpdate(relative)}>
-                {relative.loginOverride ? 'Remove override' : 'Override for parent sign-in'}
+                {relative.loginOverride ? 'Remove sign-in override' : 'Allow parent sign-in'}
               </Button>
             )} />
-          </ScrollView>
-        </View>
-      </Modal>
-    </Screen>
-  );
+          </>}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  </WardenPage>;
 };
+
+const styles = StyleSheet.create({
+  count: { fontSize: 12, color: colors.mutedText },
+  room: { fontSize: 13, fontWeight: '700', color: colors.text },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, minHeight: 60, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border },
+  sheetTitle: { flex: 1, fontSize: 18, fontWeight: '700', color: colors.text },
+  close: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  card: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 16, gap: 14 },
+  facts: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  fact: { flexBasis: '45%', flexGrow: 1, gap: 2 },
+  factLabel: { fontSize: 12, color: colors.mutedText },
+  factValue: { fontSize: 14, fontWeight: '600', color: colors.text },
+});
 
 export default withScreenPermission(ManageStudentsScreen, 'students');

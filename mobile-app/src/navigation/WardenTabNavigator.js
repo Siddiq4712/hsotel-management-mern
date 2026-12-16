@@ -4,7 +4,7 @@ import React, { useEffect } from 'react';
 import { View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { Home, CheckSquare, FileText, MoreHorizontal } from 'lucide-react-native';
+import { Home, CheckSquare, FileText, MoreHorizontal, ScanLine } from 'lucide-react-native';
 import MobileTabBar from '../components/common/MobileTabBar';
 import colors from '../theme/colors';
 import WardenDashboardScreen from '../screens/warden/WardenDashboardScreen';
@@ -23,7 +23,7 @@ function AttendanceFrame(props) {
   const {can} = usePermissions();
   const guardRef = React.useRef(null);
   const [selected, setSelected] = React.useState(props.route.name === 'GPSAttendance' ? 'gps' : 'manual');
-  const items = [['manual','Manual','attendance'],['gps','GPS','gps-attendance'],['movement','Verification','outpass-approvals']]
+  const items = [['manual','Manual','attendance'],['gps','GPS','gps-attendance']]
     .filter(([, ,permission])=>can(permission)).map(([key,title])=>[key,title]);
   const mode = items.some(([key])=>key===selected) ? selected : items[0]?.[0];
   return <Screen><Header /><View style={{padding:16,gap:10}}>
@@ -36,8 +36,13 @@ function AttendanceFrame(props) {
   </View><EmbeddedHeader value={true}>
     {mode==='manual'&&<AttendanceManagementScreen {...props} guardRef={guardRef} />}
     {mode==='gps'&&<GPSAttendanceScreen {...props} />}
-    {mode==='movement'&&<ExitMovementScreen />}
   </EmbeddedHeader></Screen>;
+}
+// Exit verification gets its own tab: wardens scan checkouts and check-ins many times a day.
+function ExitTab() {
+  return <Screen><Header /><View style={{paddingHorizontal:16,paddingTop:16}}>
+    <PageIntro title="Exit verification" />
+  </View><EmbeddedHeader value={true}><ExitMovementScreen /></EmbeddedHeader></Screen>;
 }
 function AttendanceNavigator() {
   return <Stack.Navigator initialRouteName="AttendanceRecords" screenOptions={{ headerShown: false }}>
@@ -48,13 +53,15 @@ function AttendanceNavigator() {
 const tabs = [
   ['Dashboard', 'Overview', WardenDashboardScreen, Home],
   ['Attendance', 'Attendance', AttendanceNavigator, CheckSquare],
+  ['Exit', 'Exit', ExitTab, ScanLine, 'outpass-approvals'],
   ['Requests', 'Requests', RequestsScreen, FileText],
   ['More', 'More', MoreScreen, MoreHorizontal],
 ];
 function WardenTabs() {
+  const {can} = usePermissions();
   return <Tab.Navigator initialRouteName="Dashboard" tabBar={props => <MobileTabBar {...props} />}
     screenOptions={{ headerShown: false, freezeOnBlur: true, tabBarActiveTintColor: colors.primary, tabBarInactiveTintColor: colors.mutedText }}>
-    {tabs.map(([name, label, component, Icon]) => <Tab.Screen key={name} name={name} component={component}
+    {tabs.filter(([, , , , permission]) => !permission || can(permission)).map(([name, label, component, Icon]) => <Tab.Screen key={name} name={name} component={component}
       options={{ tabBarLabel: label, tabBarIcon: ({ color, size }) => <Icon color={color} size={size} /> }} />)}
   </Tab.Navigator>;
 }

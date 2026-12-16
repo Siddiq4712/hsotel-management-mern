@@ -5,6 +5,7 @@ import ProgressiveRows from '../../components/common/ProgressiveRows';
 import { Text } from '../../components/common/ReferenceDesign';
 import Screen from '../../components/common/Screen';
 import Button from '../../components/common/Button';
+import Dropdown from '../../components/common/Dropdown';
 import Input from '../../components/common/Input';
 import Card from '../../components/common/Card';
 import colors from '../../theme/colors';
@@ -285,10 +286,13 @@ const ComplaintManagementScreen = ({ navigation, view = 'list', guest = false })
           <Text style={styles.helperText}>Describe the problem and where it happened. Use Urgent for safety issues.</Text>
           <View style={styles.formCard}>
             <Text style={styles.label}>Category *</Text>
-            <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
-              {CATEGORIES.map(c=><Button key={c.value} variant={formData.category===c.value?'primary':'secondary'}
-                onPress={()=>setFormData(prev=>({...prev,category:c.value}))}>{c.label}</Button>)}
-            </View>
+            <Dropdown
+              accessibilityLabel="Complaint category"
+              placeholder="Select a category"
+              options={CATEGORIES}
+              value={formData.category}
+              onChange={category => setFormData(prev => ({ ...prev, category }))}
+            />
             {selectedCategoryInfo&&<Text>{selectedCategoryInfo.description}</Text>}
             <InlineError message={validate&&!formData.category?'Choose a category.':''}/>
 

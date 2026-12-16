@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ActivityIndicator, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -20,6 +20,8 @@ export const heading={fontSize:20,fontWeight:'700',color:colors.text};
 export const label={fontSize:15,fontWeight:'600',color:colors.text};
 export const rowLayout={flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:10};
 
+import { useTextSize } from '../../theme/TextSizeContext';
+import { textSizeOption } from '../../theme/typography';
 import Badge from '../../components/common/StatusPill';
 export { Badge };
 export function CardTitle({title,detail,status,icon:Icon=MapPin}){
@@ -36,18 +38,56 @@ export function tripDuration(trip){
   return minutes>0?[Math.floor(minutes/1440)&&Math.floor(minutes/1440)+'d',
     Math.floor(minutes%1440/60)&&Math.floor(minutes%1440/60)+'h',minutes%60&&minutes%60+'m'].filter(Boolean).join(' '):'—';
 }
-export function TravelSchedule({trip,full=false}){
+export function DurationMarker({duration}){
+  const line={height:2,backgroundColor:colors.border,flex:1};
+  return <View accessible accessibilityLabel={'Duration '+duration}
+    style={{alignSelf:'center',alignItems:'center',gap:4,width:'100%'}}>
+    <View style={{flexDirection:'row',alignItems:'center',width:'100%',gap:4}}>
+      <View style={{width:6,height:6,borderRadius:3,borderWidth:1.5,borderColor:colors.primary}}/>
+      <View style={line}/>
+      <View style={{padding:5,borderRadius:14,backgroundColor:colors.primarySoft}}>
+        <Clock3 size={15} color={colors.primary}/>
+      </View>
+      <View style={line}/>
+      <View style={{width:6,height:6,borderRadius:3,backgroundColor:colors.primary}}/>
+    </View>
+    <Text style={{fontSize:13,fontWeight:'700',color:colors.primary,textAlign:'center'}}>{duration}</Text>
+  </View>;
+}
+
+export function TravelTimes({trip,children}){
+  const {fontScale}=useWindowDimensions();
+  const {preference}=useTextSize();
+  const [width,setWidth]=useState(0);
   const duration=tripDuration(trip);
+  const scale=Math.max(1,fontScale*textSizeOption(preference).scale);
+  const markerWidth=Math.max(60,duration.length*8+4)*scale;
+  const inline=width>=markerWidth+184*scale+8;
+  const singleColumn=width<184*scale+4;
+  const marker=<DurationMarker duration={duration}/>;
+  const side=singleColumn?{width:'100%'}:{flex:1};
+  return <View onLayout={event=>setWidth(event.nativeEvent.layout.width)}
+    style={{gap:8}}>
+    <View style={{flexDirection:singleColumn?'column':'row',alignItems:'center',gap:4}}>
+      <View style={side}>{children[0]}</View>
+      {inline&&<View style={{width:markerWidth}}>{marker}</View>}
+      <View style={side}>{children[1]}</View>
+    </View>
+    {!inline&&marker}
+  </View>;
+}
+
+export function TravelSchedule({trip,full=false}){
   return <View style={{backgroundColor:colors.surface,borderRadius:12,padding:14,gap:12}}>
     {full&&<View style={rowLayout}><CalendarClock size={18} color={colors.primary}/>
       <Text style={heading}>Travel schedule</Text></View>}
-    <View style={{...rowLayout,alignItems:'flex-start'}}>
-      {[['Departure',trip.depart],['Expected return',trip.returnAt]].map(([name,value])=>
-        <View key={name} style={{flexGrow:1,flexBasis:134,gap:4}}>
-          <Text style={{color:colors.mutedText}}>{name}</Text><Text style={label}>{tripTime(value)} IST</Text>
+    <TravelTimes trip={trip}>
+      {['Departure','Expected return'].map((name,i)=>
+        <View key={name} style={{gap:4}}>
+          <Text style={{color:colors.mutedText,textAlign:i?'right':'left'}}>{name}</Text>
+          <Text style={[label,{textAlign:i?'right':'left'}]}>{tripTime(i?trip.returnAt:trip.depart)} IST</Text>
         </View>)}
-    </View>
-    <View style={rowLayout}><Clock3 size={15} color={colors.primary}/><Text style={{color:colors.primary}}>Duration · {duration}</Text></View>
+    </TravelTimes>
   </View>;
 }
 

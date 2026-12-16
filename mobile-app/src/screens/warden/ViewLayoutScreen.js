@@ -1,79 +1,75 @@
-import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
-import { Text } from "../../components/common/ReferenceDesign";
-import MoreSectionNav from '../../components/common/MoreSectionNav';
-import Screen from '../../components/common/Screen';
-import Button from '../../components/common/Button';
-import React, { useState, useEffect } from 'react';
-import { View, FlatList } from 'react-native';
+import { SectionTitle, Text } from '../../components/common/ReferenceDesign';
+import React, { useState, useEffect, useMemo } from 'react';
+import { View, ScrollView, StyleSheet } from 'react-native';
 import { wardenAPI } from '../../api/api';
-import Header from '../../components/common/Header';
-import { MapPin, Save } from 'lucide-react-native';
 import { layoutUtils } from '../../utils/layoutUtils';
+import WardenPage, { ListState, StatTiles } from '../../components/warden/WardenPage';
+import { InfoNote } from '../../components/warden/WardenUI';
+import colors from '../../theme/colors';
 
-const ViewLayoutScreen = ({ navigation }) => {
+const shapes = { single: 'Single block', l: 'L-shaped', u: 'U-shaped', square: 'Courtyard (square)' };
+const sides = { t: 'top', b: 'bottom', l: 'left', r: 'right' };
+
+const ViewLayoutScreen = () => {
   const [layout, setLayout] = useState(null);
-  const [grid, setGrid] = useState([]);
-
-  useEffect(() => {
-    loadLayout();
-  }, []);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const loadLayout = async () => {
+    setError('');
     try {
       const res = await wardenAPI.getLayout();
-      if (res.data.data) {
-        setLayout(res.data.data);
-        const shape = layoutUtils.generateGridShape({
-          buildingType: res.data.data.building_type,
-          topRooms: res.data.data.top_rooms || 0,
-          bottomRooms: res.data.data.bottom_rooms || 0,
-          leftRooms: res.data.data.left_rooms || 0,
-          rightRooms: res.data.data.right_rooms || 0,
-          uOpenSide: res.data.data.open_side,
-          lOrientation: res.data.data.orientation
-        });
-        setGrid(shape);
-      }
-    } catch (error) {
-      console.error('Layout load error:', error);
+      setLayout(res.data.data || null);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not load the hostel layout.');
+    } finally {
+      setLoading(false);
     }
   };
+  useEffect(() => { loadLayout(); }, []);
 
-  const renderFloor = (floorIdx) => (
-    <View key={floorIdx}>
-      <Text className="font-bold mb-2">Floor {layout.floors - floorIdx}</Text>
-      <FlatList
-        data={grid}
-        horizontal
-        renderItem={({ item: row, index: rowIdx }) => (
-          <View className="flex-row">
-            {row.map((cell, colIdx) => {
-              const slot = `${floorIdx}-${rowIdx}-${colIdx}`;
-              return <View key={slot} className={`w-16 h-16 border rounded m-1 ${cell !== 'EMPTY' ? 'bg-blue-100' : 'bg-gray-100'}`} />;
-            })}
-          </View>
-        )}
-      />
-    </View>
-  );
+  const grid = useMemo(() => layout ? layoutUtils.generateGridShape({
+    buildingType: layout.building_type, topRooms: layout.top_rooms || 0, bottomRooms: layout.bottom_rooms || 0,
+    leftRooms: layout.left_rooms || 0, rightRooms: layout.right_rooms || 0, uOpenSide: layout.open_side, lOrientation: layout.orientation,
+  }) : [], [layout]);
+  const perFloor = grid.flat().filter(cell => cell !== 'EMPTY').length;
 
-  return (
-    <Screen className="flex-1 bg-background">
-      <Header />
-      <MoreSectionNav />
-      <View className="p-4">
-        <Button onPress={() => navigation.navigate('CreateRoom')} className="bg-blue-600 p-3 rounded mb-4">
-          <Text className="text-white text-center">Edit Layout</Text>
-        </Button>
-        <FlatList
-          data={Array.from({ length: layout?.floors || 1 })}
-          renderItem={({ item, index }) => renderFloor(index)}
-          keyExtractor={(item, index) => index.toString()}
-        />
-      </View>
-    </Screen>
-  );
+  return <WardenPage title="Hostel layout" refreshing={false} onRefresh={loadLayout}>
+    <ListState loading={loading} error={error} onRetry={loadLayout} empty={!layout}
+      emptyTitle="No layout saved yet" emptyBody="Create the hostel layout in the web app under Manage Rooms → Room Layout Editor.">
+      {layout && <>
+        <StatTiles items={[['Floors', layout.floors || 1], ['Room slots per floor', perFloor], ['Total slots', perFloor * (layout.floors || 1), 'primary']]} />
+        <View style={styles.card}>
+          {[['Shape', shapes[layout.building_type] || layout.building_type], ['Main entrance', sides[layout.entrance_side] ? `On the ${sides[layout.entrance_side]} side` : '—']]
+            .map(([label, value]) => <View key={label} style={styles.fact}><Text style={styles.factLabel}>{label}</Text><Text style={styles.factValue}>{value}</Text></View>)}
+        </View>
+        <SectionTitle title="Floor plan" />
+        <View style={styles.card}>
+          <Text style={styles.factLabel}>Every floor follows this plan. Blue squares are room slots.</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel={`Floor plan with ${perFloor} room slots`}>
+            <View style={styles.plan}>
+              {grid.map((row, r) => <View key={r} style={styles.planRow}>
+                {row.map((cell, c) => <View key={`${r}-${c}`} style={[styles.cell, cell !== 'EMPTY' && styles.room]} />)}
+              </View>)}
+            </View>
+          </ScrollView>
+        </View>
+        <InfoNote>To change the shape or which room sits in each slot, use Manage Rooms → Room Layout Editor in the web app. Changes appear here after saving.</InfoNote>
+      </>}
+    </ListState>
+  </WardenPage>;
 };
+
+const styles = StyleSheet.create({
+  card: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 14, gap: 12 },
+  fact: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  factLabel: { fontSize: 13, color: colors.mutedText },
+  factValue: { fontSize: 14, fontWeight: '600', color: colors.text },
+  plan: { gap: 4, paddingVertical: 4 },
+  planRow: { flexDirection: 'row', gap: 4 },
+  cell: { width: 28, height: 28, borderRadius: 6 },
+  room: { backgroundColor: colors.primarySoft, borderWidth: 1.5, borderColor: colors.primary },
+});
 
 export default withScreenPermission(ViewLayoutScreen, 'warden-rooms');

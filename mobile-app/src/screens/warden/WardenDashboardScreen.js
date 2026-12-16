@@ -1,223 +1,173 @@
 import { usePermissions, withScreenPermission } from '../../auth/PermissionContext';
-import { SectionTitle, ui } from '../../components/common/ReferenceDesign';
-import { AttendanceBreakdown, RoomOccupancyBreakdown } from '../../components/common/DashboardSummary';
-import { Text } from "../../components/common/ReferenceDesign";
-import QuickActionsRow from '../../components/common/QuickActionsRow';
+import { SectionTitle, Text, ui } from '../../components/common/ReferenceDesign';
+import { AttendanceBreakdown } from '../../components/common/DashboardSummary';
 import Screen from '../../components/common/Screen';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
+import Touchable from '../../components/common/Touchable';
 import colors from '../../theme/colors';
 import { typography } from '../../theme/typography';
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback } from 'react';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import { ActivityIndicator, View, ScrollView, RefreshControl, StyleSheet } from 'react-native';
-import { AppAlert } from '../../utils/appAlert';
-import { getDashboardResource } from '../../api/api';
+import { getDashboardResource, wardenAPI } from '../../api/api';
 import Header from '../../components/common/Header';
 import { loadApprovals, needsDecision } from '../exit/ExitStaff';
 import { useExitData } from '../exit/ExitUI';
 import WardenHomeDetails from '../../components/warden/WardenHomeDetails';
 import RoomOccupancyDetailsModal from '../../components/warden/RoomOccupancyDetailsModal';
-import {
-  Users,
-  Bed,
-  MapPin,
-  CheckCircle2,
-  DoorOpen, TriangleAlert,
-  CalendarCheck, FileText, DollarSign, MessageSquare, QrCode, ChevronRight,
-} from 'lucide-react-native';
+import { StatTiles } from '../../components/warden/WardenPage';
+import { CheckCircle2, ChevronRight, FileText, MessageSquare, BedDouble, ScanLine } from 'lucide-react-native';
 import moment from 'moment';
 
+const greeting = () => { const hour = moment().hour(); return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'; };
 
 const WardenDashboardScreen = ({ navigation }) => {
   const { can } = usePermissions();
-  const showExits=can('exit-approvals');
-  const approvals=useExitData(showExits?loadApprovals:null);
-  const pending=showExits?(approvals.data?.data||[]).filter(needsDecision):[];
-  const waiting=showExits&&approvals.loading;
-  const failed=showExits&&!!approvals.error;
+  const showExits = can('exit-approvals');
+  const showRoomRequests = can('room-requests');
+  const approvals = useExitData(showExits ? loadApprovals : null);
+  const pending = showExits ? (approvals.data?.data || []).filter(needsDecision) : [];
   const [stats, setStats] = useState(null);
-  const [statsLoadError, setStatsLoadError] = useState(false);
+  const [statsError, setStatsError] = useState(false);
+  const [roomRequests, setRoomRequests] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [detailRefresh, setDetailRefresh] = useState(0);
   const [roomDetailsOpen, setRoomDetailsOpen] = useState(false);
 
-  // --- API LOGIC ---
   const fetchStats = useCallback(async (force = false) => {
-    setStatsLoadError(false);
+    setStatsError(false);
+    const requests = showRoomRequests
+      ? wardenAPI.getRoomRequests({ status: 'pending' }).then(res => setRoomRequests((res.data.data || []).length)).catch(() => setRoomRequests(null))
+      : null;
     try {
       const response = await getDashboardResource('/warden/dashboard-stats', {}, { force });
       setStats(response.data.data);
     } catch (error) {
-      setStatsLoadError(true);
-      console.error('Dashboard fetch error:', error);
+      setStatsError(true);
     }
-  }, []);
+    await requests;
+  }, [showRoomRequests]);
 
-  useAfterPaintFocusEffect(useCallback(() => {
-    fetchStats();
-  }, [fetchStats]));
+  useAfterPaintFocusEffect(useCallback(() => { fetchStats(); }, [fetchStats]));
 
   const onRefresh = () => {
     setDetailRefresh(value => value + 1);
     setRefreshing(true);
-    Promise.all([fetchStats(true),approvals.refresh()]).finally(() => setRefreshing(false));
+    Promise.all([fetchStats(true), approvals.refresh()]).finally(() => setRefreshing(false));
   };
 
-  const actions = useMemo(() => [
-    { label: 'Attendance', icon: CalendarCheck, onPress: () => navigation.navigate('Attendance') },
-    { label: 'Bills', icon: DollarSign, onPress: () => navigation.navigate('More', { screen: 'Bills', initial: false }) },
-    { label: 'Complaints', icon: MessageSquare, color: colors.warning, backgroundColor: colors.warningSoft, onPress: () => navigation.navigate('More', { screen: 'Complaints', initial: false }) },
-    ...(showExits?[{ label:'Exit requests', icon:FileText, onPress:()=>navigation.navigate('ExitApprovalsList') }]:[]),
-    ...(can('outpass-approvals')?[{ label:'Verification', icon:QrCode, onPress:()=>navigation.navigate('ExitMovement') }]:[]),
-    { label: 'GPS Attendance', icon: MapPin, color: colors.accent, backgroundColor: colors.accentSoft, onPress: () => navigation.navigate('Attendance', { screen: 'GPSAttendance', initial: false }) },
-    { label: 'Rooms', icon: Bed, onPress: () => navigation.navigate('More', { screen: 'Rooms', initial: false }) },
-    { label: 'Students', icon: Users, onPress: () => navigation.navigate('More', { screen: 'Students', initial: false }) },
-  ].filter(action=>{
-    const screen={Attendance:'attendance',Bills:'mess-fees',Complaints:'complaint-management','GPS Attendance':'gps-attendance',Rooms:'room-allotment',Students:'students'}[action.label];
-    return !screen||can(screen);
-  }), [navigation,can,showExits]);
-
   const queues = [
-    { kind:'exit', screen:'exit-approvals', label:'Exit requests', count:pending.length },
-    { kind: 'complaints', screen: 'complaint-management', label: 'Complaints', count: Number(stats?.pendingComplaints || 0) },
-  ].filter(queue=>can(queue.screen));
-  const pendingTotal = queues.reduce((total, queue) => total + queue.count, 0);
-  const nextQueue = queues.find(queue => queue.count > 0 && can(queue.screen));
-  const allClear = Boolean(stats) && !failed && !waiting && pendingTotal === 0;
-  const PriorityIcon = allClear ? CheckCircle2 : FileText;
-  const priorityTitle = !stats || waiting || failed
-    ? statsLoadError || failed ? 'Could not load requests' : 'Loading requests…'
-    : allClear ? 'No requests need review' : pendingTotal === 1 ? '1 request needs review' : `${pendingTotal} requests need review`;
+    { kind: 'exit', screen: 'exit-approvals', label: 'Exit requests', icon: FileText, count: approvals.loading ? null : pending.length },
+    { kind: 'complaints', screen: 'complaint-management', label: 'Open complaints', icon: MessageSquare, count: stats ? Number(stats.pendingComplaints || 0) : null },
+    { kind: 'rooms', screen: 'room-requests', label: 'Room requests', icon: BedDouble, count: roomRequests },
+  ].filter(queue => can(queue.screen));
+  const loaded = queues.every(queue => queue.count != null);
+  const total = queues.reduce((sum, queue) => sum + (queue.count || 0), 0);
+  const failed = statsError || (showExits && !!approvals.error);
+  const occupancy = stats?.roomOccupancyRate ?? null;
 
-  return <Screen className="flex-1 bg-background">
+  return <Screen>
     <Header />
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.content, styles.content]}
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} />}>
       <View style={styles.intro}>
-        <Text accessibilityRole="header" style={styles.title}>Hostel overview</Text>
         <Text style={styles.date}>{moment().format('dddd, D MMMM')}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{greeting()}</Text>
       </View>
-      <Card style={styles.priority}>
-        <View style={styles.priorityHeading}>
-          <View style={[styles.priorityIcon, allClear && styles.priorityIconClear]}>
-            {!stats && !statsLoadError
-              ? <ActivityIndicator size="small" color={colors.primary} />
-              : <PriorityIcon size={22} color={allClear ? colors.success : colors.primary} />}
-          </View>
-          <View style={styles.priorityHeadingText}>
-            <Text accessibilityRole="header" style={styles.priorityLabel}>Next priority</Text>
-            <Text accessibilityLiveRegion="polite" style={styles.priorityTitle}>{priorityTitle}</Text>
-          </View>
+
+      <Card style={styles.attention}>
+        <View style={styles.attentionHead}>
+          <Text accessibilityRole="header" style={styles.attentionTitle}>Needs your attention</Text>
+          {!loaded && !failed && <ActivityIndicator size="small" color={colors.primary} />}
         </View>
-        {pendingTotal > 0 && (
-          <View style={styles.priorityQueues}>
-            {queues.map(queue => (
-              <View key={queue.kind} style={styles.priorityQueue}>
-                <Text style={styles.priorityCount}>{queue.count}</Text>
-                <Text style={styles.priorityQueueLabel}>{queue.label}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-        {nextQueue && (
-          <Button style={styles.reviewButton} onPress={() => navigation.navigate('Requests', { kind: nextQueue.kind, request: Date.now() })}>
-            <Text style={styles.reviewText}>Review {nextQueue.label.toLowerCase()}</Text>
-            <ChevronRight size={18} color={colors.buttonText} />
-          </Button>
-        )}
-        {!stats && statsLoadError && <Button variant="secondary" onPress={() => fetchStats(true)}>Retry</Button>}
-      </Card>
-      <View style={styles.metrics}>
-        {[
-          ['Students', stats?.totalStudents, Users],
-          ['Free rooms', stats?.availableRooms, DoorOpen],
-        ].map(([label, value, Icon]) => <Card key={label} style={styles.metric}>
-          <Icon size={23} color={colors.highlightStart} />
-          <Text adjustsFontSizeToFit minimumFontScale={0.7} numberOfLines={1} style={styles.metricValue}>{value ?? '—'}</Text>
-          <Text style={styles.metricLabel}>{label}</Text>
-        </Card>)}
-      </View>
-      <QuickActionsRow actions={actions} />
-      <WardenHomeDetails navigation={navigation} refreshToken={detailRefresh} approvals={showExits?approvals:null} pending={pending} />
-      <SectionTitle title="Room occupancy analysis" />
-      <Card style={{ gap: 12 }}>
-        {roomDetailsOpen && <RoomOccupancyBreakdown stats={stats} />}
-        <View style={styles.occupancyTrack}>
-          {(stats?.totalRooms ?? 0) > 0 && (
-            <>
-              <View style={[styles.occupancySegment, { flex: stats?.fullRooms || 0, backgroundColor: colors.primary }]} />
-              <View style={[styles.occupancySegment, { flex: stats?.partiallyOccupiedRooms || 0, backgroundColor: colors.warning }]} />
-              <View style={[styles.occupancySegment, { flex: stats?.emptyRooms ?? stats?.availableRooms ?? 0, backgroundColor: colors.success }]} />
-            </>
-          )}
-        </View>
-        <Text style={ui.small}>
-          {stats
-            ? `${stats.occupiedRooms ?? 0} of ${stats.totalRooms ?? 0} rooms occupied (${stats.roomOccupancyRate ?? 0}%)${
-                stats.roomAnalysis?.summary?.unallottedStudents != null
-                  ? ` • ${stats.roomAnalysis.summary.unallottedStudents} unallotted student(s)`
-                  : ''
-              }`
-            : 'Loading room occupancy…'}
-        </Text>
-        {roomDetailsOpen && (stats?.roomAnalysis?.byRoomType || []).slice(0, 3).map((roomType) => (
-          <View key={`${roomType.hostelId}-${roomType.roomTypeId}`} style={styles.floorRow}>
-            <Text style={styles.floorLabel}>{roomType.roomTypeName} ({roomType.capacity}-bed)</Text>
-            <Text style={styles.floorMeta}>
-              {roomType.occupiedRooms}/{roomType.totalRooms} occupied ({roomType.emptyRooms} empty)
-            </Text>
-          </View>
-        ))}
-        {Boolean(stats) && (
-          <Button variant="secondary" onPress={() => setRoomDetailsOpen(true)}>
-            <Text style={{ color: colors.primary, fontWeight: '700' }}>View detailed analysis</Text>
-            <ChevronRight size={17} color={colors.primary} />
-          </Button>
-        )}
-      </Card>
-      <RoomOccupancyDetailsModal
-        visible={roomDetailsOpen}
-        onClose={() => setRoomDetailsOpen(false)}
-        stats={stats}
-        navigation={navigation}
-      />
-      <SectionTitle title="Today's attendance" />
-      <Card style={{ gap: 14 }}>
-        <AttendanceBreakdown records={stats?.attendanceStatus} />
-        <Text style={ui.small}>{stats ? (stats.totalTodayAttendance ?? 0) + ' recorded entries' : 'Loading attendance summary…'}</Text>
+        {loaded && total === 0 && !failed ? <View style={styles.clear}>
+          <CheckCircle2 size={20} color={colors.success} />
+          <Text style={styles.clearText}>You’re all caught up. Nothing is waiting for review.</Text>
+        </View> : queues.map(({ kind, label, icon: Icon, count }) => {
+          const waiting = (count || 0) > 0;
+          return <Touchable key={kind} accessibilityRole="button" accessibilityLabel={`${label}: ${count ?? 'loading'} waiting`}
+            onPress={() => navigation.navigate('Requests', { kind, request: Date.now() })} style={styles.queue}>
+            <View style={[styles.queueIcon, waiting && { backgroundColor: colors.warningSoft }]}><Icon size={18} color={waiting ? colors.warning : colors.mutedText} /></View>
+            <Text style={styles.queueLabel}>{label}</Text>
+            <Text style={[styles.queueCount, waiting && { color: colors.warning }]}>{count ?? '—'}</Text>
+            <ChevronRight size={18} color={colors.mutedText} />
+          </Touchable>;
+        })}
+        {failed && <Button variant="secondary" onPress={onRefresh}>Could not load everything. Retry</Button>}
       </Card>
 
+      <WardenHomeDetails navigation={navigation} refreshToken={detailRefresh} approvals={showExits ? approvals : null} pending={pending}
+        between={<>
+          {can('outpass-approvals') && <Touchable accessibilityRole="button" accessibilityLabel="Open exit verification to scan checkout or check-in"
+            onPress={() => navigation.navigate('Exit')}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, backgroundColor: colors.primary }}>
+            <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: colors.withOpacity(colors.card, 0.2), alignItems: 'center', justifyContent: 'center' }}>
+              <ScanLine size={22} color={colors.card} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ fontSize: 16, fontWeight: '700', color: colors.card }}>Scan checkout or check-in</Text>
+              <Text style={{ fontSize: 13, color: colors.card }}>Verify students leaving or returning</Text>
+            </View>
+            <ChevronRight size={20} color={colors.card} />
+          </Touchable>}
+          <SectionTitle title="Hostel today" />
+          <StatTiles items={[
+            ['Students', stats?.totalStudents ?? '—'],
+            ['Free rooms', stats?.availableRooms ?? '—', 'success'],
+            ['Occupancy', occupancy == null ? '—' : occupancy + '%', 'primary'],
+          ]} />
+          <Card style={{ gap: 12 }}>
+            <Text style={styles.cardTitle}>Today’s attendance</Text>
+            <AttendanceBreakdown records={stats?.attendanceStatus} />
+            <Text style={ui.small}>{stats ? (stats.totalTodayAttendance ?? 0) + ' entries recorded so far' : 'Loading…'}</Text>
+            {can('attendance') && <Button variant="secondary" onPress={() => navigation.navigate('Attendance')}>Take attendance</Button>}
+          </Card>
+        </>} />
+
+      <SectionTitle title="Rooms" action={stats ? 'Details' : undefined} onPress={() => setRoomDetailsOpen(true)} />
+      <Card style={{ gap: 12 }}>
+        <View style={styles.track} accessible accessibilityLabel={stats ? `${stats.fullRooms || 0} full, ${stats.partiallyOccupiedRooms || 0} partly filled, ${stats.emptyRooms ?? stats.availableRooms ?? 0} empty rooms` : 'Loading rooms'}>
+          {(stats?.totalRooms ?? 0) > 0 && <>
+            <View style={{ flex: stats.fullRooms || 0, backgroundColor: colors.primary }} />
+            <View style={{ flex: stats.partiallyOccupiedRooms || 0, backgroundColor: colors.warning }} />
+            <View style={{ flex: stats.emptyRooms ?? stats.availableRooms ?? 0, backgroundColor: colors.success }} />
+          </>}
+        </View>
+        <View style={styles.legend}>
+          {[['Full', stats?.fullRooms, colors.primary], ['Partly filled', stats?.partiallyOccupiedRooms, colors.warning], ['Empty', stats?.emptyRooms ?? stats?.availableRooms, colors.success]]
+            .map(([label, value, color]) => <View key={label} style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: color }]} /><Text style={ui.small}>{label} {value ?? '—'}</Text>
+            </View>)}
+        </View>
+        {stats?.roomAnalysis?.summary?.unallottedStudents > 0 && can('room-allotment') &&
+          <Button variant="secondary" onPress={() => navigation.navigate('More', { screen: 'Rooms', initial: false })}>
+            {`Allot rooms to ${stats.roomAnalysis.summary.unallottedStudents} waiting student(s)`}
+          </Button>}
+      </Card>
+      <RoomOccupancyDetailsModal visible={roomDetailsOpen} onClose={() => setRoomDetailsOpen(false)} stats={stats} navigation={navigation} />
     </ScrollView>
   </Screen>;
 };
 
 const styles = StyleSheet.create({
-  content: { padding: 20, gap: 12 },
-  intro: { gap: 5, marginBottom: 6 },
-  title: { color: colors.text, fontSize: typography.pageTitle, lineHeight: 36, fontWeight: '800', letterSpacing: -0.7 },
-  date: { color: colors.mutedText, fontSize: 14, lineHeight: 21 },
-  metrics: { flexDirection: 'row', gap: 10 },
-  metric: { flex: 1, minWidth: 0, padding: 14, gap: 7, borderRadius: 16 },
-  metricValue: { color: colors.text, fontSize: 24, lineHeight: 32, fontWeight: '800' },
-  metricLabel: { color: colors.mutedText, fontSize: 11 },
-  priority: { padding: 16, gap: 14, borderRadius: 18 },
-  priorityHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  priorityIcon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
-  priorityIconClear: { backgroundColor: colors.successSoft },
-  priorityHeadingText: { flex: 1, minWidth: 0, gap: 2 },
-  priorityLabel: { color: colors.mutedText, fontSize: 13, fontWeight: '600' },
-  priorityTitle: { color: colors.text, fontSize: 19, lineHeight: 26, fontWeight: '800' },
-  priorityQueues: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, padding: 6, backgroundColor: colors.surface, borderRadius: 12 },
-  priorityQueue: { flexBasis: 80, flexGrow: 1, minWidth: 0, paddingHorizontal: 5, paddingVertical: 6, alignItems: 'center' },
-  priorityCount: { color: colors.text, fontSize: 17, fontWeight: '800' },
-  priorityQueueLabel: { color: colors.mutedText, fontSize: 12, textAlign: 'center' },
-  reviewButton: { gap: 6 },
-  reviewText: { color: colors.buttonText, fontSize: 14, fontWeight: '700', flexShrink: 1, textAlign: 'center' },
-  occupancyTrack: { flexDirection: 'row', height: 8, borderRadius: 4, backgroundColor: colors.surface, overflow: 'hidden', gap: 2 },
-  occupancySegment: { height: '100%' },
-  floorRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4, borderTopWidth: 1, borderTopColor: colors.border },
-  floorLabel: { fontSize: 13, fontWeight: '600', color: colors.text },
-  floorMeta: { fontSize: 12, color: colors.mutedText },
+  content: { padding: 16, paddingBottom: 32, gap: 12 },
+  intro: { gap: 2, marginBottom: 4 },
+  title: { color: colors.text, fontSize: typography.pageTitle, lineHeight: 34, fontWeight: '800', letterSpacing: -0.5 },
+  date: { color: colors.mutedText, fontSize: 13, fontWeight: '600' },
+  attention: { padding: 6, gap: 2 },
+  attentionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4 },
+  attentionTitle: { fontSize: 16, fontWeight: '800', color: colors.text },
+  clear: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12 },
+  clearText: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 20 },
+  queue: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderRadius: 12 },
+  queueIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+  queueLabel: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
+  queueCount: { fontSize: 17, fontWeight: '800', color: colors.mutedText, minWidth: 24, textAlign: 'right' },
+  cardTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
+  track: { flexDirection: 'row', height: 10, borderRadius: 5, backgroundColor: colors.surface, overflow: 'hidden', gap: 2 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
 });
 export default withScreenPermission(WardenDashboardScreen, 'dashboard');

@@ -1,49 +1,120 @@
-import { statusTone } from '../../theme/status';
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { CalendarDays } from 'lucide-react-native';
+import { StyleSheet, View } from 'react-native';
+import { CalendarArrowDown, CalendarArrowUp, Clock3, Paperclip } from 'lucide-react-native';
 import Card from '../common/Card';
 import Button from '../common/Button';
-import { displayDate } from '../common/RequestDetails';
+import StatusPill from '../common/StatusPill';
 import { Text } from '../common/ReferenceDesign';
-import { StudentIdentity } from './WardenUI';
 import colors from '../../theme/colors';
+import { radius, spacing } from '../../theme/layout';
 
-export default function WardenRequestCard({ kind = 'Request', studentMeta, previewReason = false, queueActions, ...details }) {
-  const navigation = useNavigation();
-  const { title, reference, status, statusLabel, submittedBy, fromDate, toDate, includeTime, reason, duration, children } = details;
-  const rawTone = statusTone('request',status);
-  const tone = rawTone === 'neutral' ? 'mutedText' : rawTone;
-  const fill = tone === 'mutedText' ? colors.offlineSoft : colors[tone + 'Soft'];
-  return <Card style={styles.card}>
-    <View style={styles.top}><Text style={styles.reference}>{kind.toUpperCase()}{reference ? ' · #' + reference : ''}</Text>
-      <Text style={[styles.badge, { color: colors[tone], backgroundColor: fill }]}>{statusLabel || String(status || 'Unknown').replaceAll('_', ' ')}</Text>
-    </View>
-    <Text style={styles.title}>{title}</Text>
-    <StudentIdentity name={submittedBy} meta={studentMeta} />
-    {(fromDate || toDate) && <View style={styles.period}><CalendarDays size={19} color={colors.primary} />
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={styles.periodLabel}>REQUESTED PERIOD</Text><Text style={styles.periodValue}>{displayDate(fromDate, includeTime)} → {displayDate(toDate, includeTime)}</Text></View>
-      {!!duration && <Text style={styles.duration}>{duration}</Text>}
+/*
+ * Request card, read top to bottom in four groups separated by space, not lines:
+ *   1. Urgency banner (only when time-critical) - the strongest signal, so it sits first and tints the border.
+ *   2. Who: avatar, name, roll/room; status on the right as a quiet dot pill.
+ *   3. What: the title is the focal point (largest, darkest); summary underneath in muted text.
+ *   4. Key facts: icon + label + value rows (dates, category, beds) so values line up and scan vertically.
+ * Then one divider, a meta line (reference, age, attachments) and the actions: secondary left, primary right.
+ */
+export default function WardenRequestCard({ reference, status, domain, name, meta, title, summary, facts = [], trip,
+  attention, attachments, submitted, onReview, reviewLabel='View details', action, children }) {
+  const initials = String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase() || '?';
+  const shownFacts = [...tripFacts(trip), ...facts].filter(fact => fact && fact.value);
+  return <Card style={[styles.card, !!attention && styles.urgentCard]}>
+    {!!attention && <View style={styles.banner} accessibilityRole="alert">
+      <Clock3 size={16} color={colors.warning}/><Text style={styles.bannerText}>{attention}</Text>
     </View>}
-    {previewReason && !!reason && <Text style={styles.reason} numberOfLines={2}>{reason}</Text>}
-    <View style={styles.actions}>
-      <Button variant="secondary" onPress={() => navigation.navigate('WardenRequestDetails', { kind: 'complaints', requestId: reference })} style={styles.action}>View details</Button>
-      {(queueActions === undefined ? children : queueActions) && <View style={styles.action}>{queueActions === undefined ? children : queueActions}</View>}
+    <View style={styles.body}>
+      <View style={styles.who}>
+        <View style={styles.avatar}><Text style={styles.initials}>{initials}</Text></View>
+        <View style={styles.whoText}>
+          <Text numberOfLines={1} style={styles.name}>{name || 'Student'}</Text>
+          {!!meta && <Text numberOfLines={1} style={styles.meta}>{meta}</Text>}
+        </View>
+        <StatusPill compact domain={domain} status={status}/>
+      </View>
+      {(!!title || !!summary) && <View style={styles.what}>
+        {!!title && <Text numberOfLines={2} style={styles.title}>{title}</Text>}
+        {!!summary && <Text numberOfLines={2} style={styles.summary}>{summary}</Text>}
+      </View>}
+      {shownFacts.length > 0 && <View style={styles.facts}>
+        {shownFacts.map(({ icon: Icon, label, value, tone }) => <View key={label} style={styles.fact}
+          accessible accessibilityLabel={label + ': ' + value}>
+          {!!Icon && <Icon size={16} color={tone ? colors[tone] : colors.mutedText}/>}
+          <Text style={styles.factLabel}>{label}</Text>
+          <Text numberOfLines={1} style={[styles.factValue, tone && { color: colors[tone] }]}>{value}</Text>
+        </View>)}
+      </View>}
+      {children}
+    </View>
+    <View style={styles.footer}>
+      <View style={styles.metaRow}>
+        <Text numberOfLines={1} style={styles.reference}>{[reference, submitted].filter(Boolean).join('  ·  ')}</Text>
+        {!!attachments && <View style={styles.attach} accessible accessibilityLabel={attachments + (attachments === 1 ? ' attachment' : ' attachments')}>
+          <Paperclip size={14} color={colors.mutedText}/><Text style={styles.reference}>{attachments}</Text>
+        </View>}
+      </View>
+      {(onReview || action) && <View style={styles.actions}>
+        {!!onReview && <Button accessibilityLabel={reviewLabel+' for '+name+', '+reference} onPress={onReview}
+          variant="secondary" style={styles.action}>{reviewLabel}</Button>}
+        {action}
+      </View>}
     </View>
   </Card>;
 }
-const styles = StyleSheet.create({
-  card: { padding: 16, borderRadius: 17, marginBottom: 12, gap: 14 },
-  top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
-  reference: { fontSize: 12, fontWeight: '600', color: colors.mutedText },
-  badge: { fontSize: 12, fontWeight: '700', textTransform: 'capitalize', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, overflow: 'hidden' },
-  title: { fontSize: 18, lineHeight: 25, fontWeight: '700', color: colors.primaryDark },
-  period: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 9, backgroundColor: colors.surface, borderRadius: 11, padding: 12 },
-  periodLabel: { fontSize: 12, fontWeight: '600', color: colors.mutedText },
-  periodValue: { fontSize: 13, fontWeight: '600', lineHeight: 20, color: colors.text },
-  duration: { fontSize: 12, color: colors.primary, fontWeight: '600', maxWidth: '100%' },
-  reason: { fontSize: 13, lineHeight: 20, color: colors.mutedText },
-  actions: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  action: { flexGrow: 1, flexBasis: '44%', minWidth: 110, gap: 8 },
+
+const ist=(time,options)=>new Date(time+'+05:30').toLocaleString('en-IN',{timeZone:'Asia/Kolkata',...options});
+const when=time=>ist(time,{weekday:'short',day:'numeric',month:'short'})+', '+ist(time,{hour:'numeric',minute:'2-digit',hour12:true});
+
+// Trip dates as card facts: one row each so departure and return line up and never wrap into each other.
+export const tripFacts=trip=>trip?.depart?[
+  {icon:CalendarArrowUp,label:'Leaves',value:when(trip.depart)},
+  {icon:CalendarArrowDown,label:'Returns',value:trip.returnAt?when(trip.returnAt):null},
+]:[];
+
+export function TripPeriod({trip}) {
+  return <View style={styles.period}>
+    {[['Departure',trip.depart],['Return',trip.returnAt]].map(([label,time])=>{
+      const date=new Date(time+'+05:30');
+      const format=options=>date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata',...options});
+      return <View key={label} style={styles.date}>
+        <Text style={styles.caption}>{label} · IST</Text>
+        <Text style={styles.dateValue}>{format({day:'numeric',month:'short',year:'numeric'})}</Text>
+        <Text style={styles.time}>{format({hour:'numeric',minute:'2-digit',hour12:true})}</Text>
+      </View>;
+    })}
+  </View>;
+}
+
+const styles=StyleSheet.create({
+  card:{padding:0, gap:0, borderRadius:radius.lg, overflow:'hidden'},
+  urgentCard:{borderColor:colors.warning},
+  banner:{flexDirection:'row', alignItems:'center', gap:spacing.sm, backgroundColor:colors.warningSoft,
+    paddingHorizontal:spacing.lg, paddingVertical:spacing.sm},
+  bannerText:{flex:1, fontSize:13, lineHeight:18, fontWeight:'700', color:colors.warning},
+  body:{padding:spacing.lg, paddingBottom:spacing.md, gap:spacing.md},
+  who:{flexDirection:'row', alignItems:'center', gap:spacing.md},
+  avatar:{width:40, height:40, borderRadius:20, backgroundColor:colors.primarySoft, alignItems:'center', justifyContent:'center'},
+  initials:{fontSize:14, fontWeight:'700', color:colors.primary},
+  whoText:{flex:1, minWidth:0, gap:2},
+  name:{fontSize:15, lineHeight:20, fontWeight:'600', color:colors.text},
+  meta:{fontSize:13, lineHeight:18, color:colors.mutedText},
+  what:{gap:spacing.xs},
+  title:{fontSize:17, lineHeight:24, fontWeight:'700', color:colors.primaryDark, letterSpacing:-0.2},
+  summary:{fontSize:14, lineHeight:21, color:colors.mutedText},
+  facts:{gap:spacing.sm, backgroundColor:colors.surface, borderRadius:radius.sm, padding:spacing.md},
+  fact:{flexDirection:'row', alignItems:'center', gap:spacing.sm, minHeight:20},
+  factLabel:{width:64, fontSize:13, lineHeight:18, color:colors.mutedText},
+  factValue:{flex:1, fontSize:14, lineHeight:20, fontWeight:'600', color:colors.text},
+  footer:{borderTopWidth:1, borderTopColor:colors.border, paddingHorizontal:spacing.lg, paddingTop:spacing.md, paddingBottom:spacing.lg, gap:spacing.md},
+  metaRow:{flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:spacing.sm},
+  reference:{flexShrink:1, fontSize:12, lineHeight:16, color:colors.mutedText, fontWeight:'500'},
+  attach:{flexDirection:'row', alignItems:'center', gap:spacing.xs},
+  actions:{flexDirection:'row', gap:spacing.sm},
+  action:{flex:1, minHeight:48, paddingHorizontal:spacing.sm},
+  caption:{fontSize:12, color:colors.mutedText, fontWeight:'500'},
+  period:{flexDirection:'row', flexWrap:'wrap', gap:spacing.md, backgroundColor:colors.surface, padding:spacing.md, borderRadius:radius.sm},
+  date:{flexBasis:102, flexGrow:1, gap:spacing.xs},
+  dateValue:{fontSize:14, color:colors.primaryDark, fontWeight:'700'},
+  time:{fontSize:14, color:colors.text},
 });

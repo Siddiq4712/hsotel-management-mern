@@ -192,7 +192,7 @@ export function mobileRouteScreens(role, name) {
     SecurityDashboard: ['gate-activity'], SecurityActivity: ['gate-activity'], Scan: ['gate-scan'], ChangePassword: null };
   if (Object.prototype.hasOwnProperty.call(common, name)) return common[name];
   if (role === 'guest') return ({ GuestAttendance: ['guest-attendance'], GuestComplaints: ['guest-complaints'] })[name] || null;
-  if (role === 'warden') return ({ Attendance: ['attendance', 'gps-attendance', 'outpass-approvals'], Requests: ['exit-approvals', 'complaint-management'],
+  if (role === 'warden') return ({ Attendance: ['attendance', 'gps-attendance', 'outpass-approvals'], Requests: ['exit-approvals', 'complaint-management', 'room-requests'],
     More: ['students', 'warden-rooms', 'room-allotment', 'room-requests', 'mess-fees', 'holidays', 'suspensions', 'complaint-management', 'attendance'],
     Students: ['students'], EnrollStudent: ['students'], Rooms: ['room-allotment'], CreateRoom: ['warden-rooms'], RoomRequests: ['room-requests'],
     ViewLayout: ['warden-rooms'], Bills: ['mess-fees'], Holidays: ['holidays'], Suspensions: ['suspensions'], Complaints: ['complaint-management'] })[name] || null;

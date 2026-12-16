@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { dateError, istTime, wallTime } from '../../utils/exitDates';
 import { FormField, InlineError } from '../../components/common/States';
 import { Segments } from '../../components/common/ReferenceDesign';
@@ -7,15 +7,13 @@ import Button from '../../components/common/Button';
 import { Modal } from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import Dropdown from '../../components/common/Dropdown';
-import { CalendarClock, ChevronRight, Clock3, DoorOpen, MapPin, Route, UserRound } from 'lucide-react-native';
-import { useTextSize } from '../../theme/TextSizeContext';
-import { textSizeOption } from '../../theme/typography';
+import { CalendarClock, ChevronRight, DoorOpen, MapPin, Route, UserRound } from 'lucide-react-native';
 import Card from '../../components/common/Card';
 import Input from '../../components/common/Input';
 import Touchable from '../../components/common/Touchable';
 import { Text } from '../../components/common/ReferenceDesign';
 import colors from '../../theme/colors';
-import { Badge, CardTitle, heading, label, rowLayout, spacing, tripTime, tripDuration } from './ExitUI';
+import { Badge, heading, label, rowLayout, spacing, tripTime, tripDuration, DurationMarker, TravelTimes } from './ExitUI';
 
 export const styles = StyleSheet.create({
   section: { gap:16, padding:16 },
@@ -28,7 +26,7 @@ export const styles = StyleSheet.create({
   inset: { padding:12, backgroundColor:colors.surface, borderRadius:12, gap:12 },
   center: { alignItems:'center', gap:10 },
   between: { ...rowLayout, justifyContent:'space-between' },
-  warning: { color:colors.warning, backgroundColor:colors.warningSoft, borderRadius:10, padding:12 },
+  warning: { color:colors.warning, backgroundColor:colors.warningSoft, borderRadius:10, padding:12, lineHeight:20 },
 });
 
 function ScheduleTime({name,value,style,align='left',compact=false}) {
@@ -41,92 +39,194 @@ function ScheduleTime({name,value,style,align='left',compact=false}) {
   </View>;
 }
 
+function ScheduleTimes({trip}){
+  return <TravelTimes trip={trip}>
+    <ScheduleTime name="Departure" value={trip.depart} compact/>
+    <ScheduleTime name="Expected return" value={trip.returnAt} compact align="right"/>
+  </TravelTimes>;
+}
+
 export function DetailSchedule({trip}) {
-  const {fontScale}=useWindowDimensions();
-  const {preference}=useTextSize();
-  const [width,setWidth]=useState(0);
-  const duration=tripDuration(trip);
-  const scale=Math.max(1,fontScale*textSizeOption(preference).scale);
-  const compact=width<(260+Math.max(64,duration.length*9+16))*scale;
   return <Card style={styles.section}>
     <View style={styles.between}>
-      <View style={rowLayout}><CalendarClock size={20} color={colors.primary}/><Text style={heading}>Travel schedule</Text></View>
-      <Text style={styles.muted}>IST</Text>
+      <Text accessibilityRole="header" style={sectionTitle}>Travel schedule</Text>
+      <Text style={styles.muted}>India time</Text>
     </View>
-    <View onLayout={event=>setWidth(event.nativeEvent.layout.width)}
-      style={{flexDirection:'row',alignItems:'flex-start',gap:compact?4:8}}>
-      <ScheduleTime name="Departure" value={trip.depart} compact={compact} style={{flex:1}}/>
-      <View accessible accessibilityLabel={'Duration '+duration} style={{backgroundColor:colors.primarySoft,
-        borderRadius:14,paddingHorizontal:compact?5:8,paddingVertical:6,alignItems:'center',
-        alignSelf:'center',maxWidth:'28%',gap:4}}>
-        <Clock3 size={15} color={colors.primary}/>
-        <Text style={[styles.link,{textAlign:'center'},compact&&{fontSize:13}]}>{duration}</Text>
-      </View>
-      <ScheduleTime name="Expected return" value={trip.returnAt} compact={compact} style={{flex:1}} align="right"/>
-    </View>
+    <ScheduleTimes trip={trip}/>
   </Card>;
 }
 
 export function Schedule({trip,full=false}) {
-  const {fontScale}=useWindowDimensions();
-  const {preference}=useTextSize();
-  const columnWidth=Math.ceil(122*Math.max(1,fontScale*textSizeOption(preference).scale));
   return <View style={[styles.inset,full&&{backgroundColor:colors.card,padding:16}]}>
     {full&&<View style={rowLayout}><CalendarClock size={20} color={colors.primary}/><Text style={heading}>Travel schedule</Text></View>}
-    <View style={{...rowLayout,alignItems:'flex-start'}}>
-      {[['Departure',trip.depart],['Expected return',trip.returnAt]].map(([name,value])=>
-        <ScheduleTime key={name} name={name} value={value} style={{flexBasis:columnWidth,flexGrow:1}}/>)}
-    </View>
-    <View style={[styles.line,styles.between,{paddingTop:10}]}>
-      <View style={rowLayout}><Clock3 size={16} color={colors.primary}/><Text style={styles.link}>{tripDuration(trip)}</Text></View>
-      <Text style={styles.muted}>India time (IST)</Text>
-    </View>
+    <ScheduleTimes trip={trip}/>
+    <Text style={styles.muted}>India time (IST)</Text>
   </View>;
 }
 
-export function RequestHeader({row}) {
-  return <View style={spacing}>
-    <View style={styles.between}>
-      <Text style={label}>EX-{row.id}</Text>
-      <Badge status={row.status}/>
-    </View>
-    {row.name?<><CardTitle title={row.name} icon={UserRound}
-      detail={[row.roll,row.dept,row.room&&'Room '+row.room,row.hostel].filter(Boolean).join(' · ')}/>
-      <Text style={label}>{row.trip.destination} · {row.trip.purpose}</Text></>:
-      <CardTitle title={row.trip.destination} detail={row.trip.purpose}/>}
-  </View>;
-}
-
-export function RequestCard({row,onPress,review=false}) {
+const sectionTitle={fontSize:17,lineHeight:23,fontWeight:'700',color:colors.text};
+const capital=value=>String(value||'').replace(/^./,c=>c.toUpperCase());
+const cardTime=value=>{
+  const date=new Date(value+'+05:30');
+  const format=options=>date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata',...options});
+  return [format({hour:'numeric',minute:'2-digit',hour12:true}),format({day:'numeric',month:'short',year:'numeric'})];
+};
+// Who the request is waiting on, if a single approver stage is pending; otherwise the application count.
+export function requestProgress(row){
   const routes=[...new Set(row.items.filter(item=>item.status==='Pending').map(item=>item.approvers))];
-  const waiting=row.status==='Pending' && routes.length===1 && routes[0] &&
-    routes[0]!=='No approval stage' && !/[→+]/.test(routes[0]);
-  return <Touchable accessibilityRole="button" onPress={onPress}>
-    <Card style={styles.section}>
-      <CardTitle title={row.name||row.trip.destination} detail={row.roll} status={row.status}/>
-      <Text>{tripTime(row.trip.depart)} – {tripTime(row.trip.returnAt)}</Text>
-      <View style={styles.between}>
-        <Text style={styles.muted}>{waiting?'Awaiting '+routes[0]:row.items.length+(row.items.length===1?' application':' applications')}</Text>
-        <View style={{...rowLayout,gap:3}}><Text style={styles.link}>{review?'Review':'View details'}</Text><ChevronRight size={17} color={colors.primary}/></View>
+  const waiting=row.status==='Pending'&&routes.length===1&&routes[0]&&routes[0]!=='No approval stage'&&!/[→+]/.test(routes[0]);
+  return waiting?'Awaiting '+routes[0]:row.items.length+(row.items.length===1?' application':' applications');
+}
+
+// Mirrors the web request card: destination + reference/purpose + status, a tinted itinerary, then progress.
+export function RequestCard({row,onPress,review=false}) {
+  const [departTime,departDate]=cardTime(row.trip.depart);
+  const [returnTime,returnDate]=cardTime(row.trip.returnAt);
+  const subtitle=[row.name,'EX-'+row.id,row.trip.purpose].filter(Boolean).join(' · ');
+  return <Touchable accessibilityRole="button" onPress={onPress}
+    accessibilityLabel={`${capital(row.trip.destination)}, ${row.status}. Leaves ${departTime} ${departDate}, returns ${returnTime} ${returnDate}. Duration ${tripDuration(row.trip)}. ${requestProgress(row)}. ${review?'Review':'View details'}`}>
+    <Card style={card.card}>
+      <View style={card.title}>
+        <View style={card.icon}><MapPin size={20} color={colors.primary}/></View>
+        <View style={{flex:1,minWidth:0,gap:2}}>
+          <Text numberOfLines={1} style={card.destination}>{capital(row.trip.destination)||'Trip'}</Text>
+          <Text numberOfLines={1} style={card.subtitle}>{subtitle}</Text>
+        </View>
+        <Badge compact domain="exit" status={row.status}/>
+      </View>
+      <View style={card.itinerary}><ScheduleTimes trip={row.trip}/></View>
+      <View style={card.footer}>
+        <Text numberOfLines={1} style={card.progress}>{requestProgress(row)}</Text>
+        <Text style={card.link}>{review?'Review':'View details'}</Text>
+        <ChevronRight size={17} color={colors.primary}/>
       </View>
     </Card>
   </Touchable>;
 }
 
+// Detail-page header: everything that identifies the trip, shown once. Staff also see who the student is.
+const notes={
+  student:{
+    'Overdue':'Your expected return time has passed. Check in at the hostel as soon as you arrive.',
+    'Correction required':'An approver asked for a correction. See Applications below.',
+    'Checkout expired':'This trip was not checked out in time. Submit a new request if you still need to leave.',
+  },
+  staff:{
+    'Overdue':'The expected return time has passed and the student has not checked in.',
+    'Correction required':'Waiting for the student to upload a corrected document.',
+    'Checkout expired':'The student did not check out in time, so this trip has closed.',
+  },
+};
+const initials=name=>String(name||'').trim().split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join('').toUpperCase()||'?';
+
+function InfoCell({label,value,wide}) {
+  return <View style={[card.cell,wide&&card.cellWide]}>
+    <Text style={card.caption}>{label}</Text>
+    <Text selectable style={card.cellValue}>{value||'—'}</Text>
+  </View>;
+}
+// Names arrive in capitals from the ERP; show them in title case so they read as names, not shouting.
+const titleCase=value=>/[a-z]/.test(value||'')?value:String(value||'').toLowerCase().replace(/(^|[\s(])(\S)/g,(m,a,b)=>a+b.toUpperCase());
+
+// Review header. Order: reference + status, who, where. Each fact appears once.
+export function StudentRequestSummary({row,status=row.status,student=false}) {
+  const note=notes[row.name?'staff':'student'][row.status];
+  const staff=student&&!!row.name;
+  const clean=value=>value&&value!=='—'?String(value):'';
+  return <Card style={card.summary}>
+    <View style={card.topline}>
+      <Text style={card.ref}>EX-{row.id}</Text>
+      {!!status&&<Badge compact domain="exit" status={status}/>}
+    </View>
+    {staff&&<View style={{gap:12}}>
+      <View style={card.person}>
+        <View style={card.avatar}><Text style={card.initials}>{initials(row.name)}</Text></View>
+        <View style={{flex:1,minWidth:0,gap:2}}>
+          <Text accessibilityRole="header" style={card.name}>{titleCase(row.name)}</Text>
+          {!!clean(row.roll)&&<Text selectable style={card.subtitle}>Roll no. {row.roll}</Text>}
+        </View>
+      </View>
+      <View style={card.grid}>
+        {!!clean(row.dept)&&<InfoCell wide label="Department" value={clean(row.dept)}/>}
+        <InfoCell label="Room" value={clean(row.room)}/>
+        <InfoCell label="Hostel" value={titleCase(clean(row.hostel))}/>
+      </View>
+    </View>}
+    <View style={[card.where,staff&&card.whereDivider]}>
+      <View style={card.pin}><MapPin size={20} color={colors.primary}/></View>
+      <View style={{flex:1,minWidth:0,gap:4}}>
+        <Text style={card.caption}>Going to</Text>
+        <Text accessibilityRole={staff?undefined:'header'} style={card.place}>{capital(row.trip.destination)||'Not specified'}</Text>
+        {!!row.trip.purpose&&<Text style={card.purpose}>{row.trip.purpose}</Text>}
+      </View>
+    </View>
+    {!!note&&<Text accessibilityRole="alert" style={styles.warning}>{note}</Text>}
+  </Card>;
+}
+
+const card=StyleSheet.create({
+  card:{padding:16,gap:14,borderRadius:16},
+  summary:{padding:16,gap:16,borderRadius:16},
+  topline:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
+  ref:{fontSize:13,fontWeight:'700',letterSpacing:0.4,color:colors.mutedText},
+  person:{flexDirection:'row',alignItems:'center',gap:14},
+  avatar:{width:52,height:52,borderRadius:26,backgroundColor:colors.primary,alignItems:'center',justifyContent:'center'},
+  initials:{fontSize:18,fontWeight:'700',color:colors.card},
+  name:{fontSize:20,lineHeight:26,fontWeight:'700',color:colors.text},
+  grid:{flexDirection:'row',flexWrap:'wrap',gap:8},
+  cell:{flexGrow:1,flexBasis:'40%',minWidth:0,gap:2,backgroundColor:colors.surface,borderRadius:10,paddingVertical:10,paddingHorizontal:12},
+  cellWide:{flexBasis:'100%'},
+  cellValue:{fontSize:15,lineHeight:20,fontWeight:'600',color:colors.text},
+  where:{flexDirection:'row',alignItems:'flex-start',gap:12},
+  whereDivider:{borderTopWidth:1,borderColor:colors.border,paddingTop:16},
+  pin:{width:40,height:40,borderRadius:12,backgroundColor:colors.primarySoft,alignItems:'center',justifyContent:'center',marginTop:2},
+  place:{fontSize:20,lineHeight:26,fontWeight:'700',color:colors.text},
+  purpose:{fontSize:14,lineHeight:20,color:colors.mutedText},
+  title:{flexDirection:'row',alignItems:'center',gap:12},
+  icon:{width:42,height:42,borderRadius:12,backgroundColor:colors.primarySoft,alignItems:'center',justifyContent:'center'},
+  destination:{fontSize:17,lineHeight:23,fontWeight:'700',color:colors.text},
+  subtitle:{fontSize:13,lineHeight:18,color:colors.mutedText},
+  itinerary:{backgroundColor:colors.surface,borderRadius:12,padding:12},
+  caption:{fontSize:12,lineHeight:16,color:colors.mutedText},
+  time:{fontSize:15,lineHeight:20,fontWeight:'700',color:colors.text},
+  footer:{flexDirection:'row',alignItems:'center',gap:4},
+  progress:{flex:1,fontSize:13,lineHeight:18,color:colors.mutedText},
+  link:{fontSize:14,fontWeight:'700',color:colors.primary},
+  draft:{flexDirection:'row',alignItems:'center',gap:12,padding:14,borderRadius:16,borderWidth:1.5,borderStyle:'dashed',borderColor:colors.primary,backgroundColor:colors.primarySoft},
+});
+
+const presenceTone=presence=>presence==='Outside hostel'?['warning','warningSoft']:presence==='Inside hostel'?['success','successSoft']:['mutedText','surface'];
+
 export function RequestList({info,navigation}) {
   const [filter,setFilter]=useState('All');
-  const options=[...new Set(['All',...(info.draft?['Draft']:[]),...info.requests.map(row=>row.status)])];
-  const active=options.includes(filter)?filter:'All';
+  const statuses=[...new Set(info.requests.map(row=>row.status))];
+  // Filtering only helps once there is something to filter.
+  const showFilter=info.requests.length>=4&&statuses.length>1;
+  const active=showFilter&&statuses.includes(filter)?filter:'All';
   const rows=info.requests.filter(row=>active==='All'||row.status===active);
-  const draft=info.draft && (active==='All'||active==='Draft');
+  const presence=info.presence==='Unverified'?'Presence not recorded':info.presence;
+  const [tone,fill]=presenceTone(info.presence);
   return <>
-    <CardTitle icon={DoorOpen} title={info.scope} detail={info.presence==='Unverified'?'Presence has not been recorded':info.presence}/>
+    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}>
+      <Text accessibilityRole="header" style={heading}>My requests</Text>
+      {!!presence&&<View style={{flexDirection:'row',alignItems:'center',gap:6,backgroundColor:colors[fill],borderRadius:999,paddingHorizontal:10,paddingVertical:5}}>
+        <View style={{width:7,height:7,borderRadius:4,backgroundColor:colors[tone]}}/>
+        <Text style={{fontSize:12,fontWeight:'700',color:colors[tone]}}>{presence}</Text>
+      </View>}
+    </View>
     {!info.ready&&<Text style={styles.warning}>{info.message||'New requests are unavailable for this hostel.'}</Text>}
-    <View style={rowLayout}><Text style={heading}>My requests</Text><Text style={styles.count}>{rows.length+(draft?1:0)}</Text></View>
-    {!!info.requests.length&&<Segments scrollable value={active} onChange={setFilter} items={options.map(value=>[value,value])}/>}
-    {draft&&<Button variant="secondary" onPress={()=>navigation.navigate('ExitApply')}>Resume draft · {info.draft.destination||'Trip details incomplete'}</Button>}
+    {showFilter&&<Segments scrollable value={active} onChange={setFilter} items={[['All','All'],...statuses.map(value=>[value,value])]}/>}
+    {!!info.draft&&active==='All'&&<Touchable accessibilityRole="button" accessibilityLabel={'Continue draft to '+(info.draft.destination||'an unfinished trip')}
+      onPress={()=>navigation.navigate('ExitApply')} style={card.draft}>
+      <View style={[card.icon,{backgroundColor:colors.card}]}><Route size={20} color={colors.primary}/></View>
+      <View style={{flex:1,minWidth:0,gap:2}}>
+        <Text style={card.caption}>DRAFT · NOT SUBMITTED</Text>
+        <Text numberOfLines={1} style={card.time}>{capital(info.draft.destination)||'Trip details incomplete'}</Text>
+      </View>
+      <Text style={card.link}>Continue</Text><ChevronRight size={17} color={colors.primary}/>
+    </Touchable>}
     {rows.map(row=><RequestCard key={row.id} row={row} onPress={()=>navigation.navigate('ExitStudentDetail',{id:row.id})}/>)}
-    {!draft&&!rows.length&&<Card style={[styles.center,{paddingVertical:32}]}>
+    {!info.draft&&!rows.length&&<Card style={[styles.center,{paddingVertical:32}]}>
       <Route size={32} color={colors.primary}/><Text style={heading}>No trips submitted yet</Text>
       <Text style={[styles.muted,{textAlign:'center'}]}>Your trip dates, approval progress and return status will appear here.</Text>
     </Card>}
@@ -190,8 +290,8 @@ export function TripFields({trip,update,busy,purposes,validate}) {
       <View style={rowLayout}><CalendarClock size={21} color={colors.primary}/><Text style={heading}>Travel schedule</Text></View>
       <Text style={styles.muted}>India time (IST)</Text>
       <DateField required={validate} title="Departure" busy={busy} value={trip.depart} onChange={value=>update('depart',value)}/>
+      {duration!=='—'&&<DurationMarker duration={duration}/>}
       <DateField required={validate} title="Expected return" busy={busy} value={trip.returnAt} initial={trip.depart} onChange={value=>update('returnAt',value)}/>
-      {duration!=='—'&&<View style={rowLayout}><Clock3 size={16} color={colors.primary}/><Text style={styles.link}>Duration · {duration}</Text></View>}
     </Card>
     <Card style={styles.section}>
       <View style={rowLayout}><MapPin size={21} color={colors.primary}/><Text style={heading}>Visit details</Text></View>

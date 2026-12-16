@@ -1,20 +1,18 @@
-import TouchableOpacity from '../../components/common/Touchable';
+import Touchable from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
-import { Text } from "../../components/common/ReferenceDesign";
-import MoreSectionNav from '../../components/common/MoreSectionNav';
-import Screen from '../../components/common/Screen';
-import Card from '../../components/common/Card';
+import { SectionTitle, Text } from '../../components/common/ReferenceDesign';
 import Button from '../../components/common/Button';
-import Input from '../../components/common/Input';
+import ReviewSheet from '../../components/common/ReviewSheet';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, ActivityIndicator, ScrollView, Modal } from 'react-native';
-import { AppAlert } from '../../utils/appAlert';
+import { View, StyleSheet } from 'react-native';
+import { AppAlert, showNotice } from '../../utils/appAlert';
 import { Picker } from '../../components/common/Picker';
 import { STUDENT_ORDER_OPTIONS, DEPARTMENT_ORDER_OPTIONS } from '../../../../shared/roomAllocationRules.js';
 import { wardenAPI } from '../../api/api';
-import Header from '../../components/common/Header';
-import { Bed, User, Users, Search, CheckCircle, ChevronRight, Info, Home } from 'lucide-react-native';
+import { CheckCircle, ChevronRight, Home, Sparkles } from 'lucide-react-native';
+import WardenPage, { Field, ListState, StatTiles, Steps } from '../../components/warden/WardenPage';
+import { SearchField, StudentIdentity } from '../../components/warden/WardenUI';
 
 const RoomAllotmentScreen = () => {
   const [rooms, setRooms] = useState([]);
@@ -55,7 +53,7 @@ const RoomAllotmentScreen = () => {
         !s.tbl_RoomAllotments || s.tbl_RoomAllotments.length === 0
       ));
     } catch (e) {
-      AppAlert.alert("Error", "Failed to load allotment data");
+      AppAlert.alert("Could not load rooms", "Pull down to try again.");
     } finally {
       setLoading(false);
     }
@@ -63,20 +61,21 @@ const RoomAllotmentScreen = () => {
 
   const handleAllotment = async () => {
     setLoading(true);
+    let done = 0;
     try {
       for (const studentId of selectedStudents) {
-        await wardenAPI.allotRoom({
-          student_id: studentId,
-          room_id: selectedRoom.id
-        });
+        await wardenAPI.allotRoom({ student_id: studentId, room_id: selectedRoom.id });
+        done++;
       }
-      AppAlert.alert("Success", "Room allotment completed successfully!");
+      showNotice('Rooms allotted', `${done} student${done === 1 ? '' : 's'} in room ${selectedRoom.room_number}`);
       resetFlow();
-      loadInitialData();
     } catch (e) {
-      AppAlert.alert("Error", e.message || "Allotment failed");
+      const reason = e.response?.data?.message || e.message || 'Please try again.';
+      AppAlert.alert('Allotment stopped', done ? `${done} of ${selectedStudents.length} students were allotted before an error: ${reason}` : reason);
+      if (done) resetFlow();
     } finally {
       setLoading(false);
+      loadInitialData();
     }
   };
 
@@ -105,7 +104,7 @@ const RoomAllotmentScreen = () => {
       const res = await wardenAPI.previewBulkAutoAllot(autoAllocationOptions);
       setAutoPlan(res.data?.data || null);
     } catch (e) {
-      AppAlert.alert('Error', e.response?.data?.message || e.message || 'Preview failed');
+      AppAlert.alert('Could not preview the plan', e.response?.data?.message || e.message);
     } finally {
       setAutoBusy(false);
     }
@@ -118,12 +117,12 @@ const RoomAllotmentScreen = () => {
         ...autoAllocationOptions,
         ...(departmentOrder === 'random' ? { department_order_seed: departmentOrderSeed } : {}),
       });
-      AppAlert.alert('Success', res.data?.message || 'Auto-allotment completed');
+      showNotice('Rooms allotted', res.data?.message || '');
       setAutoModalVisible(false);
       setAutoPlan(null);
       loadInitialData();
     } catch (e) {
-      AppAlert.alert('Error', e.response?.data?.message || e.message || 'Auto-allotment failed');
+      AppAlert.alert('Could not allot rooms', e.response?.data?.message || e.message);
     } finally {
       setAutoBusy(false);
     }
@@ -134,238 +133,116 @@ const RoomAllotmentScreen = () => {
       setSelectedStudents(selectedStudents.filter(sid => sid !== id));
     } else {
       if (selectedStudents.length >= selectedRoom.spacesLeft) {
-        AppAlert.alert("Limit Reached", `This room only has ${selectedRoom.spacesLeft} spaces left.`);
+        AppAlert.alert("Room is full", `Room ${selectedRoom.room_number} has ${selectedRoom.spacesLeft} free bed${selectedRoom.spacesLeft === 1 ? "" : "s"}.`);
         return;
       }
       setSelectedStudents([...selectedStudents, id]);
     }
   };
 
-  // --- UI Renders ---
+  const query = search.trim().toLowerCase();
+  const waiting = students.filter(s => !query || [s.userName, s.roll_number, s.department].join(' ').toLowerCase().includes(query));
+  const chosen = id => selectedStudents.includes(id);
+  const footer = step === 1 ? null : <View style={styles.footerRow}>
+    <Button variant="secondary" style={{ flex: 1 }} disabled={loading} onPress={() => step === 2 ? resetFlow() : setStep(2)}>{step === 2 ? 'Change room' : 'Back'}</Button>
+    {step === 2
+      ? <Button style={{ flex: 2 }} disabled={!selectedStudents.length} onPress={() => setStep(3)}>{selectedStudents.length ? `Review ${selectedStudents.length} student${selectedStudents.length === 1 ? '' : 's'}` : 'Choose students'}</Button>
+      : <Button style={{ flex: 2 }} permissionAction="create" loading={loading} onPress={handleAllotment}>Confirm allotment</Button>}
+  </View>;
 
-  const renderRoomStep = () => (
-    <View className="flex-1">
-      <Text className="text-gray-500 mb-4">Select an available room to begin</Text>
-      <FlatList
-        data={rooms}
-        keyExtractor={item => item.id.toString()}
-        renderItem={({ item }) => (
-          <TouchableOpacity 
-            onPress={() => { setSelectedRoom(item); setStep(2); }}
-            className="bg-white p-4 rounded-2xl mb-3 border border-gray-100 flex-row items-center justify-between"
-          >
-            <View className="flex-row items-center">
-              <View className="bg-green-100 p-3 rounded-xl mr-4">
-                <Home size={20} color={colors.success} />
-              </View>
-              <View>
-                <Text className="font-bold text-gray-900 text-lg">Room {item.room_number}</Text>
-                <Text className="text-gray-500 text-xs">{item.RoomType?.name} • Floor {item.floor}</Text>
-              </View>
-            </View>
-            <View className="items-end">
-              <Text className="text-green-600 font-bold text-sm">{item.spacesLeft} Available</Text>
-              <ChevronRight size={18} color={colors.mutedText} />
-            </View>
-          </TouchableOpacity>
-        )}
-      />
-    </View>
-  );
-
-  const renderStudentStep = () => (
-    <View className="flex-1">
-      <View className="bg-indigo-50 p-4 rounded-2xl mb-4 flex-row justify-between items-center">
-        <View>
-          <Text className="text-indigo-800 font-bold">Room {selectedRoom.room_number}</Text>
-          <Text className="text-indigo-600 text-xs">Capacity: {selectedRoom.spacesLeft} more students</Text>
-        </View>
-        <Text className="text-indigo-800 font-black text-lg">{selectedStudents.length}/{selectedRoom.spacesLeft}</Text>
-      </View>
-
-      <Input
-        placeholder="Search unassigned students..."
-        value={search}
-        onChangeText={setSearch}
-        className="bg-white p-4 rounded-xl border border-gray-200 mb-4"
-      />
-
-      <FlatList
-        data={students.filter(s => s.userName.toLowerCase().includes(search.toLowerCase()))}
-        keyExtractor={item => item.id.toString()}
-        renderItem={({ item }) => (
-          <TouchableOpacity 
-            onPress={() => toggleStudent(item.id)}
-            className={`p-4 rounded-2xl mb-3 border flex-row items-center justify-between ${
-              selectedStudents.includes(item.id) ? 'bg-indigo-50 border-indigo-200' : 'bg-white border-gray-100'
-            }`}
-          >
-            <View className="flex-row items-center">
-              <User size={20} color={selectedStudents.includes(item.id) ? colors.primary : colors.mutedText} />
-              <View className="ml-3">
-                <Text className={`font-bold ${selectedStudents.includes(item.id) ? 'text-indigo-900' : 'text-gray-900'}`}>
-                  {item.userName}
-                </Text>
-                <Text className="text-gray-500 text-xs">Roll: {item.roll_number || 'N/A'}</Text>
-              </View>
-            </View>
-            {selectedStudents.includes(item.id) && <CheckCircle size={20} color={colors.primary} />}
-          </TouchableOpacity>
-        )}
-      />
-
-      <View className="flex-row space-x-3 mt-4">
-        <TouchableOpacity onPress={() => setStep(1)} className="flex-1 bg-white border border-gray-200 p-4 rounded-2xl items-center">
-          <Text className="font-bold text-gray-600">Back</Text>
-        </TouchableOpacity>
-        <Button
-          disabled={selectedStudents.length === 0}
-          onPress={() => setStep(3)} 
-          className="flex-1 p-4 rounded-2xl items-center bg-indigo-600"
-        >
-          <Text className="font-bold text-white">Next Step</Text>
-        </Button>
-      </View>
-    </View>
-  );
-
-  const renderConfirmStep = () => (
-    <ScrollView contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled" className="flex-1">
-      <Card className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-        <Text className="text-xl font-bold text-indigo-900 mb-4 text-center">Summary</Text>
-        
-        <View className="items-center mb-6">
-          <View className="bg-indigo-100 p-4 rounded-full mb-2">
-            <Bed size={32} color={colors.primary} />
+  return <WardenPage title="Room allotment" footer={footer} refreshing={false} onRefresh={step === 1 ? loadInitialData : undefined}>
+    <Steps steps={['Room', 'Students', 'Confirm']} current={step} />
+    {step === 1 && <>
+      <StatTiles items={[['Rooms with space', loading ? '—' : rooms.length, 'success'], ['Waiting students', loading ? '—' : students.length, students.length ? 'warning' : 'text']]} />
+      {students.length > 0 && <Button variant="secondary" permissionAction="create" onPress={() => { setAutoPlan(null); setAutoModalVisible(true); }}>
+        <Sparkles size={18} color={colors.primary} /><Text style={styles.secondaryText}>Allot all {students.length} automatically</Text>
+      </Button>}
+      <SectionTitle title="Or choose a room" />
+      <ListState loading={loading} empty={!rooms.length} emptyTitle="No rooms have free beds" emptyBody="Add rooms or free up beds before allotting.">
+        {rooms.map(room => <Touchable key={room.id} accessibilityRole="button" accessibilityLabel={`Room ${room.room_number}, ${room.spacesLeft} free`}
+          onPress={() => { setSelectedRoom(room); setSelectedStudents([]); setSearch(''); setStep(2); }} style={styles.room}>
+          <View style={styles.roomIcon}><Home size={20} color={colors.success} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.roomTitle}>Room {room.room_number}</Text>
+            <Text style={styles.meta}>{[room.RoomType?.name, room.floor != null && `Floor ${room.floor}`].filter(Boolean).join(' · ')}</Text>
           </View>
-          <Text className="text-2xl font-black text-indigo-900">Room {selectedRoom.room_number}</Text>
-          <Text className="text-gray-500">Floor {selectedRoom.floor} • {selectedRoom.RoomType?.name}</Text>
-        </View>
-
-        <Text className="font-bold text-gray-700 mb-3">Allocating to:</Text>
+          <Text style={styles.free}>{room.spacesLeft} free</Text>
+          <ChevronRight size={18} color={colors.mutedText} />
+        </Touchable>)}
+      </ListState>
+    </>}
+    {step === 2 && selectedRoom && <>
+      <View style={styles.banner}>
+        <View style={{ flex: 1 }}><Text style={styles.roomTitle}>Room {selectedRoom.room_number}</Text><Text style={styles.meta}>{selectedRoom.RoomType?.name}</Text></View>
+        <Text accessibilityLiveRegion="polite" style={styles.counter}>{selectedStudents.length}/{selectedRoom.spacesLeft} beds</Text>
+      </View>
+      <SearchField accessibilityLabel="Search waiting students" placeholder="Search waiting students" value={search} onChangeText={setSearch} />
+      <ListState empty={!waiting.length} emptyTitle={students.length ? 'No students match' : 'No students are waiting for a room'}>
+        {waiting.map(student => <Touchable key={student.id} accessibilityRole="checkbox" accessibilityState={{ checked: chosen(student.id) }}
+          onPress={() => toggleStudent(student.id)} style={[styles.pick, chosen(student.id) && styles.picked]}>
+          <StudentIdentity name={student.userName} meta={[student.roll_number, student.department].filter(Boolean).join(' · ')} style={{ flex: 1 }} />
+          {chosen(student.id) ? <CheckCircle size={22} color={colors.primary} /> : <View style={styles.box} />}
+        </Touchable>)}
+      </ListState>
+    </>}
+    {step === 3 && selectedRoom && <View style={styles.summary}>
+      <Text style={styles.meta}>Allot to</Text>
+      <Text style={styles.summaryTitle}>Room {selectedRoom.room_number}</Text>
+      <Text style={styles.meta}>{[selectedRoom.RoomType?.name, selectedRoom.floor != null && `Floor ${selectedRoom.floor}`].filter(Boolean).join(' · ')}</Text>
+      <View style={{ gap: 8, marginTop: 8 }}>
         {selectedStudents.map(id => {
           const student = students.find(s => s.id === id);
-          return (
-            <View key={id} className="flex-row items-center bg-gray-50 p-3 rounded-xl mb-2">
-              <User size={16} color={colors.mutedText} />
-              <Text className="ml-3 font-medium text-gray-800">{student?.userName}</Text>
-            </View>
-          );
+          return <StudentIdentity key={id} name={student?.userName} meta={student?.roll_number} />;
         })}
-
-        <View className="mt-8 flex-row space-x-3">
-          <TouchableOpacity onPress={() => setStep(2)} className="flex-1 bg-gray-100 p-4 rounded-2xl items-center">
-            <Text className="font-bold text-gray-600">Edit</Text>
-          </TouchableOpacity>
-          <Button onPress={handleAllotment} className="flex-1 bg-indigo-600 p-4 rounded-xl items-center">
-            <Text className="font-bold text-white">Confirm & Save</Text>
-          </Button>
-        </View>
-      </Card>
-    </ScrollView>
-  );
-
-  return (
-    <Screen className="flex-1 bg-background">
-      <Header />
-      <MoreSectionNav />
-      <View className="p-4 flex-1">
-        <View className="flex-row items-center justify-between mb-4">
-          <Text className="text-2xl font-bold text-indigo-900">Room Allotment</Text>
-          <View className="flex-row items-center">
-            {students.length > 0 && (
-              <TouchableOpacity
-                onPress={() => { setAutoPlan(null); setAutoModalVisible(true); }}
-                className="bg-indigo-600 px-3 py-1.5 rounded-full mr-2"
-              >
-                <Text className="text-xs font-bold text-white">Auto-Allot ({students.length})</Text>
-              </TouchableOpacity>
-            )}
-            <View className="bg-gray-200 px-3 py-1 rounded-full">
-              <Text className="text-xs font-bold text-gray-600 uppercase">Step {step}/3</Text>
-            </View>
-          </View>
-        </View>
-
-        <Modal visible={autoModalVisible} animationType="slide">
-          <View className="flex-1 bg-white p-4">
-            <View className="flex-row justify-between items-center pb-3 border-b border-gray-200 mb-4">
-              <Text className="text-xl font-bold text-indigo-900">Auto-Allot Waiting Students</Text>
-              <TouchableOpacity onPress={() => !autoBusy && setAutoModalVisible(false)}>
-                <Text className="text-gray-500 font-semibold">Close</Text>
-              </TouchableOpacity>
-            </View>
-            <ScrollView>
-              <Text className="font-semibold text-gray-700 mb-1">Student allocation order</Text>
-              <Picker accessibilityLabel="Student allocation order" selectedValue={studentOrder} enabled={!autoBusy}
-                onValueChange={changeAllocationOption(setStudentOrder)} className="mb-3">
-                {STUDENT_ORDER_OPTIONS.map(option => <Picker.Item key={option.value} {...option} />)}
-              </Picker>
-              <Text className="font-semibold text-gray-700 mb-1">Department order</Text>
-              <Picker accessibilityLabel="Department order" selectedValue={departmentOrder} enabled={!autoBusy}
-                onValueChange={changeAllocationOption(setDepartmentOrder)} className="mb-3">
-                {DEPARTMENT_ORDER_OPTIONS.map(option => <Picker.Item key={option.value} {...option} />)}
-              </Picker>
-              <Text className="font-semibold text-gray-700 mb-1">Department Rule</Text>
-              <Picker selectedValue={autoDeptRule} onValueChange={changeAllocationOption(setAutoDeptRule)} enabled={!autoBusy} className="mb-3">
-                <Picker.Item label="Any Department" value="any" />
-                <Picker.Item label="Different Departments per Room" value="different_departments" />
-                <Picker.Item label="Same Department per Room" value="same_department" />
-              </Picker>
-              <Text className="font-semibold text-gray-700 mb-1">Fill Strategy</Text>
-              <Picker selectedValue={autoFillStrategy} onValueChange={changeAllocationOption(setAutoFillStrategy)} enabled={!autoBusy} className="mb-3">
-                <Picker.Item label="Fill Partial Rooms First" value="fill_first" />
-                <Picker.Item label="Spread Evenly" value="spread_even" />
-                <Picker.Item label="Sequential" value="sequential" />
-              </Picker>
-              <Text className="font-semibold text-gray-700 mb-1">Rule Mode</Text>
-              <Picker selectedValue={autoRuleEnforcement} onValueChange={changeAllocationOption(setAutoRuleEnforcement)} enabled={!autoBusy} className="mb-4">
-                <Picker.Item label="Prefer Rule (Fallback if full)" value="prefer" />
-                <Picker.Item label="Strict" value="strict" />
-              </Picker>
-              <Button onPress={previewAutoAllot} disabled={autoBusy} className="bg-indigo-100 p-3 rounded-xl mb-4">
-                <Text className="text-indigo-800 font-bold text-center">{autoBusy ? 'Loading...' : 'Preview Plan'}</Text>
-              </Button>
-              {autoPlan && (
-                <View className="mb-4">
-                  <Text className="font-bold text-gray-800 mb-2">
-                    Matched: {autoPlan.summary?.assignedCount || 0} / {autoPlan.summary?.totalStudents || 0}
-                  </Text>
-                  {(autoPlan.assignments || []).map(a => (
-                    <View key={a.student_id} className="p-3 bg-gray-50 rounded-xl mb-2">
-                      <Text className="font-bold text-gray-900">{a.userName} ({a.department || 'No Dept'})</Text>
-                      <Text className="text-indigo-700 text-xs">Room {a.room_number} (Floor {a.floor ?? '-'})</Text>
-                    </View>
-                  ))}
-                  {(autoPlan.unassigned || []).map(u => (
-                    <View key={u.student_id} className="p-3 bg-orange-50 rounded-xl mb-2">
-                      <Text className="font-bold text-gray-900">{u.userName}</Text>
-                      <Text className="text-orange-700 text-xs">{u.reason}</Text>
-                    </View>
-                  ))}
-                  {(autoPlan.assignments?.length || 0) > 0 && (
-                    <Button onPress={confirmAutoAllot} disabled={autoBusy || (departmentOrder === 'random' && !departmentOrderSeed)} className="bg-indigo-600 p-4 rounded-xl mt-2">
-                      <Text className="text-white font-bold text-center">Confirm &amp; Auto-Allot</Text>
-                    </Button>
-                  )}
-                </View>
-              )}
-            </ScrollView>
-          </View>
-        </Modal>
-
-        {loading ? (
-          <ActivityIndicator size="large" color={colors.primary} className="mt-20" />
-        ) : (
-          <>
-            {step === 1 && renderRoomStep()}
-            {step === 2 && renderStudentStep()}
-            {step === 3 && renderConfirmStep()}
-          </>
-        )}
       </View>
-    </Screen>
-  );
+    </View>}
+
+    <ReviewSheet visible={autoModalVisible} busy={autoBusy} title="Automatic allotment" onClose={() => setAutoModalVisible(false)}
+      description={`Plan rooms for ${students.length} waiting student${students.length === 1 ? '' : 's'}. Nothing changes until you confirm.`}>
+      {[['Student order', studentOrder, setStudentOrder, STUDENT_ORDER_OPTIONS],
+        ['Department order', departmentOrder, setDepartmentOrder, DEPARTMENT_ORDER_OPTIONS],
+        ['Room-sharing rule', autoDeptRule, setAutoDeptRule, [{ label: 'Any department', value: 'any' }, { label: 'Different departments per room', value: 'different_departments' }, { label: 'Same department per room', value: 'same_department' }]],
+        ['Fill strategy', autoFillStrategy, setAutoFillStrategy, [{ label: 'Fill partly filled rooms first', value: 'fill_first' }, { label: 'Spread evenly', value: 'spread_even' }, { label: 'In room order', value: 'sequential' }]],
+        ['If the rule cannot be met', autoRuleEnforcement, setAutoRuleEnforcement, [{ label: 'Prefer the rule, fall back when full', value: 'prefer' }, { label: 'Strict: leave the student waiting', value: 'strict' }]],
+      ].map(([label, value, setter, options]) => <Field key={label} label={label} required={false}>
+        <Picker accessibilityLabel={label} selectedValue={value} enabled={!autoBusy} onValueChange={changeAllocationOption(setter)}>
+          {options.map(option => <Picker.Item key={option.value} label={option.label} value={option.value} />)}
+        </Picker>
+      </Field>)}
+      <Button variant="secondary" loading={autoBusy && !autoPlan} disabled={autoBusy} onPress={previewAutoAllot}>Preview plan</Button>
+      {autoPlan && <View style={{ gap: 8 }}>
+        <Text style={styles.roomTitle}>{autoPlan.summary?.assignedCount || 0} of {autoPlan.summary?.totalStudents || 0} students placed</Text>
+        {(autoPlan.assignments || []).map(a => <View key={a.student_id} style={styles.planRow}>
+          <StudentIdentity name={a.userName} meta={a.department || 'No department'} style={{ flex: 1 }} />
+          <Text style={styles.free}>Room {a.room_number}</Text>
+        </View>)}
+        {(autoPlan.unassigned || []).map(u => <View key={u.student_id} style={[styles.planRow, { backgroundColor: colors.warningSoft }]}>
+          <StudentIdentity name={u.userName} meta={u.reason} style={{ flex: 1 }} />
+        </View>)}
+        {(autoPlan.assignments?.length || 0) > 0 && <Button permissionAction="create" loading={autoBusy} disabled={autoBusy || (departmentOrder === 'random' && !departmentOrderSeed)} onPress={confirmAutoAllot}>
+          {`Allot ${autoPlan.assignments.length} student${autoPlan.assignments.length === 1 ? '' : 's'}`}
+        </Button>}
+      </View>}
+    </ReviewSheet>
+  </WardenPage>;
 };
+
+const styles = StyleSheet.create({
+  footerRow: { flexDirection: 'row', gap: 10 },
+  secondaryText: { color: colors.primary, fontWeight: '600' },
+  room: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 14 },
+  roomIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.successSoft, alignItems: 'center', justifyContent: 'center' },
+  roomTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
+  meta: { fontSize: 12, color: colors.mutedText },
+  free: { fontSize: 13, fontWeight: '700', color: colors.success },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.primarySoft, borderRadius: 14, padding: 14 },
+  counter: { fontSize: 16, fontWeight: '800', color: colors.primary },
+  pick: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 14, paddingHorizontal: 14 },
+  picked: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: colors.borderStrong },
+  summary: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 16, padding: 18, gap: 2 },
+  summaryTitle: { fontSize: 24, fontWeight: '800', color: colors.text },
+  planRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.surface, borderRadius: 12, padding: 10 },
+});
 
 export default withScreenPermission(RoomAllotmentScreen, 'room-allotment');

@@ -1,125 +1,127 @@
-import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
-import HighlightCard, { highlightStyles } from '../../components/common/HighlightCard';
-import { Text } from "../../components/common/ReferenceDesign";
-import MoreSectionNav from '../../components/common/MoreSectionNav';
-import Screen from '../../components/common/Screen';
-import Input from '../../components/common/Input';
+import { Segments, Text } from '../../components/common/ReferenceDesign';
 import Button from '../../components/common/Button';
-import Card from '../../components/common/Card';
-import React, { useState, useEffect } from 'react';
-import { View, FlatList, Modal, ActivityIndicator } from 'react-native';
-import { AppAlert } from '../../utils/appAlert';
-import { wardenAPI } from '../../api/api';
-import Header from '../../components/common/Header';
-import StatusBadge from '../../components/common/StatusBadge';
-import { DollarSign, Calendar, CheckCircle, XCircle } from 'lucide-react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import ReviewSheet from '../../components/common/ReviewSheet';
+import Touchable from '../../components/common/Touchable';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, StyleSheet } from 'react-native';
+import { ChevronLeft, ChevronRight, ReceiptText } from 'lucide-react-native';
 import moment from 'moment';
+import { AppAlert, showNotice } from '../../utils/appAlert';
+import { wardenAPI } from '../../api/api';
+import { nextCalendarMonth } from '../../utils/calendarMonth';
+import WardenPage, { ListState, RecordRow, StatTiles } from '../../components/warden/WardenPage';
+import { InfoNote, SearchField } from '../../components/warden/WardenUI';
+import colors from '../../theme/colors';
+
+const rupees = value => '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
 const MessBillManagementScreen = () => {
+  const [month, setMonth] = useState(moment().startOf('month'));
   const [bills, setBills] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState(moment());
-  const [generateModal, setGenerateModal] = useState(false);
-  const [amountPerDay, setAmountPerDay] = useState('');
-  const [summary, setSummary] = useState({ totalBills: 0, totalAmount: 0, pendingBills: 0, pendingAmount: 0, paidBills: 0, paidAmount: 0 });
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState('pending');
+  const [search, setSearch] = useState('');
+  const [generateOpen, setGenerateOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    fetchBills();
-  }, [selectedMonth]);
-
-  const fetchBills = async () => {
+  const fetchBills = useCallback(async () => {
+    setError('');
     setLoading(true);
     try {
-      const res = await wardenAPI.getMessBills({ month: selectedMonth.month() + 1, year: selectedMonth.year() });
+      const res = await wardenAPI.getMessBills({ month: month.month() + 1, year: month.year() });
       setBills(res.data.data.bills || []);
       setSummary(res.data.data);
-    } catch (error) {
-      AppAlert.alert('Error', 'Failed to fetch bills');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not load bills.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [month]);
+  useEffect(() => { fetchBills(); }, [fetchBills]);
 
-  const generateBills = async () => {
-    if (!amountPerDay) return AppAlert.alert('Error', 'Amount per day required');
-    try {
-      await wardenAPI.generateMessBills({
-        month: selectedMonth.month() + 1,
-        year: selectedMonth.year(),
-        amount_per_day: parseFloat(amountPerDay)
-      });
-      AppAlert.alert('Success', 'Bills generated');
-      setGenerateModal(false);
-      fetchBills();
-    } catch (error) {
-      AppAlert.alert('Error', error.message);
-    }
-  };
+  const label = month.format('MMMM YYYY');
+  const generate = () => AppAlert.alert(`Generate bills for ${label}?`, 'Students without a bill this month get one, priced by the mess billing policy, and an email. Existing bills are kept.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Generate', onPress: async () => {
+      setBusy(true);
+      try {
+        const res = await wardenAPI.generateMessBills({ month: month.month() + 1, year: month.year() });
+        showNotice('Bills generated', res.data?.message || label);
+        setGenerateOpen(false);
+        fetchBills();
+      } catch (err) {
+        AppAlert.alert('Could not generate bills', err.response?.data?.message || err.message);
+      } finally {
+        setBusy(false);
+      }
+    } },
+  ]);
+  const markPaid = bill => AppAlert.alert('Record this payment?', `${bill.MessBillStudent?.userName}: ${rupees(bill.amount)} for ${label}.`, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Mark as paid', onPress: async () => {
+      try {
+        await wardenAPI.updateMessBillStatus(bill.id, { status: 'paid' });
+        showNotice('Payment recorded', bill.MessBillStudent?.userName || '');
+        fetchBills();
+      } catch (err) {
+        AppAlert.alert('Could not record the payment', err.response?.data?.message || err.message);
+      }
+    } },
+  ]);
 
-  const updateStatus = async (id, status) => {
-    try {
-      await wardenAPI.updateMessBillStatus(id, { status });
-      fetchBills();
-    } catch (error) {
-      AppAlert.alert('Error', error.message);
-    }
-  };
+  const query = search.trim().toLowerCase();
+  const rows = bills.filter(bill => (filter === 'all' || (filter === 'paid' ? bill.status === 'paid' : bill.status !== 'paid'))
+    && (!query || [bill.MessBillStudent?.userName, bill.MessBillStudent?.roll_number].join(' ').toLowerCase().includes(query)));
+  const unpaid = bills.filter(bill => bill.status !== 'paid').length;
 
-  const renderBill = ({ item }) => (
-    <Card className="bg-white p-4 rounded-2xl mb-3 border border-gray-100">
-      <View className="flex-row justify-between items-center mb-2">
-        <Text className="font-bold text-gray-900">{item.MessBillStudent?.userName}</Text>
-        <StatusBadge status={item.status} type="bill" />
-      </View>
-      <Text className="text-gray-600">₹{parseFloat(item.amount).toFixed(2)}</Text>
-      <Text className="text-gray-500 text-xs">Due: {moment(item.due_date).format('DD MMM YYYY')}</Text>
-      {item.status !== 'paid' && (
-        <Button permissionAction="edit" onPress={() => updateStatus(item.id, 'paid')} className="bg-indigo-600 p-2 rounded mt-2">
-          <Text className="text-white text-center">Mark Paid</Text>
+  return <WardenPage title="Mess bills" refreshing={false} onRefresh={fetchBills}>
+    <View style={styles.month}>
+      <Touchable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => setMonth(m => nextCalendarMonth(m, -1, moment()))} style={styles.arrow}>
+        <ChevronLeft size={22} color={colors.primary} />
+      </Touchable>
+      <Text accessibilityRole="header" style={styles.monthLabel}>{label}</Text>
+      <Touchable accessibilityRole="button" accessibilityLabel="Next month" disabled={month.isSame(moment(), 'month')}
+        onPress={() => setMonth(m => nextCalendarMonth(m, 1, moment()))} style={[styles.arrow, month.isSame(moment(), 'month') && { opacity: 0.35 }]}>
+        <ChevronRight size={22} color={colors.primary} />
+      </Touchable>
+    </View>
+    <StatTiles items={[
+      ['Billed', summary ? rupees(summary.totalAmount) : '—'],
+      ['Collected', summary ? rupees(summary.paidAmount) : '—', 'success'],
+      ['Outstanding', summary ? rupees(summary.pendingAmount) : '—', summary?.pendingAmount ? 'warning' : 'text'],
+    ]} />
+    {!loading && !error && bills.length === 0
+      ? <ListState empty emptyTitle={`No bills for ${label}`} emptyBody="Generate bills once mess attendance for the month is complete."
+        emptyAction={<Button permissionAction="generate" onPress={() => setGenerateOpen(true)}>Generate bills</Button>} />
+      : <>
+        <Segments items={[['pending', `Unpaid · ${unpaid}`], ['paid', 'Paid'], ['all', 'All']]} value={filter} onChange={setFilter} />
+        <SearchField accessibilityLabel="Search bills" placeholder="Search by student or roll number" value={search} onChangeText={setSearch} />
+        <ListState loading={loading} error={error} onRetry={fetchBills} empty={!rows.length}
+          emptyTitle={filter === 'pending' && !query ? 'Every bill is paid' : 'No bills match'}>
+          {rows.map(bill => <RecordRow key={bill.id} name={bill.MessBillStudent?.userName} status={bill.status} statusDomain="bill"
+            meta={`${rupees(bill.amount)} · due ${moment(bill.due_date).format('D MMM')}`}>
+            {bill.status !== 'paid' && <Button variant="secondary" permissionAction="edit" onPress={() => markPaid(bill)}>Mark as paid</Button>}
+          </RecordRow>)}
+        </ListState>
+        <Button variant="secondary" permissionAction="generate" onPress={() => setGenerateOpen(true)}>
+          <ReceiptText size={18} color={colors.primary} /><Text style={{ color: colors.primary, fontWeight: '600' }}>Bill remaining students</Text>
         </Button>
-      )}
-    </Card>
-  );
+      </>}
 
-  return (
-    <Screen className="flex-1 bg-background">
-      <Header />
-      <MoreSectionNav />
-      <View className="p-4">
-        <Button onPress={() => setGenerateModal(true)} className="bg-blue-600 p-4 rounded-xl items-center mb-4">
-          <Text className="text-white font-bold">Generate Bills</Text>
-        </Button>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-          <HighlightCard style={{ flex: 1, minWidth: 140, padding: 16 }}>
-            <Text style={highlightStyles.title}>Total: ₹{summary.totalAmount?.toFixed(2)}</Text>
-            <Text style={highlightStyles.detail}>{summary.totalBills} bills</Text>
-          </HighlightCard>
-          <HighlightCard style={{ flex: 1, minWidth: 140, padding: 16 }}>
-            <Text style={highlightStyles.title}>Pending: ₹{summary.pendingAmount?.toFixed(2)}</Text>
-            <Text style={highlightStyles.detail}>{summary.pendingBills} bills</Text>
-          </HighlightCard>
-        </View>
-        <FlatList data={bills} renderItem={renderBill} keyExtractor={item => item.id.toString()} />
-      </View>
-      <Modal visible={generateModal} animationType="slide">
-        <View className="flex-1 bg-white p-6">
-          <Text className="text-xl font-bold mb-4">Generate Mess Bills</Text>
-          <Input
-            placeholder="Amount per day (₹)"
-            value={amountPerDay}
-            onChangeText={setAmountPerDay}
-            keyboardType="numeric"
-            className="border p-3 rounded mb-4"
-          />
-          <Button permissionAction="generate" onPress={generateBills} className="bg-indigo-600 p-4 rounded">
-            <Text className="text-white text-center font-bold">Generate</Text>
-          </Button>
-        </View>
-      </Modal>
-    </Screen>
-  );
+    <ReviewSheet visible={generateOpen} busy={busy} title={`Generate bills · ${label}`} onClose={() => setGenerateOpen(false)}>
+      <InfoNote>Rates come from the mess billing policy and each student’s mess days. Students who already have a bill for {label} keep it unchanged.</InfoNote>
+      <Button permissionAction="generate" loading={busy} onPress={generate}>Generate bills</Button>
+    </ReviewSheet>
+  </WardenPage>;
 };
+
+const styles = StyleSheet.create({
+  month: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
+  arrow: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
+  monthLabel: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700', color: colors.text },
+});
 
 export default withScreenPermission(MessBillManagementScreen, 'mess-fees');

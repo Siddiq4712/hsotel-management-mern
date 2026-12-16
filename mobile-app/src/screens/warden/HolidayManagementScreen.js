@@ -1,161 +1,136 @@
-import TouchableOpacity from '../../components/common/Touchable';
 import { withScreenPermission } from '../../auth/PermissionContext';
-import { Text } from "../../components/common/ReferenceDesign";
-import MoreSectionNav from '../../components/common/MoreSectionNav';
-import Screen from '../../components/common/Screen';
+import { Segments, Text } from '../../components/common/ReferenceDesign';
 import Input from '../../components/common/Input';
 import Button from '../../components/common/Button';
-import Card from '../../components/common/Card';
+import ReviewSheet from '../../components/common/ReviewSheet';
 import colors from '../../theme/colors';
 import React, { useState, useEffect } from 'react';
-import { View, FlatList, Modal } from 'react-native';
-import { AppAlert } from '../../utils/appAlert';
-
-import { Picker } from '../../components/common/Picker';
+import { View, StyleSheet } from 'react-native';
+import { Plus } from 'lucide-react-native';
 import moment from 'moment';
-
+import { AppAlert, showNotice } from '../../utils/appAlert';
 import { wardenAPI } from '../../api/api';
-import Header from '../../components/common/Header';
-import { Trash2 } from 'lucide-react-native';
+import useUnsavedChangesGuard from '../../hooks/useUnsavedChangesGuard';
+import WardenPage, { DateField, Field, ListState, fieldStyle } from '../../components/warden/WardenPage';
+import Touchable from '../../components/common/Touchable';
+
+const blank = { name: '', date: '', type: 'institutional', description: '' };
+const types = [['institutional', 'Institutional'], ['national', 'National'], ['religious', 'Religious']];
 
 const HolidayManagementScreen = () => {
   const [holidays, setHolidays] = useState([]);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [formData, setFormData] = useState({
-    name: '',
-    date: '',
-    type: 'national',
-    description: ''
-  });
-  const [editingId, setEditingId] = useState(null);
-
-  useEffect(() => {
-    fetchHolidays();
-  }, []);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState('upcoming');
+  const [editing, setEditing] = useState(null); // null = closed, 'new' or a holiday
+  const [form, setForm] = useState(blank);
+  const [initial, setInitial] = useState(blank);
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const set = key => value => setForm(current => ({ ...current, [key]: value }));
+  const close = () => { setEditing(null); setTouched(false); };
+  const guard = useUnsavedChangesGuard(!!editing && !saving && JSON.stringify(form) !== JSON.stringify(initial), close);
 
   const fetchHolidays = async () => {
+    setError('');
     try {
       const res = await wardenAPI.getHolidays();
       setHolidays(res.data.data || []);
-    } catch {
-      AppAlert.alert('Error', 'Failed to fetch holidays');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not load holidays.');
+    } finally {
+      setLoading(false);
     }
   };
+  useEffect(() => { fetchHolidays(); }, []);
 
-  const saveHoliday = async () => {
+  const openForm = holiday => {
+    const values = holiday ? { name: holiday.name || '', date: moment(holiday.date).format('YYYY-MM-DD'), type: holiday.type || 'institutional', description: holiday.description || '' } : blank;
+    setForm(values); setInitial(values); setTouched(false); setEditing(holiday || 'new');
+  };
+  const errors = { name: !form.name.trim() && 'Enter a name.', date: !form.date && 'Choose a date.' };
+  const save = async () => {
+    setTouched(true);
+    if (errors.name || errors.date) return;
+    setSaving(true);
     try {
-      if (editingId) {
-        await wardenAPI.updateHoliday(editingId, formData);
-      } else {
-        await wardenAPI.createHoliday(formData);
-      }
-      setModalVisible(false);
+      if (editing !== 'new') await wardenAPI.updateHoliday(editing.id, form);
+      else await wardenAPI.createHoliday(form);
+      showNotice(editing === 'new' ? 'Holiday added' : 'Holiday updated', form.name);
+      close();
       fetchHolidays();
-    } catch {
-      AppAlert.alert('Error', 'Failed to save holiday');
+    } catch (err) {
+      AppAlert.alert('Could not save the holiday', err.response?.data?.message || err.message);
+    } finally {
+      setSaving(false);
     }
   };
-
-  const deleteHoliday = (id) => {
-    AppAlert.alert('Confirm', 'Delete this holiday?', [
-      { text: 'Cancel' },
-      {
-        text: 'Delete',
-        onPress: async () => {
-          await wardenAPI.deleteHoliday(id);
-          fetchHolidays();
-        }
+  const remove = holiday => AppAlert.alert('Delete this holiday?', `${holiday.name} on ${moment(holiday.date).format('D MMM YYYY')} will be removed from the calendar.`, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Delete', style: 'destructive', onPress: async () => {
+      try {
+        await wardenAPI.deleteHoliday(holiday.id);
+        showNotice('Holiday deleted', holiday.name);
+        close();
+        fetchHolidays();
+      } catch (err) {
+        AppAlert.alert('Could not delete the holiday', err.response?.data?.message || err.message);
       }
-    ]);
-  };
+    } },
+  ]);
 
-  const renderHoliday = ({ item }) => (
-    <Card className="bg-white p-4 rounded-2xl mb-3 border">
-      <View className="flex-row justify-between">
-        <Text className="font-bold">{item.name}</Text>
-        <TouchableOpacity onPress={() => deleteHoliday(item.id)}>
-          <Trash2 size={18} color={colors.danger} />
-        </TouchableOpacity>
-      </View>
-      <Text className="text-gray-500">
-        {moment(item.date).format('MMM DD, YYYY')}
-      </Text>
-      <Text className="text-gray-600 text-xs">{item.type}</Text>
-    </Card>
-  );
+  const today = moment().startOf('day');
+  const upcoming = holidays.filter(h => !moment(h.date).isBefore(today));
+  const rows = (filter === 'upcoming' ? upcoming : holidays.filter(h => moment(h.date).isBefore(today)).reverse());
+  return <WardenPage title="Holidays" refreshing={false} onRefresh={fetchHolidays}
+    action={<Button variant="ghost" permissionAction="create" accessibilityLabel="Add a holiday" onPress={() => openForm(null)}><Plus size={22} color={colors.primary} /></Button>}>
+    <Segments items={[['upcoming', `Upcoming · ${upcoming.length}`], ['past', 'Past']]} value={filter} onChange={setFilter} />
+    <ListState loading={loading} error={error} onRetry={fetchHolidays} empty={!rows.length}
+      emptyTitle={filter === 'upcoming' ? 'No upcoming holidays' : 'No past holidays'}
+      emptyAction={filter === 'upcoming' ? <Button variant="secondary" permissionAction="create" onPress={() => openForm(null)}>Add a holiday</Button> : null}>
+      {rows.map(item => {
+        const date = moment(item.date);
+        return <Touchable key={item.id} accessibilityRole="button" accessibilityLabel={`${item.name}, ${date.format('dddd D MMMM YYYY')}. Edit`}
+          onPress={() => openForm(item)} style={styles.row}>
+          <View style={styles.dateBox}>
+            <Text style={styles.month}>{date.format('MMM').toUpperCase()}</Text>
+            <Text style={styles.day}>{date.format('D')}</Text>
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={styles.name}>{item.name}</Text>
+            <Text style={styles.meta}>{date.format('dddd')} · {types.find(([key]) => key === item.type)?.[1] || item.type}</Text>
+            {!!item.description && <Text numberOfLines={2} style={styles.meta}>{item.description}</Text>}
+          </View>
+        </Touchable>;
+      })}
+    </ListState>
 
-  return (
-    <Screen className="flex-1 bg-background">
-      <Header />
-      <MoreSectionNav />
-
-      <View className="p-4">
-        <Button
-          onPress={() => {
-            setFormData({ name: '', date: '', type: 'national', description: '' });
-            setEditingId(null);
-            setModalVisible(true);
-          }}
-          className="bg-indigo-600 p-4 rounded-xl mb-4"
-        >
-          <Text className="text-white font-bold text-center">Add Holiday</Text>
-        </Button>
-
-        <FlatList
-          data={holidays}
-          renderItem={renderHoliday}
-          keyExtractor={(item) => item.id.toString()}
-        />
-      </View>
-
-      <Modal visible={modalVisible} animationType="slide">
-        <View className="flex-1 bg-white p-6">
-          <Text className="text-xl font-bold mb-4">Holiday Details</Text>
-
-          <Input
-            placeholder="Name"
-            value={formData.name}
-            onChangeText={(v) => setFormData({ ...formData, name: v })}
-            className="border p-3 rounded mb-3"
-          />
-
-          <Input
-            placeholder="YYYY-MM-DD"
-            value={formData.date}
-            onChangeText={(v) => setFormData({ ...formData, date: v })}
-            className="border p-3 rounded mb-3"
-          />
-
-          <Picker
-            selectedValue={formData.type}
-            onValueChange={(v) => setFormData({ ...formData, type: v })}
-            className="mb-3"
-          >
-            <Picker.Item label="National" value="national" />
-            <Picker.Item label="Religious" value="religious" />
-            <Picker.Item label="Institutional" value="institutional" />
-          </Picker>
-
-          <Input
-            placeholder="Description"
-            value={formData.description}
-            onChangeText={(v) =>
-              setFormData({ ...formData, description: v })
-            }
-            multiline
-            className="border p-3 rounded mb-4"
-          />
-
-          <Button
-            onPress={saveHoliday}
-            className="bg-blue-600 p-4 rounded"
-          >
-            <Text className="text-white text-center font-bold">Save</Text>
-          </Button>
-        </View>
-      </Modal>
-    </Screen>
-  );
+    <ReviewSheet visible={!!editing} busy={saving} title={editing === 'new' ? 'Add a holiday' : 'Edit holiday'} onClose={() => guard(close)}>
+      <Field label="Name" error={touched && errors.name}>
+        <Input style={fieldStyle} value={form.name} onChangeText={set('name')} maxLength={255} accessibilityLabel="Holiday name" />
+      </Field>
+      <Field label="Date" error={touched && errors.date}>
+        <DateField value={form.date} onChange={set('date')} accessibilityLabel="Holiday date" />
+      </Field>
+      <Field label="Type"><Segments items={types} value={form.type} onChange={set('type')} /></Field>
+      <Field label="Notes" required={false}>
+        <Input style={[fieldStyle, { paddingTop: 12 }]} multiline value={form.description} onChangeText={set('description')} accessibilityLabel="Notes" />
+      </Field>
+      <Button permissionAction={editing === 'new' ? 'create' : 'edit'} loading={saving} onPress={save}>{editing === 'new' ? 'Add holiday' : 'Save changes'}</Button>
+      {editing && editing !== 'new' && <Button variant="ghost" permissionAction="delete" disabled={saving} onPress={() => remove(editing)}>
+        <Text style={{ color: colors.danger, fontWeight: '600' }}>Delete holiday</Text>
+      </Button>}
+    </ReviewSheet>
+  </WardenPage>;
 };
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12 },
+  dateBox: { width: 52, height: 56, borderRadius: 12, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  month: { fontSize: 11, fontWeight: '700', color: colors.primary },
+  day: { fontSize: 20, fontWeight: '800', color: colors.primaryDark },
+  name: { fontSize: 15, fontWeight: '700', color: colors.text },
+  meta: { fontSize: 12, color: colors.mutedText },
+});
 
 export default withScreenPermission(HolidayManagementScreen, 'holidays');

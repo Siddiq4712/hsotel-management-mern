@@ -1,17 +1,16 @@
-import { QuickApprove } from '../../screens/exit/ExitStaff';
+import { WardenExitCard } from '../../screens/exit/ExitStaff';
 import React, { useCallback, useRef, useState } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
 import moment from 'moment';
 import { getDashboardResource } from '../../api/api';
 import { trendDates, buildAttendanceTrend } from '../../utils/wardenDashboard';
-import { RequestCard } from '../../screens/exit/StudentExitUI';
 import { Text, SectionTitle, ui } from '../common/ReferenceDesign';
 import Card from '../common/Card';
 import Button from '../common/Button';
 import colors from '../../theme/colors';
 
-export default function WardenHomeDetails({ navigation, refreshToken = 0, approvals, pending }) {
+export default function WardenHomeDetails({ navigation, refreshToken = 0, approvals, pending, between = null }) {
   const serial = useRef(0);
   const previousRefresh = useRef(refreshToken);
   const loaded = useRef(false);
@@ -53,14 +52,15 @@ export default function WardenHomeDetails({ navigation, refreshToken = 0, approv
   }, [load, refreshToken]));
   return <View style={{ gap: 12 }}>
     {approvals&&<>
-      <SectionTitle title="Pending approvals" action="See all" onPress={()=>navigation.navigate('ExitApprovalsList')}/>
+      <SectionTitle title="Exit requests to decide" action={pending.length>2?`See all ${pending.length}`:undefined} onPress={()=>navigation.navigate('Requests',{kind:'exit',request:Date.now()})}/>
       {approvals.loading?<ActivityIndicator color={colors.primary}/>:approvals.error?
         <Card><Text style={ui.description}>Could not load approvals.</Text><Button variant="secondary" onPress={()=>approvals.refresh()}>Retry</Button></Card>:
-        pending.length?pending.slice(0,2).map(row=><React.Fragment key={row.id}><RequestCard row={row} review
-          onPress={()=>navigation.navigate('ExitApprovalDetail',{id:row.id,queue:pending.map(p=>p.id)})}/><QuickApprove row={row} refresh={approvals.refresh}/></React.Fragment>):
-          <Card><Text style={ui.description}>No pending approvals.</Text></Card>}
+        pending.length?pending.slice(0,2).map(row=><WardenExitCard key={row.id} row={row} refresh={approvals.refresh}
+          onReview={()=>navigation.navigate('ExitApprovalDetail',{id:row.id,queue:pending.map(p=>p.id)})}/>):
+          <Card><Text style={ui.description}>No exit requests are waiting for you.</Text></Card>}
     </>}
-    <SectionTitle title="Attendance trend" />
+    {between}
+    <SectionTitle title="Attendance, last 7 days" />
     <Card style={{ gap: 14, padding: 16 }}>
       <View style={styles.chartHeading}><Text style={styles.chartTitle}>Last 7 days</Text><Text style={ui.small}>{moment(today).subtract(6, 'days').format('D MMM')} – {moment(today).format('D MMM')}</Text></View>
       {loading ? <View style={styles.loading}><ActivityIndicator color={colors.primary} /></View> : trendError ? <View style={{ gap: 10 }}><Text style={ui.description}>Unable to load the attendance trend.</Text><Button variant="secondary" onPress={load}>Retry</Button></View> : <>

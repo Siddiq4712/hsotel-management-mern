@@ -8,7 +8,7 @@ import { dateError } from '../../utils/exitDates';
 import colors from '../../theme/colors';
 import React, { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { DetailSchedule, Progress, RequestHeader, RequestList, Schedule, TripFields, styles } from './StudentExitUI';
+import { DetailSchedule, Progress, RequestList, Schedule, StudentRequestSummary, TripFields, styles } from './StudentExitUI';
 import Svg, { Path, Rect } from 'react-native-svg';
 import qrcode from 'qrcode-generator';
 import { DoorOpen, FileText, Route, Utensils } from 'lucide-react-native';
@@ -21,6 +21,7 @@ import { Text } from '../../components/common/ReferenceDesign';
 import { usePermissions } from '../../auth/PermissionContext';
 import { useAuth } from '../../hooks/useAuth';
 import { AppAlert, showNotice } from '../../utils/appAlert';
+import { ApplicationList, TripContact } from '../../components/exit/RequestSections';
 import { CardTitle, errorMessage, heading, label, Page, rowLayout, spacing, Timeline, Trip, useExitData } from './ExitUI';
 
 const path='/student/exit-requests';
@@ -58,12 +59,12 @@ function PassCard({row}) {
   },[full]);
   return <Card style={styles.center}>
     {options.length>1&&<Segments items={options} value={key} onChange={select}/>}
-    <Text style={heading}>{key==='tripCode'?'Hostel checkout and check-in':'College gate pass'}</Text>
+    <Text style={[label,{textAlign:'center'}]}>{key==='tripCode'?'Show at hostel checkout and check-in':'Show at the college gate'}</Text>
     <Touchable accessibilityRole="button" accessibilityLabel="Enlarge QR" onPress={()=>open(true)}>
       <TripQR value={row[key]}/>
     </Touchable>
     {key==='gatePassCode'&&!gateReady&&<Text>Gate pass approval is pending.</Text>}
-    <Text>Tap to enlarge</Text>
+    <Text style={styles.muted}>Tap the code to enlarge</Text>
     <Modal visible={full} onRequestClose={()=>open(false)}>
       <View style={{flex:1,alignItems:'center',justifyContent:'center',backgroundColor:colors.card,gap:24}}>
         <Text style={heading}>{key==='tripCode'?'Hostel':'College gate'} · EX-{row.id}</Text>
@@ -132,18 +133,16 @@ export function StudentExitDetail({route,navigation}){
   return <Page {...state}>
     {state.data&&!row&&<Text>This request is unavailable.</Text>}
     {row&&<>
+      <StudentRequestSummary row={row}/>
       {(row.tripCode||row.gatePassCode)&&!['Completed','Checkout expired','Cancelled','Rejected'].includes(row.status)&&<PassCard row={row}/>}
-      <RequestHeader row={row}/>
-      <Trip schedule={DetailSchedule} trip={row.trip} details/>
-      <Card style={styles.section}><View style={styles.between}><Text style={heading}>Applications</Text>
-        </View>
-        {row.items.map(item=><View key={item.name} style={styles.line}>
-          <CardTitle title={item.name} status={row.status==='Cancelled'?'Cancelled':item.status} icon={applicationIcons[item.name]}/>
-          {item.status==='Pending'&&row.status!=='Cancelled'&&<Text style={styles.muted}>Awaiting {item.approvers}</Text>}
-          {item.feedback&&<Text style={styles.warning}>{item.feedback}</Text>}
-          {item.status==='Correction required'&&can('my-exit-requests','create')&&
-            <Button variant="secondary" loading={busy} onPress={()=>resubmit(item.name)}>Upload corrected document</Button>}
-        </View>)}</Card>
+      <DetailSchedule trip={row.trip}/>
+      <TripContact trip={row.trip}/>
+      <ApplicationList items={row.items.map(item=>({key:item.name,name:item.name,
+        status:row.status==='Cancelled'?'Cancelled':item.status,
+        detail:item.status==='Pending'&&row.status!=='Cancelled'?'Awaiting '+item.approvers:null,
+        feedback:item.feedback,
+        children:item.status==='Correction required'&&can('my-exit-requests','create')?
+          <Button variant="secondary" loading={busy} onPress={()=>resubmit(item.name)}>Upload corrected document</Button>:null}))}/>
       <Timeline events={[{action:'Request submitted',at:row.createdAt,actor:'You'},...(row.history||[]),...(row.cancelledAt?[{action:'Cancelled',at:row.cancelledAt,actor:'You'}]:[])]}/>
       {row.status==='Pending'&&can('my-exit-requests','delete')&&<Button variant="ghost" loading={busy} onPress={cancel}>Cancel request</Button>}
     </>}
