@@ -1,4 +1,5 @@
 import NotificationBell from '../../components/common/NotificationBell';
+import { HostelInformationLinks } from '../HostelInformationScreen';
 import { withScreenPermission } from '../../auth/PermissionContext';
 import { useParentStudent } from '../../hooks/useParentStudent';
 import Screen from '../../components/common/Screen';
@@ -118,6 +119,7 @@ const ParentDashboardScreen = ({ route,navigation }) => {
     {switcher}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.content, styles.content]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} colors={[colors.primary]} />}>
+      {section === 'overview' && <HostelInformationLinks />}
       {section==="overview" && studentName && <HighlightCard style={styles.identity}>
         <View style={styles.identityRow}>
           {!!initials && <View style={styles.avatar}><Text style={styles.initials}>{initials}</Text></View>}

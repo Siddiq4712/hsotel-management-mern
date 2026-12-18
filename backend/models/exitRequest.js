@@ -11,6 +11,7 @@ export const ExitRequest = sequelize.define('ExitRequest', {
   version: DataTypes.INTEGER,
   snapshot: DataTypes.JSON,
   history: DataTypes.JSON,
+  campusPresence: DataTypes.JSON,
   allowExtension: DataTypes.BOOLEAN,
   cancelledAt: DataTypes.DATE,
 }, { tableName:'tbl_exitrequests', indexes:[{ fields:['student_id','hostel_id','status'] }] });
@@ -19,7 +20,7 @@ export const ExitRequest = sequelize.define('ExitRequest', {
 export async function ensureExitRequestSchema() {
   const db = sequelize.getQueryInterface();
   const columns = await db.describeTable(ExitRequest.tableName);
-  for (const field of ['history', 'allowExtension']) {
+  for (const field of ['history', 'allowExtension', 'campusPresence']) {
     if (!columns[field]) {
       await db.addColumn(ExitRequest.tableName, field, {
         type: ExitRequest.rawAttributes[field].type, allowNull: true,

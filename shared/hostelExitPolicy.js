@@ -1,3 +1,5 @@
+import { validCampus } from './campusPresence.js';
+import {validateV2} from './exitWorkflowV2.js';
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const requirements = ['Required', 'Optional', 'Disabled'];
 const decisions = ['Approve', 'Notify', 'View', 'Hidden'];
@@ -19,6 +21,8 @@ const checkpoint = value => oneOf(value, ['Mandatory', 'Optional', 'Disabled']);
 export function validateHostelExitPolicy(policy) {
   const fail = section => { throw new Error(`Invalid hostel exit policy ${section}.`); };
   if (!object(policy)) fail('configuration');
+  if(policy.schemaVersion===2){validateHostelExitPolicy({...policy,schemaVersion:1});return validateV2(policy);}
+  if(policy.schemaVersion!=null&&policy.schemaVersion!==1)fail("schema version");
   const { start, end, saturday, weekly, rules, holidays, officers } = policy;
   if (![start, end, saturday].every(value => time.test(value)) || start >= end) fail('working hours');
   if (!int(policy.limit, 1, 366) || !int(policy.notice, 0, 8784) || !int(policy.monthly, 1, 1000) ||
@@ -28,6 +32,7 @@ export function validateHostelExitPolicy(policy) {
       oneOf(row.type, ['Holiday', 'Vacation', 'Working day']))) fail('calendar');
   if (!matrix(policy.matrix) || !mode(policy.mode) || !documents(policy.documents) ||
       !list(policy.events, value => text(value), 30)) fail('approval, documents or notifications');
+  if (policy.campus !== undefined && !validCampus(policy.campus)) fail('campus boundary, reminder order or recheck interval');
   if (!verifier(policy.checkout) || !verifier(policy.checkin) || !checkpoint(policy.exit) || !checkpoint(policy.entry) ||
       !oneOf(policy.method, ['QR', 'Manual lookup', 'Both']) || !int(policy.early, 0, 1440) ||
       !int(policy.grace, 0, 1440) || !int(policy.expiry, 1, 8784) || typeof policy.extension !== 'boolean' ||
@@ -67,6 +72,7 @@ export function validateHostelExitPolicy(policy) {
     }),
     limit: policy.limit, notice: policy.notice, monthly: policy.monthly,
     checkout: policy.checkout, checkin: policy.checkin, exit: policy.exit, entry: policy.entry, method: policy.method,
+    ...(policy.campus && {campus: policy.campus}),
     early: policy.early, grace: policy.grace, expiry: policy.expiry, extension: policy.extension, officers,
     minimum: policy.minimum, reduction: policy.reduction, categories: policy.categories, cap: policy.cap,
     adjust: policy.adjust, documents: policy.documents, events: policy.events,

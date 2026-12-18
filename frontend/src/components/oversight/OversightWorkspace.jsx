@@ -1,3 +1,4 @@
+import { CampusStatus } from '../workflow/CampusPresence';
 import RateBreakdown from '../common/RateBreakdown';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, DatePicker, Drawer, Input, Pagination, Segmented, Select, Skeleton, Tag, Tooltip } from 'antd';
@@ -153,7 +154,7 @@ function GatePassDetails({ row, state }) {
   const pending = row.status === 'pending';
   return <div className="oversight-pass">
     <Timeline label="Gate pass times" formatTime={value => clock.format(new Date(value))} formatDay={dayLabel} steps={[
-      { label: pending ? 'Leaves' : 'Out', at: row.exit || (pending ? row.from : null), state: row.exit ? 'done' : 'idle', fallback: 'Not left yet' },
+      { label: pending ? 'Departs' : 'Out', at: row.exit || (pending ? row.from : null), state: row.exit ? 'done' : 'idle', fallback: 'Not left yet' },
       { label: 'Due back', at: row.due, state: state.overdue ? 'late' : 'idle' },
       { label: 'In', at: row.returned, state: state.late || state.overdue ? 'late' : row.returned ? 'done' : row.exit ? 'open' : 'idle',
         fallback: row.exit ? 'Not back yet' : '—' },
@@ -185,7 +186,7 @@ function GatePassDetails({ row, state }) {
 const priorityColors = { urgent: 'danger', high: 'high', medium: 'warning', low: 'neutral' };
 const priorityRank = { urgent: 0, high: 1, medium: 2, low: 3 };
 const capitalize = value => value ? value[0].toUpperCase() + value.slice(1) : value;
-const leaveWaiting = { pending_parent: 'Awaiting parent', pending_tutor: 'Awaiting tutor', pending_warden: 'Awaiting warden', pending: 'Awaiting warden' };
+const approvalWaiting = { pending_parent: 'Awaiting parent', pending_tutor: 'Awaiting tutor', pending_warden: 'Awaiting warden', pending: 'Awaiting warden' };
 
 function ComplaintRow({ row, onProfile }) {
   const [expanded, setExpanded] = useState(false);
@@ -222,10 +223,6 @@ function ComplaintRow({ row, onProfile }) {
 }
 
 function RequestDetails({ row }) {
-  if (row.leaveType) return <div className="oversight-request">
-    <span className="oversight-request-title">{capitalize(row.leaveType)} leave · {dayLabel(row.from)} → {dayLabel(row.due)}</span>
-    {row.reason && <span className="oversight-quote">“{row.reason}”</span>}
-  </div>;
   return <div className="oversight-request"><span className="oversight-request-title">{row.description} request</span></div>;
 }
 
@@ -238,12 +235,13 @@ function StudentRow({ row, kind, onProfile }) {
   const request = !pass && kind.title === 'Pending requests';
   const badge = state ? <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
     : kind.badge ? kind.badge(row)
-    : request ? <StatusBadge>{leaveWaiting[row.status] || 'Awaiting decision'}</StatusBadge>
+    : request ? <StatusBadge>{approvalWaiting[row.status] || 'Awaiting decision'}</StatusBadge>
       : kind.session ? <StatusBadge tone="warning">{row.description}</StatusBadge> : null;
   const detail = !pass && !request && !kind.session && (kind.detail?.(row, now) || row.description || null);
   return <li className={`oversight-person oversight-person-${kind.tone || 'neutral'}`}>
     <PersonHeader person={student} onProfile={onProfile} badge={badge}
       fallback={kind.session ? { name: capitalize(String(row.name).toLowerCase()) + ' GPS session', hostel: row.hostel } : row} />
+    {row.campus&&<div><strong>{row.status} · Due {clock.format(new Date(row.due))}</strong><CampusStatus info={row.campus}/></div>}
     {pass && <GatePassDetails row={row} state={state} />}
     {request && <RequestDetails row={row} />}
     {detail && <span className="oversight-person-detail">{detail}</span>}
@@ -333,7 +331,7 @@ const listKinds = {
   unmarkedSessions: { title: 'GPS sessions with missing marks', icon: MapPin, tone: 'warning', session: true,
     emptyTitle: 'No GPS sessions are missing marks.', emptyReason: 'Closed sessions have a mark for every resident.' },
   pending: { title: 'Pending requests', icon: ClipboardList, tone: 'neutral',
-    emptyTitle: 'No pending requests.', emptyReason: 'Gate passes, leave and mess reductions are all decided.' },
+    emptyTitle: 'No pending requests.', emptyReason: 'Gate passes and mess reductions are all decided.' },
   complaints: { title: 'Open complaints', icon: MessageSquare, tone: 'neutral', complaint: true, sorts: ['priority', 'oldest', 'name'],
     emptyTitle: 'No open complaints.', emptyReason: 'Every complaint has been resolved.' },
   late: { title: 'Late returns this month', icon: ClockArrowUp, tone: 'neutral',
@@ -1027,6 +1025,7 @@ function ScopeBar({ role, title, description, section, scope, college, hostel, h
         </div>
       </div>
       <div className="oversight-bar-controls">
+        {role==="associate_warden"&&can("workflow-settings","edit")&&<Link className="oversight-bar-link" to="/workflow-settings?quick=1">Quick change</Link>}
         {scope.colleges.length > 1 && <Select aria-label="College" value={college} onChange={value => updateScope({ college: value || null })}
           options={[{ value: '', label: 'All assigned colleges' }, ...scope.colleges.map(value => ({ value, label: value.toUpperCase() }))]} />}
         {scope.hostels.length > 1 && <Select aria-label="Hostel" value={hostel} onChange={value => updateScope({ hostel: value || null })}

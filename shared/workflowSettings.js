@@ -208,7 +208,7 @@ function validateHostelExitPolicies(policies) {
     if (!['hostel', 'nec', 'lapc'].includes(scope) || !entry?.reason?.trim?.() || entry.reason.length > 500) {
       throw new Error('Choose a valid policy scope and enter a reason of up to 500 characters.');
     }
-    return [scope, { policy: validateHostelExitPolicy(entry.policy), reason: entry.reason.trim() }];
+    return [scope, { ...(entry.lastGatePolicy ? {lastGatePolicy:entry.lastGatePolicy}:{}), ...(entry.operation ? {operation:entry.operation}:{}), policy: validateHostelExitPolicy(entry.policy), reason: entry.reason.trim() }];
   }));
 }
 

@@ -13,20 +13,21 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.spyOn(message, 'success').mockImplementation(() => {});
   adminAPI.getSessions.mockResolvedValue({ data: { data: [] } });
   adminAPI.getHostels.mockResolvedValue({ data: { data: [{ id: 2, name: 'BOYS HOSTEL 2' }] } });
   adminAPI.createSession.mockResolvedValue({ data: { success: true } });
   adminAPI.previewBatchAllocation.mockResolvedValue({ data: { data: { rows: [], token: 'preview' } } });
 });
-afterEach(() => { cleanup(); Modal.destroyAll(); message.destroy(); });
+afterEach(() => { cleanup(); Modal.destroyAll(); vi.restoreAllMocks(); });
 it.each(['nec', 'lapc'])('saves the %s college, admission year, gender and hostel before opening allocation review', async college => {
   render(<ConfigProvider theme={{ token: { motion: false } }}><ManageBatches /></ConfigProvider>);
   await waitFor(() => expect(adminAPI.getHostels).toHaveBeenCalled());
   fireEvent.click(screen.getByRole('button', { name: 'Add Batch' }));
   const dialog = await screen.findByRole('dialog');
   if (college === 'lapc') {
-    fireEvent.mouseDown(within(dialog).getByRole('combobox', { name: 'College' }));
-    fireEvent.click(await screen.findByTitle('LAPC'));
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'LAPC' }));
+    expect(within(dialog).getByRole('radio', { name: 'LAPC' })).toBeChecked();
   }
   fireEvent.change(within(dialog).getByRole('spinbutton', { name: 'Start Year' }), { target: { value: '2024' } });
   await waitFor(() => expect(within(dialog).getByLabelText('ERP Batch Year')).toHaveValue('2024'));
@@ -39,4 +40,5 @@ it.each(['nec', 'lapc'])('saves the %s college, admission year, gender and hoste
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save Batch' }));
   await waitFor(() => expect(adminAPI.createSession).toHaveBeenCalledWith(expect.objectContaining({ college, start_year: 2024, end_year: 2028, hostel_id: 2, gender: 'male' })));
   await waitFor(() => expect(adminAPI.previewBatchAllocation).toHaveBeenCalled());
+  expect(message.success).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('Batch saved') }));
 }, 75000);

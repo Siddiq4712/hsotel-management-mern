@@ -77,7 +77,7 @@ export default function ExitNotices({ composer=false }) {
   }
   const content=notice=><div className="ap-stack">
     <p>{notice.sender_name||'Hostel workflow'} · {showTime(notice.scheduled_at)} IST</p>
-    {notice.request_id&&<p>Exit request EX-{notice.request_id}</p>}
+    {notice.request_id&&<p>Exit request {notice.request_id}</p>}
     <p style={{whiteSpace:'pre-wrap'}}>{notice.body}</p>
     {notice.file_name&&<Button onClick={download} loading={busy}>Download {notice.file_name}</Button>}
   </div>;

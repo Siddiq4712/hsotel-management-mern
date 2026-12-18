@@ -20,7 +20,7 @@ test('getNotificationMeta maps hostel notification types to clean categories and
   assert.deepEqual(getNotificationMeta('fee'), { category: 'Billing', icon: 'receipt' });
   assert.deepEqual(getNotificationMeta('food_order'), { category: 'Dining', icon: 'utensils' });
   assert.deepEqual(getNotificationMeta('notice'), { category: 'Campus', icon: 'bell' });
-  assert.deepEqual(getNotificationMeta('leave'), { category: 'Services', icon: 'calendar' });
+  assert.deepEqual(getNotificationMeta('attendance'), { category: 'Attendance', icon: 'calendar' });
   assert.deepEqual(getNotificationMeta('complaint'), { category: 'Services', icon: 'wrench' });
   assert.deepEqual(getNotificationMeta('room'), { category: 'Housing', icon: 'bed' });
   assert.deepEqual(getNotificationMeta('outpass'), { category: 'Outpass', icon: 'door' });
@@ -87,6 +87,14 @@ test('notification cache isolates users, caps stored rows and survives corrupt s
   assert.equal(cached.latestId, 60);
   assert.equal(await readNotificationCache(storage, 99), null);
 
+  map.set(notificationCacheKey(42), JSON.stringify({
+    items: [{ type: 'leave', status: 'unread' }, rows[1]], total: 2, unreadCount: 1,
+  }));
+  const filtered = await readNotificationCache(storage, 42);
+  assert.deepEqual(filtered.items, [rows[1]]);
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.unreadCount, 0);
+  assert.doesNotMatch(map.get(notificationCacheKey(42)), /"leave"/);
   map.set(notificationCacheKey(42), '{not valid json');
   assert.equal(await readNotificationCache(storage, 42), null);
 });

@@ -1,3 +1,4 @@
+import {gateClock, offsetDay} from '../../shared/exitGateSchedule.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const checkpoints = {
@@ -31,6 +32,12 @@ export function currentHostelCount(residents, rows) {
 export function studentMovementCodes(row, status) {
   if (!['Pending','Correction required','Ready for checkout','Checkout expired','Currently outside','Overdue','Completed'].includes(status))
     return {};
+  if(row.snapshot?.resolved){
+    if(!['Ready for checkout','Currently outside','Overdue'].includes(status))return {};
+    const result={tripCode:tripCode(row)};
+    if(entitled(row)&&!movementHistory(row).some(e=>e.checkpoint==='campusReturn'))result.gatePassCode=tripCode(row,'gate');
+    return result;
+  }
   const result = {};
   if (row.items.some(item=>item.name==='Checkout') && !['Checkout expired','Completed'].includes(status))
     result.tripCode = tripCode(row);
@@ -45,18 +52,33 @@ export function movementStatus(row, now = Date.now()) {
   return row.status;
 }
 
+function holidayEveCheckout(row) {
+  const [date, time] = row.trip.depart.split('T');
+  if (time < '17:15') return;
+  const tomorrow = offsetDay(date, 1);
+  if (row.snapshot?.policy?.holidays?.find(day => day.date === tomorrow)?.type === 'Holiday')
+    return atIst(date + 'T12:50');
+}
+
+function awaitingHolidayDeparture(row, now) {
+  return holidayEveCheckout(row) !== undefined && now < atIst(row.trip.depart);
+}
+
 export function gateStatus(row, now = Date.now()) {
   const history=movementHistory(row);
   if (history.some(event=>event.checkpoint==='campusReturn')) return 'Campus return recorded';
   if (history.some(event=>event.checkpoint==='campusExit')) return 'Outside campus';
-  if (row.status==='Rejected') return 'Campus pass closed';
+  if (row.status==='Rejected'||(row.snapshot?.resolved&&row.status==='Completed')) return 'Campus pass closed';
   if (now>=expectedReturn(row)) return 'Campus pass expired';
+  if (awaitingHolidayDeparture(row, now)) return 'Awaiting approved campus departure';
   return 'Ready at college gate';
 }
 
 export function checkoutWindowError(row, now = Date.now()) {
   const policy=checkpointPolicy(row);
-  if (now < atIst(row.trip.depart) - policy.early * minute) return 'Checkout is too early for the published travel window.';
+  const normalStart = atIst(row.trip.depart) - policy.early * minute;
+  const opens = Math.min(normalStart, holidayEveCheckout(row) ?? normalStart);
+  if (now < opens) return 'Checkout is too early for the published travel window.';
   if (now >= atIst(row.trip.depart) + policy.expiry * hour) return 'The unused checkout window has expired.';
 }
 
@@ -75,7 +97,16 @@ export function verifyTripCode(row, code, kind = 'hostel') {
   return code.length === expected.length && timingSafeEqual(Buffer.from(code, 'utf8'), Buffer.from(expected));
 }
 
-export function checkpointPolicy(row) {
+function entitled(row){
+  const name=row.snapshot.resolved.follow?'Checkout':'Gate pass';
+  return row.items.some(item=>item.name===name&&item.status==='Approved');
+}
+export function checkpointPolicy(row,now=Date.now()) {
+  if(row.snapshot?.resolved){
+    const gatePass=entitled(row)?{status:'Approved'}:null;
+    const clock=row.clock||gateClock(row.snapshot.policy,now);
+    return {...row.snapshot.policy,gatePass,clock,exit:gatePass?clock.exit.mode:'Disabled',entry:gatePass?clock.entry.mode:'Disabled'};
+  }
   const policy = row.snapshot?.policy;
   const rule = policy?.rules?.find(rule => rule.id === row.snapshot?.ruleId);
   const resolve = key => rule?.[key] && rule[key] !== 'Inherit' ? rule[key] : policy?.[key];
@@ -85,7 +116,7 @@ export function checkpointPolicy(row) {
 }
 
 export function mayVerify(row, actor, checkpoint) {
-  const policy = checkpointPolicy(row);
+  const policy = ['checkout','checkin'].includes(checkpoint)?row.snapshot?.policy:checkpointPolicy(row);
   const hostel = checkpoint === 'checkout' || checkpoint === 'checkin';
   if (hostel) {
     const setting = policy[checkpoint];
@@ -93,6 +124,7 @@ export function mayVerify(row, actor, checkpoint) {
       (actor.role === 'security' && ['Hostel Security','Both'].includes(actor.assignment) &&
         ['Hostel Security','Either'].includes(setting));
   }
+  if(row.snapshot?.resolved&&(!['Currently outside','Overdue'].includes(row.status)||lastHostelEvent(row)?.checkpoint!=='checkout'))return false;
   const setting = checkpoint === 'campusExit' ? policy.exit : policy.entry;
   return policy.gatePass?.status === 'Approved' && ['Mandatory','Optional'].includes(setting) && actor.role === 'security' &&
     ['College Gate Security','Both'].includes(actor.assignment);
@@ -104,8 +136,13 @@ function fail(message, status = 409) {
 
 export function recordMovement(row, actor, { checkpoint, method, kind }, now = Date.now()) {
   if (!Object.hasOwn(checkpoints, checkpoint)) fail('Unknown checkpoint.', 400);
+  const v2=!!row.snapshot?.resolved;
+  if(v2&&checkpointKind(checkpoint)==='gate'&&!row.clock){
+    if(row.snapshot.liveGate)fail('Live gate verification unavailable.',503);
+    row={...row,clock:gateClock(row.snapshot.policy,now)};
+  }
   if (!mayVerify(row, actor, checkpoint)) fail('You are not assigned to verify this checkpoint.', 403);
-  const policy = checkpointPolicy(row);
+  const policy = v2&&checkpointKind(checkpoint)==='hostel'?row.snapshot.policy:checkpointPolicy(row,now);
   const hostel = checkpointKind(checkpoint) === 'hostel';
   if (method === 'QR' && kind !== checkpointKind(checkpoint)) fail('Scan the QR for this checkpoint.');
   const validMethod = !hostel || actor.role === 'warden'
@@ -122,7 +159,7 @@ export function recordMovement(row, actor, { checkpoint, method, kind }, now = D
   if (!hostel) {
     if (checkpoint === 'campusExit' && events.some(event => event.checkpoint === 'campusReturn'))
       fail('Campus return is already recorded.');
-    if (now < atIst(row.trip.depart) - policy.early * minute) fail('The campus pass is not active yet.');
+    if (awaitingHolidayDeparture(row, now) || now < atIst(row.trip.depart) - policy.early * minute) fail('The campus pass is not active yet.');
     if (checkpoint === 'campusExit' && now >= expectedReturn(row)) fail('The campus exit window has closed.');
   } else if (checkpoint === 'checkout') {
     if (status !== 'Ready for checkout') fail('This request is not ready for checkout.');
@@ -135,12 +172,14 @@ export function recordMovement(row, actor, { checkpoint, method, kind }, now = D
   }
 
   const missing = checkpoint === 'checkin' ? [['exit','campusExit'],['entry','campusReturn']]
-    .filter(([key, step]) => policy[key] === 'Mandatory' && !events.some(event => event.checkpoint === step))
+    .filter(([key, step]) => (v2 || policy[key] === 'Mandatory') && !events.some(event => event.checkpoint === step))
     .map(([,step]) => checkpoints[step]) : [];
   const event = {
     action:checkpoints[checkpoint], at:new Date(now).toISOString(), checkpoint, method,
     actorId:actor.id, actorName:actor.name, actorRole:actor.role === 'warden' ? 'Warden' : 'Security',
-    ...(missing.length ? { missing, note:'Review needed · Missing ' + missing.join(' and ') } : {}),
+    ...(v2&&!hostel&&{requirement:policy.clock[checkpoint==='campusExit'?'exit':'entry'].mode,
+      source:policy.clock[checkpoint==='campusExit'?'exit':'entry'].source,revision:row.gateRevision??row.version}),
+    ...(v2&&missing.length?{unrecorded:missing,note:missing.join(' and ')+' · Not recorded · timing unknown'}:missing.length ? { missing, note:'Review needed · Missing ' + missing.join(' and ') } : {}),
   };
   return { status, event, history:[...(row.history || []), event] };
 }

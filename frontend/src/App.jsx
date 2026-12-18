@@ -1,3 +1,6 @@
+import LeaveRequests from './components/warden/LeaveRequests';
+import MyLeaves from './components/student/MyLeaves';
+import ApplyLeave from './components/student/ApplyLeave';
 import ScreenPermissions from './components/admin/ScreenPermissions';
 import { PermissionProvider, ScreenPermission, usePermissions } from './context/PermissionContext';
 import { screenForView } from '../../shared/permissions.js';
@@ -53,7 +56,6 @@ import ManageStudents from './components/warden/ManageStudents';
 import BatchTransferVacate from './components/warden/BatchTransferVacate';
 import RoomAllotment from './components/warden/RoomAllotment';
 import AttendanceManagement from './components/warden/AttendanceManagement';
-import LeaveRequests from './components/warden/LeaveRequests';
 import ComplaintManagement from './components/warden/ComplaintManagement';
 import SuspensionManagement from './components/warden/SuspensionManagement';
 import HolidayManagement from './components/warden/HolidayManagement';
@@ -70,8 +72,6 @@ import ExitNotices from './components/workflow/ExitNotices';
 import ApprovalDashboard from './components/workflow/ApprovalPreview';
 import StudentExitRequests from './components/student/StudentExitRequests';
 import StudentDashboard from './components/student/StudentDashboard';
-import ApplyLeave from './components/student/ApplyLeave';
-import MyLeaves from './components/student/MyLeaves';
 import SubmitComplaint from './components/student/SubmitComplaint';
 import MyComplaints from './components/student/MyComplaints';
 import MyMessCharges from './components/student/MyMessCharges';
@@ -124,7 +124,11 @@ import LiveWorkflowSettings from './components/workflow/LiveWorkflowSettings';
 import OutpassApproval from './components/warden/OutpassApproval';
 import ParentDashboard from './components/parent/ParentDashboard';
 import TutorDashboard from './components/tutor/TutorDashboard';
+import ManagementReports from './components/common/ManagementReports';
+import ManagementRoomOccupancy from './components/common/ManagementRoomOccupancy';
 import OversightWorkspace from './components/oversight/OversightWorkspace';
+import HostelInformation from './components/common/HostelInformation';
+import { HOSTEL_INFORMATION } from '../../shared/permissions.js';
 import StudentOutpass from './components/student/StudentOutpass';
 
 // Lazy load CreateRoom
@@ -151,7 +155,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
 const DashboardRouter = () => {
   const { user } = useAuth();
-  const { can } = usePermissions();
+  const { can, policy } = usePermissions();
   const location = useLocation();
   const navigate = useNavigate();
   const isAdmin = user?.role === 'admin';
@@ -271,22 +275,28 @@ const DashboardRouter = () => {
     navigate(`/dashboard?workspace=${nextWorkspace}`);
   });
   const [currentView, setCurrentView] = useState(() => {
-    const path = location.pathname.replace(/^\/+/, '').replace(/^outpass-approval\/\d+\/?$/, 'outpass-approval');
+    const path = location.pathname.replace(/^\/+/, '').replace(/^(outpass-approval|legacy-gate-pass-requests)\/\d+\/?$/, '$1');
     return path || 'dashboard';
   });
 
   useEffect(() => {
-    const path = location.pathname.replace(/^\/+/, '').replace(/^outpass-approval\/\d+\/?$/, 'outpass-approval');
+    const path = location.pathname.replace(/^\/+/, '').replace(/^(outpass-approval|legacy-gate-pass-requests)\/\d+\/?$/, '$1');
     setCurrentView(path || 'dashboard');
   }, [location.pathname]);
 
   const openMessPage = view => navigate(`/${view}${isAdmin ? '?workspace=mess' : ''}`);
+  const informationView = Object.hasOwn(HOSTEL_INFORMATION, currentView);
+  const useExitApprovals = workspace === 'warden' && currentView === 'outpass-approval' && can('exit-approvals') &&
+    /^\/outpass-approval\/?$/.test(location.pathname) && !new URLSearchParams(location.search).has('review');
 
   const renderComponent = () => {
+    if (informationView) return <HostelInformation key={currentView} screen={currentView} />;
+    if (currentView === 'reports') return <ManagementReports />;
+    if (currentView === 'room-occupancy') return <ManagementRoomOccupancy role={workspace} />;
     if (currentView === 'exit-notices') return <ExitNotices composer={['admin','warden','associate_warden'].includes(workspace)}/>;
     if (currentView === 'exit-strength' && workspace === 'mess') return <ExitMessStrength/>;
     if (currentView === 'exit-movement' && ['warden','security'].includes(workspace)) return <ExitMovement/>;
-    if (currentView === 'exit-approvals' && ['associate_warden','warden','parent','tutor','admin','principal'].includes(workspace)) return <ApprovalDashboard live/>;
+    if (currentView === 'exit-approvals' && ['associate_warden','warden','parent','tutor','admin','principal'].includes(workspace)) return <ApprovalDashboard live />;
     if (currentView === 'manage-inventories' && user?.role === 'admin') return <ManageInventories />;
     switch (workspace) {
       case 'principal':
@@ -401,7 +411,13 @@ const DashboardRouter = () => {
             return <RoomRequests hostelId={staff?.hostel?.id ?? user?.hostel_id} />;
           case 'view-layout':
             return <ViewLayout hostelId={staff?.hostel?.id ?? user?.hostel_id} />;
-          case 'outpass-approval':
+          case 'outpass-approval': {
+            if (!useExitApprovals) return <OutpassApproval />;
+            const params = new URLSearchParams(location.search);
+            for (const key of ['q', 'status', 'page']) params.delete(key);
+            return <Navigate to={{ pathname: '/exit-approvals', search: params.toString() }} replace />;
+          }
+          case 'legacy-gate-pass-requests':
             return <OutpassApproval />;
           default:
             return <WardenDashboard />;
@@ -542,7 +558,7 @@ const DashboardRouter = () => {
 
       // ================= TUTOR =================
       case 'tutor':
-        return <TutorDashboard />;
+        return policy?.tutorEmail ? <Navigate replace to="/exit-approvals" /> : <TutorDashboard />;
 
       default:
         return <div>Unknown role</div>;
@@ -555,7 +571,8 @@ const DashboardRouter = () => {
   const purchasesPage = workspace === 'mess' && ['purchase-orders', 'purchase-by-store'].includes(currentView);
   const permissionScreen = purchasesPage
     ? (can('purchase-orders', 'create') || (!can('inventory', 'create') && can('purchase-orders')) ? 'purchase-orders' : 'inventory')
-    : screenForView(workspace === 'security' ? 'dashboard' : currentView, workspace);
+    : screenForView(workspace === 'security' && !informationView ? 'dashboard' :
+        (useExitApprovals ? 'exit-approvals' : ({'leave-requests':'exit-approvals','my-leaves':'exit-requests','apply-leave':'exit-requests'})[currentView] || currentView), workspace);
   let page;
   if (isAdmin && workspace !== 'admin' && currentView === 'manage-inventories') {
     page = <Navigate to="/manage-inventories?workspace=admin" replace />;

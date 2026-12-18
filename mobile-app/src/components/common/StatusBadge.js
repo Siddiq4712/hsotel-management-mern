@@ -11,7 +11,7 @@ import {
 } from 'lucide-react-native';
 
 const STATUS_MAP = {
-  leave: {
+  request: {
     pending: { label: 'Pending', icon: Clock },
     approved: { label: 'Approved', icon: CheckCircle },
     rejected: { label: 'Rejected', icon: XCircle },
@@ -47,7 +47,7 @@ const STATUS_MAP = {
   },
 };
 
-const StatusBadge = ({ status, type = 'leave' }) => {
+const StatusBadge = ({ status, type = 'request' }) => {
   const data = STATUS_MAP[type]?.[status];
 
   if (!data) {

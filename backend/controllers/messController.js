@@ -5975,12 +5975,13 @@ export const deleteStudentFee = async (req, res) => {
 export const bulkDeleteStudentFees = async (req, res) => {
   let transaction;
   try {
-    const { ids } = req.body; 
-    const ctx = await messInventoryContext(req);
-
-    if (!ids || !Array.isArray(ids)) {
+    const ids = req.body?.ids;
+    const validId = id => (typeof id === 'number' || typeof id === 'string')
+      && /^[1-9]\d*$/.test(String(id)) && Number.isSafeInteger(Number(id));
+    if (!Array.isArray(ids) || !ids.length || !ids.every(validId)) {
       return res.status(400).json({ success: false, message: 'Invalid IDs provided.' });
     }
+    const ctx = await messInventoryContext(req);
 
     transaction = await sequelize.transaction();
 

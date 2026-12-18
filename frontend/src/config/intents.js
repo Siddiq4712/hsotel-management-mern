@@ -50,17 +50,6 @@ export const INTENTS = [
     response: "📋 Fetching complaint analytics..."
   },
   {
-    intent: "WARDEN_LEAVE_SUMMARY",
-    keywords: [
-      "leave summary", "leave requests pending", "pending leave requests",
-      "how many leave requests", "leave statistics", "leave stats",
-      "leave report", "leave status", "leave requests today"
-    ],
-    roles: ["warden"],
-    action: "warden_leaves",
-    response: "📄 Fetching leave request statistics..."
-  },
-  {
     intent: "WARDEN_OUTPASS_SUMMARY",
     keywords: [
       "outpass summary", "gate pass summary", "gatepass statistics",
@@ -179,20 +168,20 @@ export const INTENTS = [
     response: "Sure 😊 Opening the Gate Outpass page for you..."
   },
   {
-    intent: "VIEW_LEAVES",
-    keywords: ["gate pass status", "leave status", "my leaves", "leave history", "outing status"],
+    intent: "VIEW_EXITS",
+    keywords: ["my exits", "gate pass status", "leave status", "my leaves", "leave history", "outing status"],
     roles: ["student"],
     action: "navigate",
-    navigationPath: "/my-leaves",
-    response: "Let me fetch your leave requests history for you 📋..."
+    navigationPath: "/exit-requests",
+    response: "Let me fetch your exit requests for you 📋..."
   },
   {
-    intent: "APPLY_LEAVE",
-    keywords: ["apply leave", "leave application", "request leave", "need leave"],
+    intent: "REQUEST_EXIT",
+    keywords: ["request exit", "apply leave", "leave application", "request leave", "need leave"],
     roles: ["student"],
     action: "navigate",
-    navigationPath: "/apply-leave",
-    response: "Opening the Apply Leave request form 📝..."
+    navigationPath: "/exit-requests?apply=1",
+    response: "Opening the exit request form 📝..."
   },
   {
     intent: "CREATE_COMPLAINT",
@@ -347,12 +336,12 @@ export const INTENTS = [
     response: "Loading hostel complaints dashboard..."
   },
   {
-    intent: "LEAVE_REQUESTS",
-    keywords: ["leave requests", "student leaves", "approve leaves", "pending leaves"],
+    intent: "EXIT_APPROVALS",
+    keywords: ["exit approvals", "leave requests", "student leaves", "approve leaves", "pending leaves"],
     roles: ["warden"],
     action: "navigate",
-    navigationPath: "/leave-requests",
-    response: "Opening Student Leave Requests page..."
+    navigationPath: "/exit-approvals",
+    response: "Opening Exit Approvals page..."
   },
   {
     intent: "WARDEN_DAY_RED",
@@ -619,7 +608,7 @@ export const getQuickActionsForRole = (role) => {
         { label: "Mess Menu", text: "mess menu" },
         { label: "Complaint", text: "complaint" },
         { label: "Fees", text: "fees" },
-        { label: "My Leaves", text: "my leaves" }
+        { label: "My exits", text: "my exits" }
       ];
     case 'warden':
       return [
@@ -627,7 +616,6 @@ export const getQuickActionsForRole = (role) => {
         { label: "📊 Attendance", text: "attendance summary" },
         { label: "📋 Complaints", text: "complaint summary" },
         { label: "🚪 Gate Passes", text: "gate pass summary" },
-        { label: "📄 Leave Requests", text: "leave summary" },
         { label: "🔍 Search Student", text: "search student" }
       ];
     case 'mess':
@@ -657,7 +645,7 @@ export const getSuggestionsForRole = (role) => {
     case 'student':
       return ["Gate Pass", "Complaint", "Fees", "Mess Menu", "Room Details"];
     case 'warden':
-      return ["Today highlights", "Attendance summary", "Complaint summary", "Gate pass summary", "Leave requests", "Search student"];
+      return ["Today highlights", "Attendance summary", "Complaint summary", "Gate pass summary", "Exit approvals", "Search student"];
     case 'mess':
       return ["Menus", "Daily Meal Entry", "Stock", "Reports"];
     case 'admin':

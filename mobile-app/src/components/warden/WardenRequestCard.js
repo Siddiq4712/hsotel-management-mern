@@ -68,7 +68,7 @@ const when=time=>ist(time,{weekday:'short',day:'numeric',month:'short'})+', '+is
 
 // Trip dates as card facts: one row each so departure and return line up and never wrap into each other.
 export const tripFacts=trip=>trip?.depart?[
-  {icon:CalendarArrowUp,label:'Leaves',value:when(trip.depart)},
+  {icon:CalendarArrowUp,label:'Departs',value:when(trip.depart)},
   {icon:CalendarArrowDown,label:'Returns',value:trip.returnAt?when(trip.returnAt):null},
 ]:[];
 

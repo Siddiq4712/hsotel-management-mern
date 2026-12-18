@@ -2,7 +2,6 @@ import { Op } from 'sequelize';
 import {
   DayReductionRequest,
   Hostel,
-  Leave,
   Outpass,
   ReductionDecision,
   User,
@@ -18,7 +17,6 @@ import {
   resolveStudentTutor,
   workflowError,
 } from '../services/workflowEngine.js';
-import { PENDING_LEAVE_STATUSES } from '../../shared/workflowSettings.js';
 import { outpassClearanceAuditFields } from '../services/outpassRequests.js';
 
 export async function resolveAssignedStudents(user) {
@@ -55,23 +53,14 @@ export const getTutorDashboard = async (req, res) => {
     if (!studentIds.length) {
       return res.json({
         success: true,
-        data: { students: [], outpasses: [], leaves: [], reductions: [] },
+        data: { students: [], outpasses: [], reductions: [] },
       });
     }
 
-    const [outpassesRaw, leavesRaw, reductionsRaw] = await Promise.all([
+    const [outpassesRaw, reductionsRaw] = await Promise.all([
       Outpass.findAll({
         where: { student_id: { [Op.in]: studentIds } },
         attributes: { exclude: ['qr_token', ...outpassClearanceAuditFields] },
-        include: [
-          { model: User, as: 'Student', attributes: ['userId', 'userName', 'roll_number'] },
-          { model: Hostel, as: 'Hostel', attributes: ['id', 'name'] },
-        ],
-        order: [['createdAt', 'DESC']],
-        limit: 100,
-      }),
-      Leave.findAll({
-        where: { student_id: { [Op.in]: studentIds } },
         include: [
           { model: User, as: 'Student', attributes: ['userId', 'userName', 'roll_number'] },
           { model: Hostel, as: 'Hostel', attributes: ['id', 'name'] },
@@ -90,9 +79,8 @@ export const getTutorDashboard = async (req, res) => {
       }),
     ]);
 
-    const [outpasses, leaves, reductions] = await Promise.all([
+    const [outpasses, reductions] = await Promise.all([
       attachWorkflowSteps(outpassesRaw, 'outpass'),
-      attachWorkflowSteps(leavesRaw, 'leave'),
       attachWorkflowSteps(reductionsRaw, 'reduction'),
     ]);
 
@@ -103,7 +91,6 @@ export const getTutorDashboard = async (req, res) => {
       data: {
         students,
         outpasses: filterRelevant(outpasses),
-        leaves: filterRelevant(leaves),
         reductions: filterRelevant(reductions).map(r => ({
           ...r,
           document: r.document ? { name: r.document.name, mime: r.document.mime, size: r.document.size } : null,
@@ -120,7 +107,7 @@ export const getTutorDashboard = async (req, res) => {
 export const decideTutorRequest = async (req, res) => {
   const { entityType, id } = req.params;
   const { decision, remarks } = req.body || {};
-  if (!['outpass', 'leave', 'reduction'].includes(entityType)) {
+  if (!['outpass', 'reduction'].includes(entityType)) {
     return res.status(400).json({ success: false, message: 'Unsupported request type.' });
   }
   if (!['approved', 'rejected'].includes(decision)) {
@@ -132,7 +119,6 @@ export const decideTutorRequest = async (req, res) => {
     await sequelize.transaction(async transaction => {
       let request = null;
       if (entityType === 'outpass') request = await Outpass.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
-      if (entityType === 'leave') request = await Leave.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
       if (entityType === 'reduction') request = await DayReductionRequest.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!request) throw workflowError(404, 'Request not found.');
 
@@ -146,9 +132,6 @@ export const decideTutorRequest = async (req, res) => {
 
       if (entityType === 'outpass' && request.status !== 'pending') {
         throw workflowError(409, 'This gate pass is no longer pending.');
-      }
-      if (entityType === 'leave' && !PENDING_LEAVE_STATUSES.includes(request.status)) {
-        throw workflowError(409, 'This leave request has already been processed.');
       }
       if (entityType === 'reduction' && !['pending_admin', 'needs_correction'].includes(request.status)) {
         throw workflowError(409, 'This reduction request has already been decided.');
@@ -170,8 +153,6 @@ export const decideTutorRequest = async (req, res) => {
 
       if (entityType === 'outpass' && decision === 'rejected') {
         await request.update({ status: 'rejected', qr_token: null, remarks: remarks || 'Rejected by tutor' }, { transaction });
-      } else if (entityType === 'leave') {
-        await request.update({ status: result.nextLeaveStatus }, { transaction });
       } else if (entityType === 'reduction') {
         if (decision === 'rejected') {
           await request.update({ status: 'rejected_by_tutor', decided_at: new Date() }, { transaction });

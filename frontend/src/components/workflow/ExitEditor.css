@@ -1,0 +1,236 @@
+.ex-status {
+  border: 1px solid var(--c-border);
+  border-radius: var(--ui-radius-surface);
+  background: var(--c-surface);
+}
+.ex-live {
+  padding: 18px 22px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+}
+.ex-live + .ex-live {
+  border-top: 1px solid var(--c-border);
+}
+.ex-track {
+  display: flex;
+  gap: 3px;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.ex-track span {
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  padding-block: 6px;
+  font-weight: 650;
+  background: var(--c-primary-tint);
+  color: var(--c-primary-deep);
+}
+.ex-track span:nth-child(even) {
+  background: var(--c-panel);
+  color: var(--c-text);
+}
+.ex-actions {
+  position: sticky;
+  bottom: 8px;
+  z-index: 5;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  box-shadow: var(--shadow-raised);
+  border-radius: 12px;
+  padding: 14px;
+}
+.ex-diff {
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.ex-diff pre {
+  white-space: pre-wrap;
+  max-height: 320px;
+  overflow: auto;
+}
+.wf summary {
+  cursor: pointer;
+  padding-block: 12px;
+  font-weight: 600;
+  color: var(--c-primary-deep);
+}
+.wf :focus-visible {
+  outline: 2px solid var(--c-primary-deep);
+  outline-offset: 3px;
+}
+.ex-editor,
+.ex-editor .wf-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ex-editor .wf-heading {
+  margin: 16px 0 0;
+}
+.ex-editor .wf-heading .ant-btn {
+  flex: 0 0 auto;
+}
+.ex-editor .wf-heading > div {
+  flex-basis: auto;
+}
+.ex-editor .ant-tabs,
+.ex-editor .ant-tabs-content-holder {
+  min-width: 0;
+}
+.ex-editor .ant-tabs-nav {
+  margin-bottom: 14px;
+}
+.ex-editor .ex-live {
+  padding: 16px 20px;
+}
+.ex-live > div {
+  display: grid;
+  gap: 3px;
+}
+.ex-live h3 {
+  line-height: 1.4;
+}
+.ex-live > div + div {
+  border-left: 1px solid var(--c-border);
+  padding-left: 22px;
+}
+.ex-days,
+.ex-tools,
+.ex-copy,
+.ex-time {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ex-days button {
+  border: 1px solid var(--c-border);
+  padding: 9px 15px;
+  border-radius: 20px;
+  color: var(--c-muted);
+  background: var(--c-surface);
+  cursor: pointer;
+  font-weight: 550;
+  min-height: 40px;
+}
+.ex-days button[aria-pressed='true'] {
+  border-color: var(--c-primary);
+  background: var(--c-primary-tint);
+  color: var(--c-primary-deep);
+}
+.ex-track span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.ex-period {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 230px minmax(0, 1fr) auto;
+  gap: 16px;
+  border-bottom: 1px solid var(--c-border);
+  padding-bottom: 16px;
+}
+.ex-time {
+  gap: 16px;
+}
+.ex-time strong {
+  display: block;
+  line-height: 42px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.ex-time small,
+.ex-time .wf-field > span {
+  display: block;
+  font-weight: 500;
+  font-size: 13px;
+}
+.ex-time .wf-field {
+  gap: 0;
+}
+.ex-time .wf-field input {
+  max-width: 150px;
+}
+.ex-template {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.ex-template .wf-field {
+  gap: 2px;
+}
+.ex-template .wf-field > span {
+  font-size: 13px;
+}
+.ex-copy {
+  gap: 12px;
+  align-items: flex-end;
+}
+.ex-copy .wf-field {
+  min-width: min(100%, 200px);
+}
+.ex-copy .wf-field:last-child {
+  margin-left: auto;
+}
+@media (max-width: 1150px) {
+  .ex-period {
+    grid-template-columns: 222px minmax(0, 1fr);
+    gap: 8px 16px;
+  }
+  .ex-tools {
+    grid-column: 2;
+  }
+}
+@media (max-width: 740px) {
+  .ex-editor .wf-heading {
+    margin-top: 12px;
+  }
+  .ex-editor .wf-heading .ant-btn {
+    flex-grow: 1;
+  }
+  .ex-live > div + div {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .ex-period {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .ex-tools {
+    grid-column: auto;
+  }
+  .ex-time {
+    justify-content: space-between;
+  }
+  .ex-days {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ex-days button {
+    border-radius: 10px;
+    padding: 8px;
+    font-size: 13px;
+  }
+  .ex-copy .wf-field {
+    flex: 1;
+    min-width: 140px;
+  }
+  .ex-track span {
+    font-size: 11px;
+  }
+  .ex-editor .ex-live {
+    padding: 14px;
+  }
+}
+.ex-tutor {
+  display: grid;
+  gap: 5px;
+  padding: 14px 18px;
+  border-inline-start: 3px solid var(--c-primary);
+  border-radius: 8px;
+  background: var(--c-primary-tint);
+}
+.ex-tutor strong { color: var(--c-primary-deep); }

@@ -1,3 +1,4 @@
+import { campusLabel } from '../../../../shared/campusPresence';
 import React, { useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { dateError, istTime, wallTime } from '../../utils/exitDates';
@@ -94,6 +95,7 @@ export function RequestCard({row,onPress,review=false}) {
         </View>
         <Badge compact domain="exit" status={row.status}/>
       </View>
+      {!!row.campus&&<Text>{campusLabel(row.campus)}</Text>}
       <View style={card.itinerary}><ScheduleTimes trip={row.trip}/></View>
       <View style={card.footer}>
         <Text numberOfLines={1} style={card.progress}>{requestProgress(row)}</Text>
@@ -138,6 +140,7 @@ export function StudentRequestSummary({row,status=row.status,student=false}) {
       <Text style={card.ref}>EX-{row.id}</Text>
       {!!status&&<Badge compact domain="exit" status={status}/>}
     </View>
+    {!!row.campus&&<Text>{campusLabel(row.campus)}</Text>}
     {staff&&<View style={{gap:12}}>
       <View style={card.person}>
         <View style={card.avatar}><Text style={card.initials}>{initials(row.name)}</Text></View>
@@ -283,7 +286,7 @@ function DateField({title,value,initial='',onChange,busy,required}) {
   </View>;
 }
 
-export function TripFields({trip,update,busy,purposes,validate}) {
+export function TripFields({trip,update,busy,purposes,validate,guide}) {
   const duration=tripDuration({depart:trip.depart.replace(' ','T'),returnAt:trip.returnAt.replace(' ','T')});
   return <>
     <Card style={styles.section}>
@@ -292,14 +295,15 @@ export function TripFields({trip,update,busy,purposes,validate}) {
       <DateField required={validate} title="Departure" busy={busy} value={trip.depart} onChange={value=>update('depart',value)}/>
       {duration!=='—'&&<DurationMarker duration={duration}/>}
       <DateField required={validate} title="Expected return" busy={busy} value={trip.returnAt} initial={trip.depart} onChange={value=>update('returnAt',value)}/>
-    </Card>
-    <Card style={styles.section}>
-      <View style={rowLayout}><MapPin size={21} color={colors.primary}/><Text style={heading}>Visit details</Text></View>
       <View style={{gap:6}}><Text style={label}>Purpose</Text><InlineError message={validate&&!trip.purpose?"Select a purpose":""}/>
         <Dropdown accessibilityLabel="Purpose" placeholder="Select purpose" value={trip.purpose} disabled={busy}
           options={purposes.map(value=>[value,value])}
           onChange={value=>{if(value!==trip.purpose)update('purpose',value);}}/>
       </View>
+    </Card>
+    {guide}
+    <Card style={styles.section}>
+      <View style={rowLayout}><MapPin size={21} color={colors.primary}/><Text style={heading}>Visit details</Text></View>
       {[['destination','Destination','Where are you going?'],['contact','Contact number','Phone number during your trip'],['reason','Reason','Explain why you need to leave']].map(([key,title,hint])=>
         <FormField key={key} label={title} error={validate&&!trip[key].trim()?title+" is required":""}>
           <Input style={[styles.field,styles.input]} accessibilityLabel={title} editable={!busy} placeholder={hint}

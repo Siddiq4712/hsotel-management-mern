@@ -1,5 +1,5 @@
 export const reductionCategories = [
-  { value: 'medical', label: 'Medical leave', document: 'Doctor’s prescription', attendance: 'Absent' },
+  { value: 'medical', label: 'Medical absence', document: 'Doctor’s prescription', attendance: 'Absent' },
   { value: 'od', label: 'OD — NSS / NCC camp / college participation', document: 'OD letter', attendance: 'OD' },
   { value: 'internship', label: 'Internship', document: 'Offer letter', attendance: 'OD' },
   { value: 'study_holiday', label: 'Study holiday', document: 'Reduction letter signed by tutor', attendance: 'Absent' }

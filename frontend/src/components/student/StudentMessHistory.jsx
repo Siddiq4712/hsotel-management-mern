@@ -95,7 +95,7 @@ const StudentMessHistory = () => {
         let text = status.toUpperCase();
         if (status === 'leave' || status === 'on_duty') {
           color = 'orange';
-          text = status === 'leave' ? 'ON LEAVE' : 'ON DUTY (Exempt)';
+          text = status === 'leave' ? 'EXEMPT' : 'ON DUTY (Exempt)';
         } else if (status === 'present') {
           color = 'green';
           text = 'PRESENT (Charged)';

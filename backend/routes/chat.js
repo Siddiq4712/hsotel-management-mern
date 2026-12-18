@@ -7,7 +7,7 @@ import { auth } from '../middleware/auth.js';
 import { resolvedMeals } from '../services/weeklyMenuPlanning.js';
 import { today as menuToday } from '../utils/weeklyMenu.js';
 import {
-  User, Role, Hostel, HostelRoom, RoomAllotment, Leave, Complaint, Attendance,
+  User, Role, Hostel, HostelRoom, RoomAllotment, Complaint, Attendance,
   Fee, StudentFee, Menu, MenuSchedule, ParentStudent, HostelNotice, FoodOrder, SpecialFoodItem, Outpass,
   Session, Item, ItemStock
 } from '../models/index.js';
@@ -19,9 +19,9 @@ const dateOnly = (date = new Date()) => date.toISOString().slice(0, 10);
 const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 const roleOf = (user) => normalizeRole(user.role);
 const CHAT_OPTIONS = {
-  student: ['Apply outpass', 'Apply leave', 'My room', 'My fees', 'Raise complaint', 'Food order'],
-  parent: ['Student details', 'Room details', 'Leave status', 'Fee status', 'Notices'],
-  warden: ['Search student', 'Enroll student', 'Pending gate passes', 'Leave requests', 'Room allotment', 'Manage complaints'],
+  student: ['Apply outpass', 'Request exit', 'My room', 'My fees', 'Raise complaint', 'Food order'],
+  parent: ['Student details', 'Room details', 'Fee status', 'Notices'],
+  warden: ['Search student', 'Enroll student', 'Pending gate passes', 'Exit approvals', 'Room allotment', 'Manage complaints'],
   admin: ['Admin dashboard', 'Manage hostels', 'Room management', 'Create user', 'Manage sessions', 'Outpass logs'],
   mess: ['Manage menus', 'Menu planner', 'Stock management', 'Daily meal entry', 'Food orders', 'Mess reports'],
   security: ['Gate pass summary', 'Students outside hostel', 'Search outpass'],
@@ -34,7 +34,8 @@ const CHAT_OPTIONS = {
 const CHAT_NAVIGATION_OPTIONS = {
   student: [
     [/^(?:apply )?(?:outpass|gate ?pass)$/i, '/outpass', 'Opening the Outpass request form.'],
-    [/^(?:apply )?leave$/i, '/apply-leave', 'Opening the Leave request form.'],
+    [/^my exits$/i, '/exit-requests', 'Opening your exit requests.'],
+    [/^(?:request exit|(?:apply )?leave)$/i, '/exit-requests?apply=1', 'Opening the exit request form.'],
     [/^(?:my )?room$/i, '/view-rooms', 'Opening your room details.'],
     [/^(?:my )?fees?$/i, '/hfee', 'Opening your fee details.'],
     [/^(?:raise )?complaint$/i, '/submit-complaint', 'Opening the complaint form.'],
@@ -44,7 +45,7 @@ const CHAT_NAVIGATION_OPTIONS = {
     [/^(?:search|find) student$/i, '/students', 'Opening student management.'],
     [/^enroll student$/i, '/enroll-student', 'Opening student enrollment.'],
     [/^(?:pending )?(?:gate ?passes|outpasses)$/i, '/outpass-approval', 'Opening outpass approvals.'],
-    [/^leave requests$/i, '/leave-requests', 'Opening leave requests.'],
+    [/^(?:exit approvals|leave requests)$/i, '/exit-approvals', 'Opening exit approvals.'],
     [/^(?:room allotment|manage rooms)$/i, '/room-allotment', 'Opening room allotment.'],
     [/^(?:manage )?complaints$/i, '/complaints', 'Opening complaint management.'],
   ],
@@ -88,7 +89,7 @@ function detectIntent(message) {
   if (/roommate/.test(text)) return 'ROOMMATES';
   if (/room|staying|occupant|vacant|occupancy/.test(text)) return 'ROOM';
   if (/fee|dues?|paid|payment/.test(text)) return 'FEES';
-  if (/leave|outpass|return/.test(text)) return 'LEAVE';
+  if (/leave|outpass|return/.test(text)) return 'OUTPASS_STATUS';
   if (/complaint|fan|water|electric|maintenance|feedback/.test(text)) return 'COMPLAINTS';
   if (/notice|announcement/.test(text)) return 'NOTICES';
   if (/attendance|absent/.test(text)) return 'ATTENDANCE';
@@ -174,16 +175,6 @@ async function staffOutpassText(hostelId) {
   return `🚪 **Outpass Status**\n${outpasses.map((outpass) => `• ${outpass.Student?.userName || 'Student'} — ${outpass.destination} (${outpass.status})`).join('\n')}`;
 }
 
-async function pendingLeavesText(role, hostelId) {
-  const leaves = await Leave.findAll({
-    where: { status: 'pending' },
-    include: [{ model: User, as: 'Student', attributes: ['userName', 'roll_number'], where: staffScope(role, hostelId), required: true }],
-    order: [['from_date', 'ASC']],
-    limit: 10
-  });
-  if (!leaves.length) return '📋 **Pending Leave Requests**\nThere are no pending leave requests.';
-  return `📋 **Pending Leave Requests**\n${leaves.map((leave) => `• ${leave.Student?.userName || 'Student'} — ${dateOnly(leave.from_date)} to ${dateOnly(leave.to_date)}`).join('\n')}`;
-}
 
 async function stockText(hostelId) {
   if (!hostelId) return 'I need a hostel assignment before I can show stock.';
@@ -246,11 +237,6 @@ async function feeText(studentIds) {
   return `💰 **Fee Status**\nPending: ${money(pending.reduce((sum, fee) => sum + Number(fee.amount), 0))}\nPaid records: ${paid.length}\nPending records: ${pending.length}`;
 }
 
-async function leaveText(studentIds) {
-  const leaves = await Leave.findAll({ where: { student_id: { [Op.in]: studentIds } }, order: [['from_date', 'DESC']], limit: 5 });
-  if (!leaves.length) return '📋 No leave requests were found.';
-  return `📋 **Leave Status**\n${leaves.map((leave) => `• ${leave.status.toUpperCase()} — ${dateOnly(leave.from_date)} to ${dateOnly(leave.to_date)}`).join('\n')}`;
-}
 
 async function complaintsText(studentIds, hostelId) {
   const where = studentIds?.length ? { student_id: { [Op.in]: studentIds } } : {};
@@ -287,14 +273,13 @@ async function menuText(hostelId, message) {
 
 async function staffSummary(hostelId) {
   const scope = hostelId ? { hostel_id: hostelId } : {};
-  const [students, rooms, occupied, pendingComplaints, pendingLeaves] = await Promise.all([
+  const [students, rooms, occupied, pendingComplaints] = await Promise.all([
     User.count({ where: scope }),
     HostelRoom.count({ where: scope }),
     HostelRoom.count({ where: { ...scope, is_occupied: true } }),
     Complaint.count({ where: { status: { [Op.in]: ['submitted', 'in_progress'] } } }),
-    Leave.count({ where: { status: 'pending' } })
   ]);
-  return `📊 **Hostel Summary**\nUsers: ${students}\nRooms: ${rooms}\nOccupied: ${occupied}\nVacant: ${Math.max(rooms - occupied, 0)}\nPending complaints: ${pendingComplaints}\nPending leave requests: ${pendingLeaves}`;
+  return `📊 **Hostel Summary**\nUsers: ${students}\nRooms: ${rooms}\nOccupied: ${occupied}\nVacant: ${Math.max(rooms - occupied, 0)}\nPending complaints: ${pendingComplaints}`;
 }
 
 router.post('/', async (req, res) => {
@@ -312,38 +297,32 @@ router.post('/', async (req, res) => {
     // The student quick action must answer with the assigned room first,
     // rather than only redirecting to the room screen.
     if (role === 'student' && /^(?:my )?room$/i.test(message)) {
-      return reply(res, 'ROOM', await roomText(selfId, false), ['My leave status', 'Fee status', 'Today’s menu']);
+      return reply(res, 'ROOM', await roomText(selfId, false), ['Fee status', 'Today’s menu']);
     }
     if (role === 'student' && /^(?:food order|mess menu)$/i.test(message)) {
       return reply(res, 'AVAILABLE_FOOD', await availableFoodText(), ['My food orders', 'Today’s menu', 'My mess charges']);
     }
     if (role === 'student' && /^(?:(?:apply|my) )?(?:outpass|gate ?pass)$/i.test(message)) {
-      return reply(res, 'OUTPASS_STATUS', await outpassText(selfId), ['My leaves', 'My room', 'My fees']);
-    }
-    if (role === 'student' && /^(?:apply )?leave$/i.test(message)) {
-      return reply(res, 'LEAVE_STATUS', await leaveText([selfId]), ['My outpass', 'My room', 'My fees']);
+      return reply(res, 'OUTPASS_STATUS', await outpassText(selfId), ['My exits', 'My room', 'My fees']);
     }
     if (role === 'student' && /^(?:my )?fees?$/i.test(message)) {
-      return reply(res, 'FEE_STATUS', await feeText([selfId]), ['My room', 'My leaves', 'My complaints']);
+      return reply(res, 'FEE_STATUS', await feeText([selfId]), ['My room', 'My exits', 'My complaints']);
     }
     if (role === 'student' && /^(?:raise )?complaint$/i.test(message)) {
       return reply(res, 'COMPLAINT_STATUS', await complaintsText([selfId]), ['My complaints', 'My room', 'My fees']);
     }
 
     if (role === 'warden' && /^(?:search|find|enroll) student$/i.test(message)) {
-      return reply(res, 'STUDENT_LIST', await studentListText(role, scopedHostelId), ['Leave requests', 'Pending gate passes', 'Manage complaints']);
+      return reply(res, 'STUDENT_LIST', await studentListText(role, scopedHostelId), ['Exit approvals', 'Pending gate passes', 'Manage complaints']);
     }
     if (role === 'warden' && /^(?:pending )?(?:gate ?passes|outpasses)$/i.test(message)) {
-      return reply(res, 'OUTPASS_STATUS', await staffOutpassText(scopedHostelId), ['Leave requests', 'Student list', 'Room allotment']);
-    }
-    if (role === 'warden' && /^leave requests$/i.test(message)) {
-      return reply(res, 'LEAVE_REQUESTS', await pendingLeavesText(role, scopedHostelId), ['Student list', 'Pending gate passes', 'Manage complaints']);
+      return reply(res, 'OUTPASS_STATUS', await staffOutpassText(scopedHostelId), ['Exit approvals', 'Student list', 'Room allotment']);
     }
     if (role === 'warden' && /^(?:room allotment|manage rooms)$/i.test(message)) {
-      return reply(res, 'ROOM_SUMMARY', await staffSummary(scopedHostelId), ['Student list', 'Leave requests', 'Manage complaints']);
+      return reply(res, 'ROOM_SUMMARY', await staffSummary(scopedHostelId), ['Student list', 'Exit approvals', 'Manage complaints']);
     }
     if (role === 'warden' && /^(?:manage )?complaints$/i.test(message)) {
-      return reply(res, 'COMPLAINTS', await complaintsText(null, scopedHostelId), ['Student list', 'Leave requests', 'Pending gate passes']);
+      return reply(res, 'COMPLAINTS', await complaintsText(null, scopedHostelId), ['Student list', 'Exit approvals', 'Pending gate passes']);
     }
 
     if (role === 'admin' && /^(?:admin )?dashboard$/i.test(message)) {
@@ -402,11 +381,10 @@ router.post('/', async (req, res) => {
     if (intent === 'STUDENTS' && role === 'parent') {
       if (!personalIds.length) return reply(res, intent, "I couldn't find a student linked to your parent account.");
       const student = await User.findByPk(personalIds[0], { attributes: ['userName', 'roll_number', 'hostel_id'] });
-      return reply(res, intent, `👨‍🎓 **Student Details**\nName: ${student?.userName || '—'}\nStudent ID: ${student?.roll_number || '—'}\n${await roomText(personalIds[0], false)}`, ['Room', 'Leave status', 'Fee status']);
+      return reply(res, intent, `👨‍🎓 **Student Details**\nName: ${student?.userName || '—'}\nStudent ID: ${student?.roll_number || '—'}\n${await roomText(personalIds[0], false)}`, ['Room', 'Fee status']);
     }
-    if (intent === 'ROOM' && ['student', 'parent'].includes(role)) return reply(res, intent, await roomText(personalIds[0]), ['My leave status', 'Fee status', 'Today’s menu']);
-    if (intent === 'FEES' && ['student', 'parent'].includes(role)) return reply(res, intent, await feeText(personalIds), ['My room', 'Leave status', 'My complaints']);
-    if (intent === 'LEAVE' && ['student', 'parent'].includes(role)) return reply(res, intent, await leaveText(personalIds), ['Apply for leave', 'My room', 'Fee status']);
+    if (intent === 'ROOM' && ['student', 'parent'].includes(role)) return reply(res, intent, await roomText(personalIds[0]), ['Fee status', 'Today’s menu']);
+    if (intent === 'FEES' && ['student', 'parent'].includes(role)) return reply(res, intent, await feeText(personalIds), ['My room', 'My complaints']);
     if (intent === 'COMPLAINTS' && ['student', 'parent'].includes(role)) return reply(res, intent, await complaintsText(personalIds), ['My complaints', 'Today’s menu', 'My room']);
     if (intent === 'NOTICES' && role === 'parent') {
       const notices = await HostelNotice.findAll({ where: { [Op.or]: [{ hostel_id: req.user.hostel_id }, { hostel_id: null }] }, order: [['createdAt', 'DESC']], limit: 5 });
@@ -420,7 +398,7 @@ router.post('/', async (req, res) => {
         const allotments = await RoomAllotment.findAll({ where: { room_id: room.id, is_active: true }, include: [{ model: User, as: 'AllotmentStudent', attributes: ['userName', 'roll_number'] }] });
         return reply(res, intent, `🏠 **Room ${room.room_number}**\nFloor: ${room.floor ?? '—'}\nOccupants: ${allotments.length ? allotments.map((item) => `• ${item.AllotmentStudent?.userName} (${item.AllotmentStudent?.roll_number || '—'})`).join('\n') : 'Vacant'}`);
       }
-      return reply(res, intent, await staffSummary(scopedHostelId), ['List students', 'Pending complaints', 'Pending leave requests']);
+      return reply(res, intent, await staffSummary(scopedHostelId), ['List students', 'Pending complaints', 'Exit approvals']);
     }
     if (['warden', 'admin'].includes(role) && intent === 'STUDENTS') {
       const query = message.match(/(?:stu\d+|find|search|student|summary)\s+(.+)/i)?.[1]?.trim() || message.match(/\b(STU\d+)\b/i)?.[1];
@@ -429,11 +407,7 @@ router.post('/', async (req, res) => {
       const students = await User.findAll({ where: { ...(req.user.hostel_id ? { hostel_id: req.user.hostel_id } : {}), [Op.or]: [{ roll_number: { [Op.like]: `%${query}%` } }, { userName: { [Op.like]: `%${query}%` } }] }, attributes: ['userId', 'userName', 'roll_number'], limit: 5 });
       return reply(res, intent, students.length ? `🔎 **Student Results**\n${students.map((student) => `• ${student.userName} — ${student.roll_number || `ID ${student.userId}`}`).join('\n')}` : `I couldn't find a student matching “${query}”.`);
     }
-    if (['warden', 'admin'].includes(role) && intent === 'LEAVE') {
-      const leaves = await Leave.findAll({ where: { status: 'pending' }, include: [{ model: User, as: 'Student', attributes: ['userName', 'roll_number'], where: staffScope(role, scopedHostelId), required: true }], limit: 10 });
-      return reply(res, intent, leaves.length ? `📋 **Pending Leave Requests**\n${leaves.map((leave) => `• ${leave.Student?.userName || 'Student'} — ${dateOnly(leave.from_date)} to ${dateOnly(leave.to_date)}`).join('\n')}` : '📋 There are no pending leave requests.');
-    }
-    if (['warden', 'admin'].includes(role) && intent === 'COMPLAINTS') return reply(res, intent, await complaintsText(null, scopedHostelId), ['List students', 'Pending leave requests', 'Room status']);
+    if (['warden', 'admin'].includes(role) && intent === 'COMPLAINTS') return reply(res, intent, await complaintsText(null, scopedHostelId), ['List students', 'Exit approvals', 'Room status']);
     if (['warden', 'admin'].includes(role) && intent === 'FEES') {
       const scope = staffScope(role, scopedHostelId);
       const fees = await StudentFee.findAll({ where: scope });
@@ -445,7 +419,7 @@ router.post('/', async (req, res) => {
       return reply(res, intent, absent.length ? `👥 **Absent Today**\n${absent.map((item) => `• ${item.Student?.userName || 'Student'} (${item.Student?.roll_number || '—'})`).join('\n')}` : '👥 No absent students are recorded for today.');
     }
     if (['warden', 'admin', 'mess'].includes(role) && intent === 'SUMMARY') return reply(res, intent, await staffSummary(req.user.hostel_id), ['Room occupancy', 'Pending complaints', 'Today’s menu']);
-    return reply(res, 'UNKNOWN', "I'm not sure how to help with that yet. Try asking about rooms, leave, mess, complaints, fees, or hostel statistics.", ['My room', 'Today’s menu', 'Leave status']);
+    return reply(res, 'UNKNOWN', "I'm not sure how to help with that yet. Try asking about rooms, exits, mess, complaints, fees, or hostel statistics.", ['My room', 'Today’s menu']);
   } catch (error) {
     console.error('HostelMate chat error:', error);
     return res.status(500).json({ message: "I couldn't retrieve that information right now. Please try again." });

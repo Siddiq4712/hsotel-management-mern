@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
-import { outpassAPI, studentAPI } from '../../services/api';
+import { studentAPI } from '../../services/api';
 import StudentDashboard from './StudentDashboard';
 
 vi.mock('react-chartjs-2', () => ({
@@ -11,7 +11,6 @@ vi.mock('react-chartjs-2', () => ({
 
 vi.mock('../../services/api', () => ({
   default: {},
-  outpassAPI: { getCurrentOutpass: vi.fn() },
   studentAPI: {
     getProfile: vi.fn(),
     getMonthlyMessExpensesChart: vi.fn(),
@@ -34,23 +33,25 @@ it('shows permitted services with direct routes and keeps attendance visible whe
   studentAPI.getMonthlyAttendanceChart.mockResolvedValue({ data: { data: [] } });
   studentAPI.getMyAttendance.mockImplementation(({ from_date }) =>
     Promise.resolve({ data: { data: [{ date: from_date, status: 'P' }] } }));
-  outpassAPI.getCurrentOutpass.mockResolvedValue({ data: { data: { status: 'approved' } } });
 
   render(
     <MemoryRouter initialEntries={['/dashboard']}>
       <Routes>
         <Route path="/dashboard" element={<StudentDashboard />} />
-        <Route path="/apply-leave" element={<h1>Leave Application</h1>} />
+        <Route path="/submit-complaint" element={<h1>Submit Complaint</h1>} />
       </Routes>
     </MemoryRouter>
   );
 
   expect(await screen.findByText('B-204')).toBeInTheDocument();
-  expect(await screen.findByRole('link', { name: 'Gate pass Approved' })).toHaveAttribute('href', '/outpass');
+  expect(screen.queryByRole('link', { name: 'Gate pass' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Apply for leave' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Track leave requests' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Mess reductions' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Additional food' })).toBeNull();
   expect(await screen.findByText('Mess expenses are unavailable.')).toBeInTheDocument();
   expect(await screen.findByRole('img', { name: /, Present$/ })).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('link', { name: 'Apply for leave' }));
-  expect(screen.getByRole('heading', { name: 'Leave Application' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'Complaints' }));
+  expect(screen.getByRole('heading', { name: 'Submit Complaint' })).toBeInTheDocument();
 });

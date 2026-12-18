@@ -1,6 +1,6 @@
 import sequelize from '../config/database.js';
 import { PermissionPolicy, PermissionHistory } from '../models/permissions.js';
-import { defaultPermissions, normalizeActions, validatePermissions, permissionChanges } from '../../shared/permissions.js';
+import { defaultPermissions, HOSTEL_INFORMATION, normalizeActions, validatePermissions, permissionChanges } from '../../shared/permissions.js';
 
 export async function ensurePermissionPolicy() {
   await PermissionPolicy.findOrCreate({ where: { id: 1 }, defaults: { grants: defaultPermissions(), revision: 0 } });
@@ -8,7 +8,7 @@ export async function ensurePermissionPolicy() {
 export async function readPermissionPolicy(options = {}) {
   const policy = await PermissionPolicy.findByPk(1, options);
   if (!policy) throw new Error('Permission settings are not initialized. Restart the API to initialize them.');
-  // New capabilities default to hidden for existing policies until explicitly enabled.
+  // New capabilities default to hidden on existing policies, except these read-only views of assigned hostels.
   // The Student bucket is authoritative for legacy LAPC accounts; old LAPC overrides are ignored.
   const grants = defaultPermissions();
   for (const role of Object.keys(grants)) if (role !== 'admin') {
@@ -16,6 +16,15 @@ export async function readPermissionPolicy(options = {}) {
     for (const id of Object.keys(grants[role])) {
       const supported = grants[role][id];
       const stored = policy.grants?.[role]?.[id];
+      if (stored === undefined && Object.hasOwn(HOSTEL_INFORMATION, id)) continue;
+      if (stored === undefined && ['associate_warden', 'principal'].includes(role)) {
+        const previous = { 'management-reports': 'oversight-students', 'room-occupancy': 'oversight-hostel' }[id];
+        if (previous) {
+          const inherited = policy.grants[role][previous];
+          grants[role][id] = Array.isArray(inherited) ? supported.filter(action => inherited.includes(action)) : [];
+          continue;
+        }
+      }
       // Retired actions must not survive a catalogue update or make later saves invalid.
       grants[role][id] = Array.isArray(stored) && stored.includes('view')
         ? normalizeActions(stored.map(action => id === 'my-reductions' && action === 'approve' ? 'delete' : action).filter(action => supported.includes(action))) : [];

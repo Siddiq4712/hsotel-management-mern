@@ -200,7 +200,7 @@ it('shows monthly attendance under the selected student’s profile', async () =
   expect(profile.getByText('86% (19 of 22)')).toBeInTheDocument();
   expect(profile.getByText('8', { exact: true })).toBeInTheDocument();
   expect(profile.getByText('Late gate-pass returns this month')).toBeInTheDocument();
-  expect(profile.getByText('On approved leave')).toBeInTheDocument();
+  expect(profile.queryByText('On approved leave')).toBeNull();
   expect(profile.getByText('Approved reduction days')).toBeInTheDocument();
   expect(details.getByText('Personal details')).toBeInTheDocument();
   expect(details.getByText('Present address')).toBeInTheDocument();

@@ -142,3 +142,23 @@ test('Warden can reject without movement or approve and check out atomically via
   assert.equal(currentHostelCount([row],[row]),1);
   assert.equal(writes,3);
 });
+
+test('holiday eve separates hostel checkout from approved campus departure in IST',()=>{
+  const row=sample();
+  row.trip.depart='2026-12-20T17:15';
+  const lunch=Date.parse('2026-12-20T12:50+05:30');
+  const departure=Date.parse(row.trip.depart+'+05:30');
+  for(const type of ['Working day','Vacation']){
+    row.snapshot.policy.holidays=[{date:'2026-12-21',type}];
+    assert.throws(()=>apply(row,warden,'checkout',lunch),/too early/);
+  }
+  row.snapshot.policy.holidays=[{date:'2026-12-21',type:'Holiday'}];
+  assert.throws(()=>apply(row,warden,'checkout',lunch-1),/too early/);
+  apply(row,warden,'checkout',lunch);
+  assert.equal(gateStatus(row,departure-1),'Awaiting approved campus departure');
+  for(const step of ['campusExit','campusReturn'])
+    assert.throws(()=>apply(row,officer,step,departure-1),/not active/);
+  assert.equal(gateStatus(row,departure),'Ready at college gate');
+  apply(row,officer,'campusExit',departure);
+  assert.equal(gateStatus(row,departure),'Outside campus');
+});

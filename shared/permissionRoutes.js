@@ -1,15 +1,15 @@
-import { can, normalizePermissionRole } from './permissions.js';
+import { can, HOSTEL_INFORMATION, normalizePermissionRole } from './permissions.js';
 
 // This registry is server-owned. Never use a caller-supplied screen header to authorize an API.
 // Read dependencies allow the lookups needed by another enabled screen; writes never inherit them.
 const readDependencies = {
-  students: ['attendance', 'room-allotment', 'suspensions', 'leave-approvals', 'complaint-management', 'mess-fees', 'staff-food-consumption', 'room-requests'],
+  students: ['attendance', 'room-allotment', 'suspensions', 'complaint-management', 'mess-fees', 'staff-food-consumption', 'room-requests'],
   'warden-rooms': ['room-allotment', 'room-requests'],
   inventory: ['consumption', 'purchase-orders', 'weekly-menu', 'recipes', 'menu-templates', 'inventory-reports'],
   stores: ['inventory', 'purchase-orders'],
   uoms: ['inventory', 'recipes', 'menu-templates', 'special-food-items'],
   'special-food-items': ['staff-food-consumption', 'food-orders', 'my-food'],
-  'my-profile': ['my-leaves', 'my-reductions', 'my-rooms', 'my-fees', 'my-food', 'my-outpass', 'gps-attendance'],
+  'my-profile': ['my-reductions', 'my-rooms', 'my-fees', 'my-food', 'my-outpass', 'gps-attendance'],
 };
 const request = (screen, action, dependencies = true) => ({ any: [screen, ...(action === 'view' && dependencies ? readDependencies[screen] || [] : [])].map(id => ({ screen: id, action })) });
 export function apiPermission(url, method = 'GET', role = '') {
@@ -19,6 +19,10 @@ export function apiPermission(url, method = 'GET', role = '') {
   const read = ['GET', 'HEAD'].includes(method.toUpperCase());
   let action = read ? 'view' : ({ POST: 'create', PUT: 'edit', PATCH: 'edit', DELETE: 'delete' })[method.toUpperCase()];
   if (!action) return null;
+  if (area === 'hostel-information') {
+    return read && !parts.length && Object.hasOwn(HOSTEL_INFORMATION, resource)
+      ? request(resource, 'view') : { any: [] };
+  }
   if (area === 'exit-movement') {
     if (role === 'warden') return request('outpass-approvals', resource === 'verify' ? 'approve' : 'view');
     if (role === 'security') return request('gate-scan', resource === 'verify' ? 'create' : 'view');
@@ -36,6 +40,11 @@ export function apiPermission(url, method = 'GET', role = '') {
     return request('exit-approvals', read ? 'view' : 'approve');
   }
   if (area === 'oversight') {
+    if (resource === 'reports') {
+      if (read && parts[1] !== 'download') return request('management-reports', 'view');
+      return method.toUpperCase() === 'POST' && parts[1] === 'download' ? request('management-reports', 'export') : { any: [] };
+    }
+    if (resource === 'room-occupancy') return read ? request('room-occupancy', 'view') : { any: [] };
     if (!read) return { any: [] };
     const screens = { academics: 'oversight-academics', hostel: 'oversight-hostel', mess: 'oversight-mess', students: 'oversight-students' };
     if (resource === 'scope') return { any: Object.values(screens).map(screen => ({ screen, action: 'view' })) };
@@ -58,6 +67,7 @@ export function apiPermission(url, method = 'GET', role = '') {
   if (area === 'admin') return request('screen-permissions', action); // Existing admin guard remains authoritative.
   if (area === 'menu-planning') return request('weekly-menu', resource === 'plans' ? 'generate' : resource === 'settings' && !read ? 'edit' : action);
   if (area === 'inventories') {
+    if (role === 'warden' && read && !resource) return request('weekly-menu', 'view');
     if (!read) return request('manage-inventories', action);
     if (parts.includes('reports')) {
       const format = new URLSearchParams(String(url).split('?')[1] || '').get('format');
@@ -76,6 +86,8 @@ export function apiPermission(url, method = 'GET', role = '') {
     if (resource === 'admin') return request('outpass-logs', read ? 'view' : 'edit');
     return request('my-outpass', action);
   }
+  if (resource === 'leave-requests' || (area === 'parent' && resource === 'leaves') ||
+      (area === 'tutor' && resource === 'requests' && parts[0] === 'leave')) return { any: [] };
   if (area === 'parent') {
     if (resource === 'notifications') return request('notifications', read ? 'view' : 'edit');
     return request('parent-portal', action);
@@ -86,12 +98,12 @@ export function apiPermission(url, method = 'GET', role = '') {
   }
   if (area === 'workflow-settings') {
     if (resource === 'exit-policy') return request('workflow-settings', read ? 'view' : 'edit');
-    return { any: ['dashboard', 'my-outpass', 'my-leaves', 'my-reductions', 'outpass-approvals', 'leave-approvals', 'warden-reductions', 'parent-portal', 'tutor-portal', 'workflow-settings'].map(screen => ({ screen, action: 'view' })) };
+    return { any: ['dashboard', 'my-outpass', 'my-reductions', 'outpass-approvals', 'warden-reductions', 'parent-portal', 'tutor-portal', 'workflow-settings'].map(screen => ({ screen, action: 'view' })) };
   }
   if (area === 'student') {
     if (resource === 'dashboard-stats' || resource === 'chart-data') return request('dashboard', 'view');
-    const screens = { profile: 'my-profile', roommates: 'my-rooms', 'daily-mess-charges': 'my-fees', 'mess-bills': 'my-fees',
-      'exit-requests': 'my-exit-requests', 'leave-requests': 'my-leaves', complaints: 'my-complaints', transactions: 'my-transactions', attendance: 'gps-attendance',
+    const screens = { profile: 'my-profile', roommates: 'my-rooms', 'daily-mess-charges': 'my-fees', 'mess-overview': 'my-fees', 'mess-bills': 'my-fees',
+      'exit-requests': 'my-exit-requests', complaints: 'my-complaints', transactions: 'my-transactions', attendance: 'gps-attendance',
       facilities: 'my-facilities', 'facility-usage': 'my-facilities', tokens: 'my-fees', 'special-food-items': 'my-food',
       'special-food-item-categories': 'my-food', 'food-orders': 'my-food', 'hostel-layout': 'my-rooms', rooms: 'my-rooms',
       'room-types': 'my-rooms', 'room-requests': 'my-rooms', 'day-reduction-requests': 'my-reductions', rebates: 'my-rebates' };
@@ -111,11 +123,11 @@ export function apiPermission(url, method = 'GET', role = '') {
     if (!read && ((resource === 'batches' && (parts[1] === 'transfer' || parts[1] === 'promote')) || (resource === 'students' && parts[0] === 'vacate'))) return request('students', 'edit');
     const screens = { students: 'students', 'erp-sync-status': 'students', 'erp-sync-now': 'students',
       'available-rooms': 'room-allotment', 'room-allotment': 'room-allotment', rooms: 'warden-rooms', 'room-types': 'warden-rooms',
-      attendance: 'attendance', 'leave-requests': 'leave-approvals', complaints: 'complaint-management', suspensions: 'suspensions',
+      attendance: 'attendance', complaints: 'complaint-management', suspensions: 'suspensions',
       holidays: 'holidays', 'additional-collections': 'income-entry', 'mess-bills': 'mess-fees', layout: 'warden-rooms',
       'room-requests': 'room-requests', 'day-reduction-requests': 'warden-reductions', rebates: 'rebate-approvals' };
     if (resource === 'erp-sync-now') action = 'edit';
-    if (!read && ['leave-requests', 'room-requests', 'day-reduction-requests', 'rebates'].includes(resource)) action = 'approve';
+    if (!read && ['room-requests', 'day-reduction-requests', 'rebates'].includes(resource)) action = 'approve';
     if (parts.includes('generate')) action = 'generate';
     if (parts.includes('bulk-delete')) action = 'delete';
     if (parts.includes('bulk-preview')) action = 'create';

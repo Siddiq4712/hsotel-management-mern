@@ -98,7 +98,6 @@ export default function StudentApplicationDetails({ kind, row, student }) {
           {note && <div>{note}</div>}
         </>,
       }))} />
-      {kind === 'leave' && <p>Leave approval does not automatically reduce mess charges. Submit a documented reduction request if eligible.</p>}
     </div>
   );
 }

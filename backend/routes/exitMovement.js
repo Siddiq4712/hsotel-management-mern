@@ -1,3 +1,5 @@
+import { campusSummary } from '../services/campusPresence.js';
+import {gateClock} from '../../shared/exitGateSchedule.js';
 import express from 'express';
 import { auth } from '../middleware/auth.js';
 import { Enrollment, Hostel, HostelRoom, HostelWorkflowSettings, RoomAllotment, User, sequelize } from '../models/index.js';
@@ -84,28 +86,70 @@ function checkoutBlocker(row, reviewCheckout) {
   return checkoutWindowError(row);
 }
 
+async function generalGates(scope){
+  const ids=[...scope.hostels].filter(([,value])=>['Both','College Gate Security'].includes(value)).map(([id])=>id);
+  if(!ids.length)return [];
+  const settings=await HostelWorkflowSettings.findAll({where:{hostel_id:ids}});
+  return settings.flatMap(s=>{
+    const entry=s.configuration.hostel_exit?.hostel;
+    const p=entry?.lastGatePolicy||entry?.policy;
+    return p?.schemaVersion===2?[{hostelId:s.hostel_id,revision:s.revision,lookupRequired:true,...gateClock(p,Date.now())}]:[];
+  });
+}
+router.get('/gate-status',handle(async(req,res,scope)=>{
+  const gates=await generalGates(scope);
+  const hostels=gates.length?await Hostel.findAll({where:{id:gates.map(g=>g.hostelId)},attributes:['id','name']}):[];
+  res.json({data:gates.map(g=>({...g,name:hostels.find(h=>h.id===g.hostelId)?.name})),serverTime:Date.now()});
+}));
+async function attachClock(row,scope,lookup,transaction){
+  if(!row)return;
+  if((scope.role==='security'&&transaction)||(row.snapshot?.liveGate&&lookup.kind!=='hostel')){
+    const settings=await HostelWorkflowSettings.findByPk(row.hostel_id,{transaction,lock:transaction?.LOCK.UPDATE});
+    const entry=settings?.configuration?.hostel_exit?.hostel;
+    if(scope.role==='security'){
+      const assignment=entry?.policy?.officers?.[scope.id];
+      if(!assignment||assignment==='Unassigned')fail('Assignment changed.',403);
+      scope.hostels.set(row.hostel_id,assignment);
+    }
+    if(row.snapshot?.liveGate&&lookup.kind!=='hostel'){
+      const p=entry?.lastGatePolicy||entry?.policy;
+      if(p?.schemaVersion!==2)fail('Gate verification unavailable.',503);
+      row.clock=gateClock(p,Date.now());
+      row.gateRevision=settings.revision;
+    }
+  }
+  if(row.snapshot?.resolved&&lookup.kind!=='hostel'){
+    row.clock??=gateClock(row.snapshot.policy,Date.now());
+    row.gateRevision??=row.version;
+    const {exit,entry}=row.clock;
+    row.gateDecision=JSON.stringify([row.gateRevision,exit,entry]);
+  }
+}
 router.get('/',handle(async (req,res,scope)=>{
   const ids=[...scope.hostels.keys()];
   const [hostels,rows]=await Promise.all([
     Hostel.findAll({where:{id:ids},attributes:['id','name']}),
     ExitRequest.findAll({where:{hostel_id:ids,status:checkoutReviewStates},order:[['id','DESC']]}),
   ]);
-  const people=await User.findAll({where:{userId:[...new Set(rows.map(row=>row.student_id))]},attributes:['userId','userName','roll_number']});
+  const people=await User.findAll({where:{userId:[...new Set(rows.filter(row=>scope.role==='warden'||!row.snapshot?.resolved).map(row=>row.student_id))]},attributes:['userId','userName','roll_number']});
   const identities=new Map(people.map(user=>[user.userId,{student:user.userName,roll:user.roll_number}]));
+  const gates=await generalGates(scope);
   const data=rows.flatMap(row=>{
+    if(row.snapshot?.liveGate)row.clock=gates.find(g=>g.hostelId===row.hostel_id);
     const keys=allowed(row,actorFor(scope,row));
-    return keys.length?[{...summary(row,keys.some(key=>checkpointKind(key)==='gate')?'gate':'hostel'),...identities.get(row.student_id)}]:[];
+    return keys.length?[{...(scope.role==='warden'?{campus:campusSummary(row)}:{}),...summary(row,keys.some(key=>checkpointKind(key)==='gate')?'gate':'hostel'),...(scope.role==='warden'||!row.snapshot?.resolved?identities.get(row.student_id):{})}]:[];
   });
   const residents=scope.role==='warden' ? await Enrollment.findAll({
     where:{hostel_id:ids,status:'active'},attributes:['hostel_id','student_id'],raw:true,
   }) : [];
-  res.json({data,hostels,role:scope.role,hostelSecurity:[...scope.hostels.values()].some(value=>['Both','Hostel Security'].includes(value)),
+  res.json({gates,data,hostels,role:scope.role,hostelSecurity:[...scope.hostels.values()].some(value=>['Both','Hostel Security'].includes(value)),
     currentCount:scope.role==='warden'?currentHostelCount(residents,rows):undefined});
 }));
 
 router.post('/lookup',handle(async (req,res,scope)=>{
   const lookup=requestId(req.body?.code);
   const row=await ExitRequest.findOne({where:{id:lookup.id,hostel_id:[...scope.hostels.keys()]}});
+  await attachClock(row,scope,lookup);
   const actor=checkLookup(row,lookup,scope);
   const policy=checkpointPolicy(row);
   const history=movementHistory(row);
@@ -119,6 +163,7 @@ router.post('/lookup',handle(async (req,res,scope)=>{
     if (history.some(event=>event.checkpoint===key)) return false;
     if (key==='checkout') return !blocker&&(row.status==='Ready for checkout'||reviewCheckout);
     if (key==='checkin') return lookup.method==='Manual lookup'&&['Currently outside','Overdue'].includes(row.status);
+    if (gateStatus(row)==='Awaiting approved campus departure') return false;
     return lookup.kind==='gate'&&row.status!=='Rejected'&&
       (key!=='campusExit'||gateStatus(row)==='Ready at college gate');
   });
@@ -129,7 +174,7 @@ router.post('/lookup',handle(async (req,res,scope)=>{
   ]);
   res.json({data:{...summary(row,kind),student:student?.userName,photo:student?.profile_picture,roll:student?.roll_number,trip:row.trip,
     room:room?.HostelRoom?.room_number,dept:row.snapshot?.student?.dept,
-    method:lookup.method,requiresQr,history,next,reviewCheckout,blocker,revision:row.history?.length||0,
+    campus:scope.role==='warden'?campusSummary(row):undefined,clock:row.clock,gateDecision:row.gateDecision,method:lookup.method,requiresQr,history,next,reviewCheckout,blocker,revision:row.history?.length||0,
     items:actor.role==='warden'?row.items.filter(item=>item.name==='Checkout'||
       ['View','Notify','Approve'].includes(access(row.snapshot,item.name,'Warden')))
       .map(({name,status,current})=>({name,status,current})):[],
@@ -147,6 +192,10 @@ router.post('/verify',handle(async (req,res,scope)=>{
     const student=await User.findByPk(candidate.student_id,{transaction,lock:transaction.LOCK.UPDATE,attributes:['userId','userName','roll_number','profile_picture']});
     identity={student:student?.userName,roll:student?.roll_number,photo:student?.profile_picture};
     const row=await ExitRequest.findOne({where,transaction,lock:transaction.LOCK.UPDATE});
+    await attachClock(row,scope,lookup,transaction);
+    if(row?.gateDecision&&lookup.kind==='gate'&&verifyTripCode(row,lookup.code,'gate')&&checkpointKind(req.body.checkpoint)==='gate'&&
+      req.body.gateDecision!==row.gateDecision&&!movementHistory(row).some(event=>event.checkpoint===req.body.checkpoint))
+      fail('Gate requirements changed. Review the updated requirement and confirm again.',409);
     const actor=checkLookup(row,lookup,scope);
     const {checkpoint,decision,note,revision}=req.body;
     if(!Object.hasOwn(checkpoints,checkpoint))fail('Unknown checkpoint.',400);
@@ -165,7 +214,7 @@ router.post('/verify',handle(async (req,res,scope)=>{
       await row.update(changes,{transaction});
       await indexRequest(row,transaction);
       await queueTripAlert(row,{setting:'Declined',category:'decision',eventKey:'decision:'+row.history.length,
-        subject:'Checkout declined · EX-'+row.id,body:'Open Exit Requests to review the reason.'},transaction);
+        subject:'Checkout declined · '+row.id,body:'Open Exit Requests to review the reason.'},transaction);
       return {rejected:true,duplicate:false};
     }
     if(checkpoint==='checkout'&&row.status!=='Ready for checkout'&&!movement.some(event=>event.checkpoint==='checkout')){
@@ -173,7 +222,7 @@ router.post('/verify',handle(async (req,res,scope)=>{
       changes=checkoutDecision(row,decisionActor(actor),'Approved','',revision);
       if(changes.status!=='Ready for checkout')fail('Complete the remaining approvals before checkout.',409);
     }
-    const result=recordMovement({...row.get({plain:true}),...changes},actor,{checkpoint,method:lookup.method,kind:lookup.kind});
+    const result=recordMovement({...row.get({plain:true}),clock:row.clock,gateRevision:row.gateRevision,...changes},actor,{checkpoint,method:lookup.method,kind:lookup.kind},row.clock?.serverTime??Date.now());
     if (result.duplicate) return result;
     if (result.event.checkpoint==='checkout') {
       const outside=await ExitRequest.findOne({
@@ -181,10 +230,11 @@ router.post('/verify',handle(async (req,res,scope)=>{
       });
       if(outside)fail('This student already has a verified checkout.',409);
     }
+    if(['campusExit','checkin'].includes(checkpoint))changes.campusPresence=null;
     await row.update({...changes,status:result.status,history:result.history},{transaction});
     await indexRequest(row,transaction);
     await queueTripAlert(row,{setting:result.event.action,category:result.event.checkpoint==='checkout'||result.event.checkpoint==='campusExit'?'checkout':'checkin',
-      eventKey:'movement:'+result.event.checkpoint,subject:result.event.action+' verified · EX-'+row.id,
+      eventKey:'movement:'+result.event.checkpoint,subject:result.event.action+' verified · '+row.id,
       body:'Open Exit Requests to see the recorded time and verifier.'},transaction);
     return {event:result.event,duplicate:false};
   });

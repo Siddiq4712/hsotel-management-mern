@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import ExitEditor from './ExitEditor';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Button, Modal, Select, Skeleton, Tabs } from 'antd';
 import { Building2 } from 'lucide-react';
 import { workflowAPI } from '../../services/api';
@@ -14,6 +15,8 @@ function PolicyEditor({ selection, onDirty }) {
   const [loaded, setLoaded] = useState(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const dirtyRef=useRef(false);
+  const trackDirty=useCallback(value=>{dirtyRef.current=value;onDirty(value);},[onDirty]);
   const { id, scope } = selection;
 
   useEffect(() => {
@@ -31,6 +34,10 @@ function PolicyEditor({ selection, onDirty }) {
   if (error) return <WorkflowNotice type="error" title={error}
     action={<Button onClick={() => { setError('');setAttempt(value => value + 1); }}>Retry</Button>}/>;
   if (!loaded) return <Skeleton active/>;
+  if(loaded.targets)return <ExitEditor key={JSON.stringify(loaded.revisions)} data={loaded} onDirty={trackDirty} reload={async()=>{
+    const next=(await workflowAPI.getExitPolicy(id,scope)).data.data;
+    if(!dirtyRef.current)setLoaded(next);
+  }}/>;
   const config = loaded.entry?.policy || { ...defaults(), officers: {} };
   const draft = { ...config, weekly: weeklyRows(config) };
   const versions = loaded.versions.map(({ policy, ...version }) => ({ ...version, config: policy }));
@@ -113,6 +120,6 @@ export default function LiveWorkflowSettings({ admin = false }) {
   if (!admin) return <ExitPolicySettings />;
   return <Tabs items={[
     { key: 'exit', label: 'Hostel Exit Workflow', children: <ExitPolicySettings/> },
-    { key: 'legacy', label: 'Gate Pass, Leave and Reduction Settings', children: <LegacySettings/> },
+    { key: 'legacy', label: 'Gate Pass and Reduction Settings', children: <LegacySettings/> },
   ]}/>;
 }

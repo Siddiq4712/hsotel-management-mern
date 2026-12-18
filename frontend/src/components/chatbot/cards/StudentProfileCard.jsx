@@ -6,7 +6,6 @@ const STATUS_CONFIG = {
   inside:   { emoji: '🟢', label: 'Inside Hostel' },
   outside:  { emoji: '🔵', label: 'Outside Hostel' },
   suspended:{ emoji: '🔴', label: 'Suspended' },
-  leave:    { emoji: '🟡', label: 'On Leave' },
 };
 
 const getStatusConfig = (status) => {
@@ -14,7 +13,6 @@ const getStatusConfig = (status) => {
   const s = String(status).toLowerCase();
   if (s.includes('outside') || s === 'out') return STATUS_CONFIG.outside;
   if (s.includes('suspend')) return STATUS_CONFIG.suspended;
-  if (s.includes('leave')) return STATUS_CONFIG.leave;
   return STATUS_CONFIG.inside;
 };
 
@@ -88,7 +86,6 @@ const StudentProfileCard = ({ student, onFollowUp, embedded }) => {
       <InfoField label="Pending Complaints" value={student.pending_complaints} />
       <InfoField label="Pending Gate Pass" value={student.pending_gatepass} />
       <InfoField label="Pending Fees" value={student.pending_fees ? `₹${student.pending_fees}` : null} />
-      <InfoField label="Current Leave" value={student.current_leave} />
       <InfoField label="Current Outpass" value={student.current_outpass} />
 
       <hr className="border-slate-100 my-4" />

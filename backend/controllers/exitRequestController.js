@@ -1,25 +1,30 @@
+import { activeCampus, campusSummary, nextPresence } from '../services/campusPresence.js';
+import { queueCampusAlert } from '../services/exitNotices.js';
+import {enabledFor} from '../services/exitRollout.js';
+import {gateClock} from '../../shared/exitGateSchedule.js';
 import multer from 'multer';
 import { Op } from 'sequelize';
-import { Enrollment, Leave, Outpass, User, sequelize } from '../models/index.js';
+import { Enrollment, Outpass, User, sequelize } from '../models/index.js';
 import { queueApproverAlerts, queueTripAlert } from '../services/exitNotices.js';
 import { lastHostelEvent, movementStatus, studentMovementCodes } from '../services/exitMovement.js';
 import { prepare, state, advance, indexRequest } from '../services/exitApprovals.js';
 import { ExitRequest, ExitDocument, ExitArchive } from '../models/exitRequest.js';
 import { getHostelWorkflowSettings } from '../services/workflowSettingsService.js';
-import { evaluateExit, purposes, items } from '../../shared/exitEvaluation.js';
+import { collegeGuide, approvalGuide } from '../../shared/exitGuidance.js';
+import { evaluateExit, purposes, requestItems as items } from '../../shared/exitEvaluation.js';
 
-const upload=multer({storage:multer.memoryStorage(), limits:{files:4,fileSize:5*1024*1024,fields:3,fieldSize:16384}})
+const upload=multer({storage:multer.memoryStorage(), limits:{files:3,fileSize:5*1024*1024,fields:3,fieldSize:16384}})
   .fields(items.map(name=>({name,maxCount:1})));
 export function uploadExitFiles(req,res,next) {
   upload(req,res,error=>error?res.status(400).json({message:'Upload one file per item, up to 5 MB each.'}):next());
 }
 const validFile=file=>file && ['255044462d','89504e470d0a1a0a','ffd8ff'].some(prefix=>file.buffer.subarray(0,8).toString('hex').startsWith(prefix));
 function fail(message,status=400){throw Object.assign(new Error(message),{status});}
-function cleanTrip(raw,draft=false){
+function cleanTrip(raw,draft=false,guide=false){
   const trip={};
-  for(const key of ['depart','returnAt','destination','reason','contact','purpose']){
+  for(const key of guide?['depart','returnAt','purpose']:['depart','returnAt','destination','reason','contact','purpose']){
     const value=raw?.[key];
-    if(typeof value!=='string'||value.length>(key==='reason'?1000:200)||(!draft&&!value.trim())) fail('Check the '+key+' field.');
+    if(typeof value!=='string'||value.length>(key==='reason'?1000:200)||(!draft&&!(guide&&key==='purpose')&&!value.trim())) fail('Check the '+key+' field.');
     trip[key]=value.trim();
   }
   if(draft)return trip;
@@ -27,6 +32,7 @@ function cleanTrip(raw,draft=false){
     if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value)|| !Number.isFinite(Date.parse(value+'Z')) ||
       new Date(value+'Z').toISOString().slice(0,16)!==value)fail('Enter valid travel dates and times.');
   }
+  if(guide)return trip;
   if(!/^\+?[0-9 ()-]{7,20}$/.test(trip.contact)||trip.contact.replace(/\D/g,'').length<7)fail('Enter a valid contact number.');
   return trip;
 }
@@ -41,9 +47,10 @@ async function context(user,transaction){
   const college=enrollment?.college;
   const policy=policies?.hostel?.policy;
   const pilot=process.env.HOSTEL_EXIT_PILOT_HOSTELS;
-  const enabled=pilot===undefined||pilot.split(',').some(id=>id.trim()===String(owner.hostel_id));
+  const enabled=(pilot===undefined||pilot.split(',').some(id=>id.trim()===String(owner.hostel_id)))&&
+    (policy?.schemaVersion!==2||enabledFor('INTAKE',owner.hostel_id));
   const activeEnrollment=enrollment?.status==='active';
-  return {owner, college, policy, version:settings.revision,studentName:student.userName,
+  return {gatePolicy:policies?.hostel?.lastGatePolicy||policy,owner, college, policy, version:settings.revision,studentName:student.userName,
     ready:Boolean(activeEnrollment&&policy&&enabled),
     message:!activeEnrollment?'An active enrolment is required.':
       !enabled?'New unified exit requests are paused for this hostel. Existing requests can still be reviewed.':undefined,
@@ -62,14 +69,14 @@ async function evaluate(ctx,trip,transaction){
   const used=active.filter(row=>row.trip.depart.startsWith(month)).length;
   const range={student_id,from_date:{[Op.lt]:end},to_date:{[Op.gt]:start}};
   const overlap=active.some(row=>!['Completed','Checkout expired'].includes(movementStatus(row))&&row.trip.depart<trip.returnAt&&row.trip.returnAt>trip.depart) ||
-    Boolean(await Outpass.count({where:{...range,status:['pending','approved','outside']},transaction})) ||
-    Boolean(await Leave.count({where:{...range,status:['pending','pending_parent','pending_tutor','pending_warden','approved']},transaction}));
+    Boolean(await Outpass.count({where:{...range,status:['pending','approved','outside']},transaction}));
   const result=evaluateExit(ctx.policy,{...trip,used,overlap},ctx.student);
   if(result.error)fail(result.error);
   return {...result,version:ctx.version};
 }
 const handle=action=>async(req,res)=>{
   try {
+    res.set?.('Cache-Control','no-store');
     const data=await action(req);
     res.json({success:true,data});
   }catch(error){
@@ -82,15 +89,62 @@ export const listExits=handle(async req=>{
   const rows=await ExitRequest.findAll({where:ctx.owner,order:[['id','DESC']]});
   const latest = rows.map(lastHostelEvent).filter(Boolean).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0];
   const requests = rows.filter(row=>row.status!=='Draft').map(row=>{
-    const { snapshot, ...data } = row.toJSON();
+    const { snapshot, campusPresence, ...data } = row.toJSON();
     const status = movementStatus(row);
-    return {...data,status,...studentMovementCodes(row,status)};
+    let gate;
+    if(snapshot?.resolved&&['Ready for checkout','Currently outside','Overdue'].includes(status)){
+      try {gate=gateClock(snapshot.liveGate?ctx.gatePolicy:snapshot.policy,Date.now());}
+      catch {gate={exit:{mode:'Unavailable'},entry:{mode:'Unavailable'}};}
+    }
+    return {...data,gate,status,campus:campusSummary(row),interval:activeCampus(row)?.interval,...studentMovementCodes(row,status)};
   });
-  return {ready:ctx.ready,message:ctx.message,scope:ctx.scope,purposes:ctx.purposes,studentName:ctx.studentName,
+  return {collegeGuide:ctx.ready?collegeGuide(ctx.policy):undefined,serverTime:Date.now(),version:ctx.version,ready:ctx.ready,message:ctx.message,scope:ctx.scope,purposes:ctx.purposes,studentName:ctx.studentName,
     presence:latest ? (latest.checkpoint==='checkout'?'Outside hostel':'Inside hostel') : 'Unverified',
     draft:rows.find(row=>row.status==='Draft')?.trip, requests};
 });
-export const previewExit=handle(async req=>evaluate(await context(req.user),cleanTrip(req.body)));
+export const verifyCampus=handle(async req=>sequelize.transaction(async transaction=>{
+  if(!/^[1-9]\d*$/.test(req.params.id))fail('Invalid request.',400);
+  const row=await ExitRequest.findOne({where:{id:req.params.id,student_id:req.user.userId,hostel_id:req.user.hostel_id},
+    transaction,lock:transaction.LOCK.UPDATE});
+  if(!row)fail('Request unavailable.',404);
+  const c=activeCampus(row);
+  if(!c)fail('Monitoring ended.',409);
+  const fix=req.body||{};
+  const prior=row.campusPresence;
+  if(fix.probe===true){
+    if(!prior?.session||prior.session!==fix.session)fail('Monitoring ended.',409);
+    return {campus:campusSummary(row)};
+  }
+  const presence=nextPresence(row,fix);
+  const changed=prior?.state!==presence.state;
+  const changes={campusPresence:presence};
+  if(changed){
+    const action={inside:'Inside campus verified by GPS',outside:'Campus exit detected by GPS',boundary:'Possible campus exit detected',off:'Location turned off'}[presence.state];
+    changes.history=[...(row.history||[]),{action,at:new Date(presence.at).toISOString(),actorRole:'Student',
+      actorId:row.student_id,item:'Checkout',campus:true}];
+  }
+  await row.update(changes,{transaction});
+  if(changed){
+    await indexRequest(row,transaction);
+    if(presence.state==='outside'||presence.state==='off')await queueCampusAlert(row,presence,transaction);
+  }
+  return {campus:campusSummary(row),session:presence.session,
+    region:{latitude:c.latitude,longitude:c.longitude,radius:c.radius},interval:c.interval};
+}));
+
+export const previewExit=handle(async req=>{
+  const ctx=await context(req.user);
+  if(!ctx.ready)fail(ctx.message||'A published workflow is required.',409);
+  if(req.body?.guide===true){
+    const trip=cleanTrip(req.body,false,true);
+    if(trip.purpose&&!ctx.purposes.includes(trip.purpose))fail('Choose a listed purpose.');
+    return approvalGuide(ctx.policy,trip,ctx.student);
+  }
+  const trip=cleanTrip(req.body);
+  const result=await evaluate(ctx,trip);
+  const {resolved,...preview}=result;
+  return {...preview,guide:approvalGuide(ctx.policy,trip,ctx.student,result),serverTime:Date.now(),...(resolved&&{gateApproval:resolved.follow?'Follow checkout':'Separate'})};
+});
 export const saveExitDraft=handle(req=>sequelize.transaction(async transaction=>{
   const ctx=await context(req.user,transaction);
   const where={...ctx.owner,status:'Draft'};
@@ -110,7 +164,7 @@ export const submitExit=handle(req=>sequelize.transaction(async transaction=>{
   if(result.blocked)fail(result.blocked,409);
   const selected=result.items.filter(item=>['Required','Automatic'].includes(item.status)||
     (item.status==='Optional'&&Array.isArray(payload.optional)&&payload.optional.includes(item.name)));
-  const snapshot={policy:ctx.policy,ruleId:result.ruleId,student:ctx.student};
+  const snapshot={tutorDate:result.tutorDate,tutorRequired:!!result.tutorDate,...(result.resolved&&{resolved:result.resolved,liveGate:enabledFor('LIVE_GATE',ctx.owner.hostel_id)}),policy:ctx.policy,ruleId:result.ruleId,student:ctx.student};
   const entries=prepare(snapshot,selected.map(item=>({...item,requirement:item.status,status:'Pending'})));
   const request=await ExitRequest.create({...ctx.owner,college:ctx.college,status:state(entries),trip,version:ctx.version,
     history:[],allowExtension:ctx.policy.extension,snapshot,items:entries},{transaction});
@@ -123,7 +177,7 @@ export const submitExit=handle(req=>sequelize.transaction(async transaction=>{
     await ExitDocument.create({request_id:request.id,item:item.name,name:file.originalname.slice(0,255),content:file.buffer},{transaction});
   }
   await queueTripAlert(request,{category:'decision',setting:'Submitted',eventKey:'submitted',
-    subject:'Request submitted · EX-'+request.id,body:'Your hostel exit request is in the review queue.'},transaction);
+    subject:'Request submitted · '+request.id,body:'Your hostel exit request is in the review queue.'},transaction);
   await queueApproverAlerts(request,[],transaction);
   await ExitRequest.destroy({where:{...ctx.owner,status:'Draft'},transaction});
   return {id:request.id};

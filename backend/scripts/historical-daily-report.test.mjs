@@ -182,7 +182,7 @@ test('staff workspace and selected inventory enforce the prior scope rules', asy
   const staffWorkspace = { role: 'mess', hostel: hostels[1], inventory: { id: 10 } };
   for (const [req, status, message] of [
     [{ ...request('10'), staffWorkspace: { ...staffWorkspace, role: 'warden' } }, 403, /matching staff workspace/],
-    [{ ...request('10', { hostel_id: '1' }), staffWorkspace }, 403, /belongs to another hostel/],
+    [{ ...request('10', { hostel_id: '1' }), staffWorkspace }, 403, /belongs to another inventory/],
     [{ ...request('20'), staffWorkspace }, 403, /inventory belongs to another workspace/],
     [{ ...request('10'), staffWorkspace: { ...staffWorkspace, inventory: null } }, 409, /Assign an inventory/],
     [request('10', { hostel_id: '3' }), 400, /selected hostel does not use this inventory/]

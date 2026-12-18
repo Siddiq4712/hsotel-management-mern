@@ -39,7 +39,7 @@ test('review advances in queue order and preserves the filter in the full page l
   fireEvent.click(await screen.findByRole('button', { name: 'Approve & next' }, { timeout: 10000 }));
   await waitFor(() => expect(outpassAPI.getWardenOutpass).toHaveBeenCalledWith('2', expect.anything()), { timeout: 5000 });
   expect(outpassAPI.approveOutpass).toHaveBeenCalledWith('1', { remarks: '', version: rows[0].updatedAt });
-  expect(await within(screen.getByRole('dialog')).findByText('Second resident')).toBeVisible();
+  expect(await within(await screen.findByRole('dialog', {}, {timeout:5000})).findByText('Second resident', {}, {timeout:5000})).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open full page' })).toHaveAttribute('href', '/outpass-approval/2?q=resident');
 }, 30000);
 

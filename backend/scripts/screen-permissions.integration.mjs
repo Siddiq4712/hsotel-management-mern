@@ -19,7 +19,7 @@ try {
   assert.equal(original.grants.warden.attendance.includes('retired-action'), false);
   assert.deepEqual(original.grants.student['my-reductions'], ['view', 'delete']);
   assert.equal(Object.hasOwn(original.grants, 'lapc'), false);
-  assert.deepEqual(original.grants.student['my-leaves'], []);
+  assert.equal(Object.hasOwn(original.grants.student, 'my-leaves'), false);
   const grants = structuredClone(original.grants); grants.warden.attendance = ['view'];
   const input = { revision: original.revision, grants, reason: 'Isolated integration check' };
   const actor = { userId: 1, userName: 'Permission integration test' };

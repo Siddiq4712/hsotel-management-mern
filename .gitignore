@@ -1,15 +1,15 @@
 .env
+.env.*
+!.env.example
 config.json
+node_modules/
 *.md
 /docs/
 /backend/backups/batch-*-allocation-*.json
 /backend/private/
 /mobile-app/.reduction-build-check/
 /mobile-app/.expo-performance-check/
-.expo
 .expo/
-mobile-app/.expo
-mobile-app/.expo/
 
 # Credentials, archives, build logs and build output
 /secrets/

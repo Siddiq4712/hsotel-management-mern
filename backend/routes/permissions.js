@@ -1,3 +1,4 @@
+import { tutorMailEnabled } from '../services/exitMailConfig.js';
 import express from 'express';
 import { auth, authorize } from '../middleware/auth.js';
 import { User, Role } from '../models/index.js';
@@ -13,7 +14,7 @@ const endpoint = fn => async (req, res) => {
 };
 router.get('/mine', endpoint(async req => {
   const policy = await readPermissionPolicy();
-  return { revision: policy.revision, grants: { [req.user.role]: policy.grants[req.user.role] || {} }, role: req.user.role };
+  return { tutorEmail: tutorMailEnabled(), revision: policy.revision, grants: { [req.user.role]: policy.grants[req.user.role] || {} }, role: req.user.role };
 }));
 router.use(authorize(['admin']));
 router.get('/', endpoint(async () => {

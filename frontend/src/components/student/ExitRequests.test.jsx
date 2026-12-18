@@ -45,24 +45,28 @@ test('prototype evaluates a trip, submits one request and cancels it', async () 
       'Purpose':'Home visit','Destination':'Salem','Reason':'Visit family','Contact number':'9876543210'})){
       fireEvent.change(screen.getByLabelText(new RegExp('^'+label)),{target:{value}});
     }
+    expect(await screen.findByText('Tutor for checkout · Required',{},{timeout:5000})).toBeVisible();
+    expect(screen.getByText('Tutor → Warden')).toBeVisible();
+    expect(screen.getByText(/Only if you include this item/)).toBeVisible();
     await click('Continue');
     await screen.findByText('Checkout');
     const include=screen.getByRole('checkbox',{name:'Include Mess reduction'});
-    expect(screen.getByText(/of 4 included/)).toBeVisible();
+    expect(screen.getByText(/of 3 included/)).toBeVisible();
     fireEvent.click(include);
     expect(include).toBeChecked();
     await click('Continue');
     await screen.findByText(/Estimated absence/);
     const included=screen.getByRole('region',{name:/Included applications/});
     expect(included).toHaveTextContent('Checkout');
-    expect(included).toHaveTextContent('Approval by Warden');
+    expect(included).toHaveTextContent('Approval by Tutor → Warden');
+    expect(included).not.toHaveTextContent('Leave letter');
     expect(included).toHaveTextContent('Mess reduction');
     for (const value of ['Salem','9876543210','Home visit','Visit family']) {
       expect(screen.getByText(value,{selector:'dd'})).toBeVisible();
     }
     await click('Submit request');
     const record=(await screen.findByText('Salem',{selector:'summary strong'})).closest('summary');
-    expect(record).toHaveTextContent('EX-1 · Home visit');
+    expect(record).toHaveTextContent('1 · Home visit');
     expect(record).toHaveTextContent('Departure');
     expect(record).toHaveTextContent('Expected return');
     expect(record).toHaveTextContent('Pending');

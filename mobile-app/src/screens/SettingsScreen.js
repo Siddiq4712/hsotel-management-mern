@@ -14,6 +14,7 @@ import Input from '../components/common/Input';
 import colors from '../theme/colors';
 import { TEXT_SIZES, typography, textSizeOption } from '../theme/typography';
 import { useTextSize } from '../theme/TextSizeContext';
+import { HostelInformationLinks } from './HostelInformationScreen';
 
 export default function SettingsScreen() {
   const confirmSignOut = useConfirmSignOut();
@@ -24,6 +25,7 @@ export default function SettingsScreen() {
     <ReferenceHeader title="Settings" back notifications={false} settings={false} />
     <ScrollView contentContainerStyle={ui.content}>
       {user&&<Button variant="secondary" onPress={()=>navigation.navigate('ExitServices')}>Hostel exit services</Button>}
+      {user && <HostelInformationLinks />}
       <PageIntro title="Text size" description="Choose a comfortable reading size for the app." />
       <Card style={styles.options}>
         <View accessibilityRole="radiogroup" accessibilityLabel="Text size">

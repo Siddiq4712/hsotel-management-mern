@@ -1,3 +1,6 @@
+import { returnReminder } from './campusPresence.js';
+import { access } from './exitApprovals.js';
+import { tutorMailEnabled } from './exitMailConfig.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
 import { InAppNotification, ParentStudent, Role, User } from '../models/index.js';
@@ -25,6 +28,13 @@ export function deliveryTime(scheduledAt, frequency) {
   return new Date(start<=nextMonday ? nextMonday : nextMonday+7*day);
 }
 
+// Honour explicit channel preferences, including opt-outs.
+function channels(preferences,notice){
+  if(!preferences&&/^exit:\d+:(return|campus):/.test(notice.event_key))
+    return {...defaultNoticePreferences[notice.category],push:'immediate'};
+  return (preferences||defaultNoticePreferences)[notice.category];
+}
+
 export async function queueExitNotice(data, userIds, transaction) {
   const ids=[...new Set(userIds)].filter(Number.isSafeInteger);
   if (!ids.length) return null;
@@ -33,7 +43,7 @@ export async function queueExitNotice(data, userIds, transaction) {
   const byId=new Map(preferences.map(row=>[row.user_id,row.preferences]));
   const deliveries=[];
   for(const userId of ids){
-    const group=(byId.get(userId)||defaultNoticePreferences)[data.category];
+    const group=channels(byId.get(userId),data);
     for(const channel of noticeChannels){
       if(group[channel]==='off')continue;
       deliveries.push({notice_id:notice.id,user_id:userId,channel,due_at:deliveryTime(data.scheduled_at,group[channel])});
@@ -44,12 +54,12 @@ export async function queueExitNotice(data, userIds, transaction) {
   return notice;
 }
 
-export async function queueTripAlert(row, { category, setting, subject, body, userIds, eventKey }, transaction) {
+export async function queueTripAlert(row, { category, setting, subject, body, userIds, eventKey, expires }, transaction) {
   if (!row.snapshot?.policy?.events?.includes(setting)) return;
   const key='exit:'+row.id+':'+eventKey;
   if(await ExitNotice.findOne({where:{event_key:key},attributes:['id'],transaction}))return;
   return queueExitNotice({
-    request_id:row.id,event_key:key,category,subject,body,priority:'normal',scheduled_at:new Date(),
+    request_id:row.id,event_key:key,expires_at:expires,category,subject,body,priority:'normal',scheduled_at:new Date(),
   },userIds || [row.student_id],transaction);
 }
 
@@ -61,6 +71,7 @@ export async function queueApproverAlerts(row, previous, transaction) {
     const former=previous.find(entry=>entry.name===item.name && entry.status==='Pending');
     return (item.current||[]).filter(role=>!former?.current?.includes(role));
   }));
+  if(tutorMailEnabled()&&!reopened.some(item=>item.name!=='Checkout'&&item.current?.includes('Tutor'))) newRoles.delete('Tutor');
   if(!newRoles.size)return;
   const roleRows=await Role.findAll({attributes:['roleId','roleName'],transaction});
   const scope=await User.findAll({
@@ -90,18 +101,47 @@ export async function queueApproverAlerts(row, previous, transaction) {
     }
   }).map(user=>user.userId);
   await queueTripAlert(row,{category:'approval',setting:'Approval required',
-    subject:'Approval needed · EX-'+row.id,body:'Review the assigned applications in Exit Approvals.',
+    subject:'Approval needed · '+row.id,body:'Review the assigned applications in Exit Approvals.',
     userIds:recipients,eventKey:'approval:'+row.history?.length},transaction);
+}
+
+export async function queueCampusAlert(row,presence,transaction){
+  const off=presence.state==='off';
+  let recipients=[row.student_id];
+  if(!off){
+    const roles=await Role.findAll({attributes:['roleId','roleName'],transaction});
+    const assigned=new Map(roles.map(r=>[r.roleId,normalizeRole(r.roleName)]).filter(([,role])=>
+      ['warden','associate_warden','principal'].includes(role)&&
+      ['Approve','View','Notify'].includes(access(row.snapshot,'Checkout',ROLE_LABELS[role]))));
+    const users=await User.findAll({where:{status:true,roleId:[...assigned.keys()]},
+      attributes:['userId','roleId','hostel_id','oversight_scope'],transaction});
+    recipients=users.filter(u=>{
+      switch(assigned.get(u.roleId)){
+        case 'warden':return u.hostel_id===row.hostel_id;
+        case 'associate_warden':return u.oversight_scope?.hostelIds?.includes(row.hostel_id);
+        case 'principal':return u.oversight_scope?.colleges?.includes(row.college);
+        default:return false;
+      }
+    }).map(u=>u.userId);
+  }
+  await queueExitNotice({request_id:row.id,event_key:'exit:'+row.id+':campus:'+presence.at,
+    category:'checkin',priority:'normal',scheduled_at:new Date(),
+    subject:off?'Turn on location for campus verification':'GPS detected a campus exit · EX-'+row.id,
+    body:off?'Enable location to resume automatic campus checks.':'Review the latest campus presence and gate records.'
+  },recipients,transaction);
 }
 
 async function queueOverdueNotices() {
   const outside=await ExitRequest.findAll({where:{status:['Currently outside','Overdue']}});
   for(const trip of outside){
-    if(movementStatus(trip)!=='Overdue'||!trip.snapshot?.policy?.events?.includes('Overdue'))continue;
+    if(!returnReminder(trip)&&(movementStatus(trip)!=='Overdue'||!trip.snapshot?.policy?.events?.includes('Overdue')))continue;
     await sequelize.transaction(async transaction=>{
       const row=await ExitRequest.findByPk(trip.id,{transaction,lock:transaction.LOCK.UPDATE});
-      if(row&&movementStatus(row)==='Overdue')await queueTripAlert(row,{
-        category:'overdue',setting:'Overdue',subject:'Return overdue · EX-'+row.id,
+      if(!row)return;
+      const reminder=returnReminder(row);
+      if(reminder)await queueTripAlert(row,reminder,transaction);
+      if(movementStatus(row)==='Overdue')await queueTripAlert(row,{
+        category:'overdue',setting:'Overdue',subject:'Return overdue · '+row.id,
         body:'Your verified hostel return is overdue. Contact the hostel if your plans have changed.',
         eventKey:'overdue',
       },transaction);
@@ -135,13 +175,22 @@ async function deliver(entry) {
       ExitNoticePreference.findByPk(row.user_id,{transaction}),
     ]);
     const off=!notice||!user?.status||(notice.expires_at&&+notice.expires_at<=Date.now())||
-      (preference?.preferences||defaultNoticePreferences)[notice.category]?.[row.channel]==='off';
+      channels(preference?.preferences,notice)?.[row.channel]==='off';
     if(off){await row.update({state:'skipped'},{transaction});return null;}
     const title=notice.subject;
     const link=notice.request_id && !notice.file_name
       ? {link_type:'exit_request',link_id:String(notice.request_id)}
       : {link_type:'exit_notice',link_id:String(notice.id)};
-    const message='Open this update in the hostel app.';
+    const campus=/^exit:\d+:(return|campus):/.test(notice.event_key);
+    if(campus||/^exit:\d+:overdue$/.test(notice.event_key)){
+      const trip=await ExitRequest.findByPk(notice.request_id,{transaction});
+      if(!trip||!['Currently outside','Overdue'].includes(trip.status)||
+        (notice.event_key.includes(':return:')&&!returnReminder(trip))||
+        (notice.event_key.includes(':campus:')&&!notice.event_key.endsWith(':'+trip.campusPresence?.at))){
+        await row.update({state:'skipped'},{transaction});return null;
+      }
+    }
+    const message=campus?notice.body:'Open this update in the hostel app.';
     if(row.channel==='inApp'){
       await InAppNotification.create({...link,exit_notice_id:notice.id,user_id:row.user_id,title,message,type:'notice',status:'unread'},{transaction});
       await row.update({state:'delivered'},{transaction});

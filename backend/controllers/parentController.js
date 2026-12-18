@@ -168,14 +168,6 @@ export const getStudentDashboard = async (req, res) => {
       order: [['createdAt', 'DESC']]
     });
 
-    // Leave History
-    const leavesRaw = await Leave.findAll({
-      where: { student_id: studentId },
-      include: [{ model: Hostel, as: 'Hostel', attributes: ['id', 'name'], required: false }],
-      order: [['createdAt', 'DESC']],
-      limit: 10
-    });
-
     // Outpass History
     const outpassesRaw = await Outpass.findAll({
       where: { student_id: studentId },
@@ -193,8 +185,7 @@ export const getStudentDashboard = async (req, res) => {
       limit: 10
     });
 
-    const [leaves, outpasses, dayReductions, workflow] = await Promise.all([
-      attachWorkflowSteps(leavesRaw, 'leave'),
+    const [outpasses, dayReductions, workflow] = await Promise.all([
       attachWorkflowSteps(outpassesRaw, 'outpass'),
       attachWorkflowSteps(reductionsRaw, 'reduction'),
       student.hostel_id ? getHostelWorkflowSettings(student.hostel_id) : Promise.resolve({ configuration: null }),
@@ -228,10 +219,6 @@ export const getStudentDashboard = async (req, res) => {
         ...(includeAttendanceDays ? { attendanceDays: attendanceStats, attendanceToday } : {}),
         fees,
         messBills,
-        leaves: leaves.map(row => ({
-          ...row,
-          document: row.document ? { name: row.document.name, mime: row.document.mime, size: row.document.size } : null,
-        })),
         outpasses,
         dayReductions: dayReductions.map(row => ({
           ...row,

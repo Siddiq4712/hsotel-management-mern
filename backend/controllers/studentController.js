@@ -996,14 +996,11 @@ export const getDashboardStats = async (req, res) => {
   try {
     const student_id = req.user.userId;
     const stats = {
-      totalLeaves: await Leave.count({ where: { student_id } }),
-      pendingLeaves: await Leave.count({ where: { student_id, status: { [Op.in]: PENDING_LEAVE_STATUSES } } }),
       totalComplaints: await Complaint.count({ where: { student_id } }),
       pendingComplaints: await Complaint.count({ where: { student_id, status: ['submitted', 'in_progress'] } }),
       totalTransactions: await Transaction.count({ where: { student_id } }),
       facilityUsageCount: await HostelFacilityRegister.count({ where: { student_id } }),
       pendingBills: await MessBill.count({ where: { student_id, status: 'pending' } }),
-      recentLeaves: await Leave.findAll({ where: { student_id }, order: [['createdAt', 'DESC']], limit: 5 }),
       recentComplaints: await Complaint.findAll({ where: { student_id }, order: [['createdAt', 'DESC']], limit: 5 })
     };
     res.json({ success: true, data: stats });

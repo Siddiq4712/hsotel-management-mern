@@ -1,7 +1,7 @@
 const ACTIONS = {
   student: [
     { label: 'Apply Outpass', message: 'Apply outpass', navigationPath: '/outpass' },
-    { label: 'Apply Leave', message: 'Apply leave', navigationPath: '/apply-leave' },
+    { label: 'Request exit', message: 'Request exit', navigationPath: '/exit-requests?apply=1' },
     { label: 'My Room', message: 'My room', navigationPath: '/view-rooms' },
     { label: 'My Fees', message: 'My fees', navigationPath: '/hfee' },
     { label: 'Raise Complaint', message: 'Raise complaint', navigationPath: '/submit-complaint' },
@@ -9,11 +9,11 @@ const ACTIONS = {
   ],
   parent: [
     { label: 'Student Details', message: 'Student details' }, { label: 'Room Details', message: 'Room details' },
-    { label: 'Leave Status', message: 'Leave status' }, { label: 'Fee Status', message: 'Fee status' }, { label: 'Notices', message: 'Notices' },
+    { label: 'Fee Status', message: 'Fee status' }, { label: 'Notices', message: 'Notices' },
   ],
   warden: [
     { label: 'List Students', message: 'List students' }, { label: 'Find Student', message: 'Search student', navigationPath: '/students' }, { label: 'Enroll Student', message: 'Enroll student', navigationPath: '/enroll-student' },
-    { label: 'Outpass Approvals', message: 'Pending gate passes', navigationPath: '/outpass-approval' }, { label: 'Leave Requests', message: 'Leave requests', navigationPath: '/leave-requests' },
+    { label: 'Outpass Approvals', message: 'Pending gate passes', navigationPath: '/outpass-approval' }, { label: 'Exit Approvals', message: 'Exit approvals', navigationPath: '/exit-approvals' },
     { label: 'Manage Rooms', message: 'Room allotment', navigationPath: '/room-allotment' }, { label: 'Complaints', message: 'Manage complaints', navigationPath: '/complaints' },
   ],
   admin: [

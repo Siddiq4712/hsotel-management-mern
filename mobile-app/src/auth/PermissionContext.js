@@ -54,6 +54,7 @@ export function PermissionProvider({ children }) {
   const can = useCallback((id, action = 'view') => user?.role === 'admin' || allowed(policy?.grants, policy?.role || user?.role, id, action), [policy, user?.role]);
   const value = useMemo(() => ({
     can,
+    tutorEmail: Boolean(policy?.tutorEmail),
     ready: Boolean(policy) || user?.role === 'admin',
     error,
     refresh,

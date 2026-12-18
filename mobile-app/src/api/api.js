@@ -323,5 +323,10 @@ export const parentAPI = {
 };
 
 export const workflowAPI = {
+  listExitPolicyScopes:()=>api.get('/workflow-settings/exit-policy'),
+  getExitPolicy:(id,scope)=>api.get('/workflow-settings/exit-policy/'+id+'/'+scope),
+  previewExitPolicy:(id,scope,body)=>api.post('/workflow-settings/exit-policy/'+id+'/'+scope+'/preview',body),
+  publishExitPolicy:(id,scope,body)=>api.put('/workflow-settings/exit-policy/'+id+'/'+scope,body),
+  gateStatus:()=>api.get('/exit-movement/gate-status'),
   getMyHostelSettings: params => api.get('/workflow-settings/my-hostel', { params }),
 };

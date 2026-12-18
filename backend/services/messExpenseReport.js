@@ -32,7 +32,8 @@ function archivedExpenses(expenses, expectedTotal, scopeLabel, status) {
 export async function loadMessExpenseReport(hostelId, { start, end, month, year }) {
   const approved = await historicalDailyReport(hostelId, month, year);
   if (approved) {
-    return archivedExpenses(approved.daily.expenses, approved.daily.subTotal, approved.daily.scopeLabel, 'Approved historical statement');
+    return { ...archivedExpenses(approved.daily.expenses, approved.daily.subTotal, approved.daily.scopeLabel, 'Approved historical statement'),
+      coveredHostelIds: approved.daily.coveredHostelIds || [Number(hostelId)] };
   }
 
   const policy = await hostelPolicy(hostelId, start);
@@ -40,7 +41,7 @@ export async function loadMessExpenseReport(hostelId, { start, end, month, year 
   const archivedHostels = [...new Set((archive?.payload?.students ?? []).map(row => Number(row.hostel_id)).filter(Boolean))];
   if (archivedHostels.includes(Number(hostelId))) {
     const hostels = await Hostel.findAll({ where: { id: { [Op.in]: archivedHostels } }, attributes: ['name'], order: [['id', 'ASC']], raw: true });
-    return archivedExpenses(archive.payload.expenses, archive.gross_expenses, hostels.map(row => row.name).join(' + '), 'Monthly workbook');
+    return { ...archivedExpenses(archive.payload.expenses, archive.gross_expenses, hostels.map(row => row.name).join(' + '), 'Monthly workbook'), coveredHostelIds: archivedHostels };
   }
 
   const shared = policy.mode === 'shared' && policy.hostel_ids.includes(Number(hostelId));

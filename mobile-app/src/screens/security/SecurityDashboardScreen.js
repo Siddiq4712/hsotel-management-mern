@@ -10,7 +10,8 @@ import colors from '../../theme/colors';
 import React, { useState, useCallback, useRef } from 'react';
 import { View, ScrollView, ActivityIndicator, StyleSheet } from 'react-native';
 import useAfterPaintFocusEffect from '../../hooks/useAfterPaintFocusEffect';
-import { getDashboardResource } from '../../api/api';
+import {useExitData,ist,label,spacing} from '../exit/ExitUI';
+import { getDashboardResource,workflowAPI } from '../../api/api';
 import { ScanLine, Users, ClockAlert, ArrowUpRight, ArrowDownLeft, ClipboardList, ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useAuth } from '../../hooks/useAuth';
 import moment from 'moment';
@@ -134,6 +135,19 @@ function ListFeedback({ loading, error, empty }) {
   </View>;
 }
 
+async function gateStatus(){
+  return {gates:(await workflowAPI.gateStatus()).data.data};
+}
+function GateHours(){
+  const {data,error}=useExitData(gateStatus);
+  if(error)return <Text accessibilityRole="alert">Gate verification times unavailable. Refresh to retry.</Text>;
+  if(!data?.gates?.length)return null;
+  return <Card style={spacing}>{data.gates.map(g=><View key={g.hostelId}>
+    <Text accessibilityLiveRegion="polite" style={label}>{g.name} · Exit {g.exit.mode} · Return {g.entry.mode}</Text>
+    {!!g.nextTransition&&<Text>Next change {ist(g.nextTransition)} IST</Text>}
+  </View>)}</Card>;
+}
+
 const SecurityDashboardScreen = ({ navigation, route }) => {
   const {can}=usePermissions();
   const activity = route?.params?.section === 'activity';
@@ -212,6 +226,7 @@ const SecurityDashboardScreen = ({ navigation, route }) => {
   return <Screen>
     <ReferenceHeader title={activity ? 'Gate activity' : 'Security console'} notifications={false} />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.content}>
+      {can('gate-scan')&&<GateHours/>}
       {!activity&&<>
       {can('gate-scan')&&<Button onPress={openScanner}>
         <ScanLine size={22} color={colors.buttonText}/> Verify exit request

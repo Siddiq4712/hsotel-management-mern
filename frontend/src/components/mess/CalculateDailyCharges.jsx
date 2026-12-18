@@ -46,7 +46,7 @@ const CalculateDailyCharges = () => {
     <Card>
       <Title level={3}>Calculate & Apply Daily Mess Charges</Title>
       <Paragraph type="secondary">
-        Select a date to calculate the total daily meal cost and apply it as a charge to all active students who were not on leave or official duty. The calculation now uses precise, unrounded values.
+        Select a date to calculate the total daily meal cost and apply it as a charge to all active students without an exemption. The calculation now uses precise, unrounded values.
       </Paragraph>
 
       <div style={{ marginBottom: 24 }}>
@@ -93,7 +93,7 @@ const CalculateDailyCharges = () => {
                 prefix="₹"
             />
             <Statistic title="Students Charged" value={result.data.studentsCharged} />
-            <Statistic title="Students Exempt (Leave/OD)" value={result.data.studentsExempt} />
+            <Statistic title="Exempt students" value={result.data.studentsExempt} />
 
             <Divider orientation="left">Calculation Breakdown</Divider>
 
@@ -121,7 +121,7 @@ const CalculateDailyCharges = () => {
                 </Descriptions.Item>
 
                 <Descriptions.Item label="3. Number of Students to Charge">
-                    {result.data.studentsCharged} (Excluding {result.data.studentsExempt} on OD/Leave)
+                    {result.data.studentsCharged} (Excluding {result.data.studentsExempt} exempt students)
                 </Descriptions.Item>
 
                 <Descriptions.Item label={<span style={{ fontWeight: 'bold' }}>4. Final Daily Cost per Student</span>}>

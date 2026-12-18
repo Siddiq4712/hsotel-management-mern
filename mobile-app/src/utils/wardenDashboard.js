@@ -21,9 +21,8 @@ export function buildAttendanceTrend(rows, dates) {
   return [...days.values()].map(day => ({ ...day, percent: day.total ? Math.round((day.present + day.od) / day.total * 100) : null }));
 }
 
-export function pendingApprovalRows(leaves, passes, reductions) {
+export function pendingApprovalRows(_retired, passes, reductions) {
   return [
-    ...leaves.filter(row => row.status === 'pending').map(row => ({ kind: 'leave', row })),
     ...passes.filter(row => row.status === 'pending').map(row => ({ kind: 'passes', row })),
     ...reductions.filter(row => row.status === 'pending_admin').map(row => ({ kind: 'reductions', row })),
   ].sort((a, b) => (new Date(a.row.createdAt).getTime() || 0) - (new Date(b.row.createdAt).getTime() || 0) || Number(a.row.id) - Number(b.row.id));

@@ -188,6 +188,8 @@ export const Enrollment = sequelize.define('Enrollment', {
 
 // Staff residents use the resident portal without an academic batch. Student admissions still require one.
 Enrollment.addHook('beforeValidate', async (enrollment, options) => {
+  // Sequelize validates bulk updates on a new instance with omitted fields in skip.
+  if (options.type === 'BULKUPDATE' && options.skip?.includes('session_id')) return;
   if (!enrollment.isNewRecord && !options.fields?.includes('session_id')) return;
   if (enrollment.session_id != null) return;
   const resident = enrollment.student_id && await User.findByPk(enrollment.student_id, {

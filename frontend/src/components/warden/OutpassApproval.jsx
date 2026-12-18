@@ -85,7 +85,8 @@ const OutpassApproval = () => {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const pageId = location.pathname.match(/^\/outpass-approval\/(\d+)\/?$/)?.[1];
+  const queuePath = location.pathname.startsWith('/legacy-gate-pass-requests') ? '/legacy-gate-pass-requests' : '/outpass-approval';
+  const pageId = location.pathname.match(/^\/(?:outpass-approval|legacy-gate-pass-requests)\/(\d+)\/?$/)?.[1];
   const reviewId = pageId || params.get('review');
   const search = params.get('q') || '';
   const activeTab = gateStatuses.find(item => item.value === params.get('status'))?.value || 'pending';
@@ -130,7 +131,7 @@ const OutpassApproval = () => {
     const query = new URLSearchParams(params);
     query.delete('review');
     if (id && !full) query.set('review', id);
-    return { pathname: full ? '/outpass-approval/' + id : '/outpass-approval', search: query.toString() };
+    return { pathname: full ? queuePath + '/' + id : queuePath, search: query.toString() };
   };
   const openReview = (record, action) => {
     navigate(reviewUrl(record.id, window.matchMedia('(max-width: 479px)').matches), { state: { action } });
@@ -467,7 +468,7 @@ function GateReview({ id, full, fullUrl, initialAction, canDecide, allowOverride
       <section>{body}{actions}</section>
       {pass && <aside><h2 className="t-section">Recent gate passes</h2>
         {!pass.recent?.length && <p>No other passes recorded.</p>}
-        {pass.recent?.map(item => <Link key={item.id} to={{ ...fullUrl, pathname: '/outpass-approval/' + item.id }}>
+        {pass.recent?.map(item => <Link key={item.id} to={{ ...fullUrl, pathname: queuePath + '/' + item.id }}>
           {moment(item.from_date).format('D MMM YYYY')} · {item.destination} · {item.status.replaceAll('_', ' ')}
         </Link>)}
       </aside>}

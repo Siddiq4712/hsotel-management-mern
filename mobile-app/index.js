@@ -1,3 +1,4 @@
+import './src/services/campusMonitor';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

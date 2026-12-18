@@ -1,3 +1,4 @@
+import { resumeCampus, stopCampus } from '../services/campusMonitor';
 import React, { createContext, useState, useEffect } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -27,6 +28,11 @@ const normalizeUser = (rawUser) => {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(()=>{
+    if(loading)return;
+    (user?.role==='student'?resumeCampus():stopCampus()).catch(()=>{});
+  },[loading,user]);
 
   // Load user data on startup
   useEffect(() => {

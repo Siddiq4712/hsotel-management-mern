@@ -21,7 +21,7 @@ it('identifies the shared historical statement and prevents saving a recalculate
     totalDeductions: 517496, expenses: [], deductions: {}
   } } });
   render(<DailyRateReport />);
-  expect(await screen.findByText(/August 2026 imported statement/, {}, { timeout: 10000 })).toHaveTextContent('BOYS HOSTEL 1 + BOYS HOSTEL 2');
+  expect(await screen.findByText(/August 2026 historical statement/, {}, { timeout: 10000 })).toHaveTextContent('BOYS HOSTEL 1 + BOYS HOSTEL 2');
   expect(screen.getByText('Approved Shared Daily Rate')).toBeInTheDocument();
   expect(screen.getByText('₹92.98')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Save to Ledger/ })).toBeDisabled();

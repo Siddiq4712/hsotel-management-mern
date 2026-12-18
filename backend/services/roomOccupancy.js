@@ -212,10 +212,13 @@ export async function getDetailedRoomOccupancyAnalysis({
   RoomRequest,
   Session,
   hostelId = null,
+  hostelIds = null,
+  colleges = null,
 } = {}) {
   const hostelWhere = { is_active: true };
-  if (hostelId != null) hostelWhere.id = hostelId;
-  const scopedWhere = hostelId != null ? { hostel_id: hostelId } : {};
+  const scope = hostelIds ? { [Op.in]: hostelIds } : hostelId;
+  if (scope != null) hostelWhere.id = scope;
+  const scopedWhere = scope != null ? { hostel_id: scope } : {};
 
   const [hostels, allRooms, enrollments, allotments, pendingRequests] = await Promise.all([
     Hostel.findAll({ where: hostelWhere, attributes: ['id', 'name'], order: [['name', 'ASC']], raw: true }),
@@ -228,7 +231,7 @@ export async function getDetailedRoomOccupancyAnalysis({
       ],
     }),
     Enrollment.findAll({
-      where: { status: 'active', ...scopedWhere },
+      where: { status: 'active', ...scopedWhere, ...(colleges && { college: { [Op.in]: colleges } }) },
       attributes: ['student_id', 'hostel_id', 'session_id', 'college', 'requires_bed'],
       include: [{ model: Session, attributes: ['id', 'name', 'college', 'erp_batch_year'], required: false }],
       raw: true,
@@ -241,7 +244,7 @@ export async function getDetailedRoomOccupancyAnalysis({
     }),
     RoomRequest.findAll({
       where: { status: 'pending', ...scopedWhere },
-      attributes: ['id', 'hostel_id'],
+      attributes: ['id', 'hostel_id', 'student_id'],
       raw: true,
     }),
   ]);
@@ -354,7 +357,9 @@ export async function getDetailedRoomOccupancyAnalysis({
   }
 
   let pendingRoomRequests = 0;
+  const scopedStudents = colleges && new Set(enrollments.map(row => row.student_id + ':' + row.hostel_id));
   for (const reqRow of pendingRequests) {
+    if (scopedStudents && !scopedStudents.has(reqRow.student_id + ':' + reqRow.hostel_id)) continue;
     pendingRoomRequests += 1;
     const hostelEntry = hostelMap.get(Number(reqRow.hostel_id));
     if (hostelEntry) hostelEntry.pendingRoomRequests += 1;
@@ -394,6 +399,7 @@ export async function listRoomOccupancyDetails({
   RoomAllotment,
   User,
   hostelId = null,
+  hostelIds = null,
   floor = null,
   roomTypeId = null,
   status = 'all',
@@ -405,7 +411,8 @@ export async function listRoomOccupancyDetails({
   const where = { is_active: true };
   if (category !== 'all') where.room_category = category;
   if (availability !== 'all') where.availability = availability;
-  if (hostelId != null && hostelId !== '' && hostelId !== 'all') where.hostel_id = Number(hostelId);
+  if (hostelIds) where.hostel_id = { [Op.in]: hostelIds };
+  else if (hostelId != null && hostelId !== '' && hostelId !== 'all') where.hostel_id = Number(hostelId);
   if (floor !== null && floor !== undefined && floor !== '' && floor !== 'all') where.floor = Number(floor);
   if (roomTypeId != null && roomTypeId !== '' && roomTypeId !== 'all') where.room_type_id = Number(roomTypeId);
   const trimmedSearch = String(search || '').trim();

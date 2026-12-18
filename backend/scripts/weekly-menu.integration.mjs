@@ -44,8 +44,9 @@ try {
   const template = await Menu.create({ hostel_id: hostel.id, name: 'Rice test template', meal_type: 'lunch', estimated_servings: 100, date: today() }, { transaction });
   await MenuItem.create({ menu_id: template.id, item_id: rice.id, quantity: 10, unit_id: unit.id }, { transaction });
   const request = (body = {}, params = {}, roleName = 'mess') => ({ user: { userId: actor.userId, userName: actor.userName, role: roleName, hostel_id: hostel.id },
-    body, params, query: { hostel_id: other.id } });
-  assert.equal(await planningHostel(request()), hostel.id, 'non-admin query cannot change hostel scope');
+    body, params, query: { hostel_id: hostel.id } });
+  await assert.rejects(planningHostel({...request(),query:{hostel_id:other.id}}), e=>e.status===403);
+  assert.equal(await planningHostel(request()), hostel.id);
   let meta = await planningMetadata(request());
   assert.equal(meta.permissions.consume, true); assert.equal(meta.settings.default_count, 0);
   const day = new Date(`${today()}T12:00:00Z`).getUTCDay();
