@@ -41,6 +41,12 @@ test('assigned hostel across colleges, unpublished hostel, stale revision and li
     return res;
   }
   assert.equal((await call(previewExit,{...trip,college:'lapc',hostel_id:8})).body.data.blocked,'');
+  const guide=(await call(previewExit,{guide:true,depart:trip.depart,returnAt:trip.returnAt,purpose:trip.purpose})).body.data;
+  assert.equal(guide.tutor,true);
+  assert.equal(guide.routes[0].approvers,'Tutor → Warden');
+  assert.equal(guide.routes.some(r=>r.name==='Leave letter'),false);
+  assert.equal(guide.routes.find(r=>r.name==='Mess reduction').optional,true);
+  assert.equal(guide.resolved,undefined);
   college='lapc';
   assert.equal((await call(previewExit,trip)).body.data.blocked,'');
   published.rules[0].student='7';
@@ -62,10 +68,35 @@ test('assigned hostel across colleges, unpublished hostel, stale revision and li
     else process.env.HOSTEL_EXIT_PILOT_HOSTELS=pilot;
   }
   assert.equal(saved.college,'lapc');
-  assert.ok(saved.items.some(i=>i.name==='Checkout'));
+  assert.deepEqual(saved.items.find(i=>i.name==='Checkout').current,['Tutor']);
+  assert.equal(saved.items.some(i=>i.name==='Leave letter'),false);
+  assert.equal(saved.snapshot.tutorRequired,true);
   assert.ok(saved.items.some(i=>i.name==='Mess reduction'));
   college='nec';
   delete policies.hostel;
   assert.equal((await call(listExits)).body.data.ready,false);
   assert.equal((await submit(4)).code,409);
+});
+
+test('student guide explains parent, tutor and gate review without exposing other residents or policy fields',async()=>{
+  const {approvalGuide}=await import('../../shared/exitGuidance.js');
+  const {convertExit}=await import('../../shared/exitWorkflowV2.js');
+  const base=defaults();
+  base.matrix[0][0]='Approve';
+  base.weekly=weeklyRows(base);
+  const student={id:'42'};
+  const weekend={depart:'2027-01-02T17:15',returnAt:'2027-01-04T10:00',purpose:'Home visit'};
+  for(const p of [base,convertExit(base)]){
+    const preview=approvalGuide(p,weekend,student);
+    assert.match(preview.tutorReason,/return falls within college hours on Mon/);
+    assert.equal(preview.routes[0].approvers,'Parent → Tutor → Warden');
+    assert.match(preview.routes[0].why,/Parent and Warden/);
+    const early=approvalGuide(p,{...weekend,returnAt:'2027-01-04T07:00'},student);
+    assert.equal(early.tutor,false);
+    assert.equal(early.routes[0].approvers,'Parent → Warden');
+    const weekday=approvalGuide(p,{...weekend,depart:'2027-01-04T09:00'},student);
+    assert.match(weekday.routes.find(i=>i.name==='Gate pass').why,/8:30 am/);
+    assert.deepEqual(approvalGuide(p,{...weekend,purpose:''},student).routes,[]);
+    assert.doesNotMatch(JSON.stringify(preview),/matrix|ruleId|exceptionIds|staffId/);
+  }
 });

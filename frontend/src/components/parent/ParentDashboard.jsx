@@ -69,7 +69,6 @@ const ParentDashboard = () => {
     .reduce((sum, bill) => sum + Number(bill.total_amount), 0);
   const consentGroups = dashboardData ? [
     ['outpass', 'Outpasses', dashboardData.outpasses.filter(outpassNeedsConsent).length],
-    ['leave', 'Leave requests', dashboardData.leaves.filter(requestNeedsConsent).length],
     ['reduction', 'Mess reductions', (dashboardData.dayReductions || []).filter(requestNeedsConsent).length],
   ].filter(([, , count]) => count > 0) : [];
 
@@ -102,19 +101,6 @@ const ParentDashboard = () => {
     }
   };
 
-  const decideLeave = async (id, decision) => {
-    setConsentSaving(`leave-${id}`);
-    try {
-      await parentAPI.decideLeave(id, decision);
-      message.success('Leave consent recorded.');
-      setRevision(value => value + 1);
-    } catch (error) {
-      message.error(error.response?.data?.message || error.message || 'Could not save your decision.');
-    } finally {
-      setConsentSaving(null);
-    }
-  };
-
   const decideReduction = async (id, decision) => {
     setConsentSaving(`reduction-${id}`);
     try {
@@ -130,7 +116,7 @@ const ParentDashboard = () => {
 
   const openParentDocument = async (kind, id) => {
     try {
-      const res = kind === 'leave' ? await parentAPI.leaveDocument(id) : await parentAPI.reductionDocument(id);
+      const res = await parentAPI.reductionDocument(id);
       const url = URL.createObjectURL(res.data);
       window.open(url, '_blank', 'noopener,noreferrer');
       setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -374,38 +360,6 @@ const ParentDashboard = () => {
                                 <Button size="small" disabled={consentSaving !== null}>Give consent</Button>
                               </Popconfirm>
                               <Popconfirm title="Decline this outpass?" description={visitDetails} onConfirm={() => decideOutpass(row.id, 'declined')}>
-                                <Button size="small" danger disabled={consentSaving !== null}>Decline</Button>
-                              </Popconfirm>
-                            </Space>;
-                          } }
-                        ]}
-                        rowKey="id"
-                        pagination={{ pageSize: 5 }}
-                      />
-                    )
-                  },
-                  {
-                    key: 'leave',
-                    label: 'Leave Requests',
-                    children: (
-                      <Table
-                        scroll={{ x: 640 }}
-                        dataSource={dashboardData.leaves}
-                        columns={[
-                          { title: 'Leave Reason', key: 'scope', render: (_, r) => <Space direction="vertical" size={0}><Text strong className="text-slate-700 capitalize">{r.leave_type}</Text><Text type="secondary" className="text-xs">{r.reason}</Text>{r.document && <Button type="link" size="small" className="px-0" onClick={() => openParentDocument('leave', r.id)}>View {r.document.name}</Button>}</Space> },
-                          { title: 'Period', key: 'period', render: (_, r) => `${moment(r.from_date).format('ll')} - ${moment(r.to_date).format('ll')}` },
-                          { title: 'Status', dataIndex: 'status', key: 'status', render: (s, r) => <Space direction="vertical" size={4}><Tag color={s === 'approved' ? 'green' : s.startsWith('pending') ? 'gold' : 'red'} className="border-none font-semibold px-2 py-0.5 rounded-full">{s.replaceAll('_', ' ').toUpperCase()}</Tag><WorkflowStepsTags steps={r.ApprovalSteps} /></Space> },
-                          { title: 'Parent consent', key: 'consent', render: (_, row) => {
-                            const parentStep = row.ApprovalSteps?.find(s => s.stage === 'parent');
-                            if (!parentStep) return '—';
-                            if (parentStep.status !== 'pending') return parentStep.status === 'approved' ? 'Approved' : parentStep.status === 'skipped_override' ? 'Overridden' : 'Declined';
-                            if (!requestNeedsConsent(row)) return 'Waiting earlier stage';
-                            if (!can('parent-portal', 'edit')) return 'Awaiting consent';
-                            return <Space>
-                              <Popconfirm title="Give consent for this leave?" onConfirm={() => decideLeave(row.id, 'approved')}>
-                                <Button size="small" disabled={consentSaving !== null}>Give consent</Button>
-                              </Popconfirm>
-                              <Popconfirm title="Decline this leave?" onConfirm={() => decideLeave(row.id, 'declined')}>
                                 <Button size="small" danger disabled={consentSaving !== null}>Decline</Button>
                               </Popconfirm>
                             </Space>;

@@ -348,7 +348,7 @@ const ManageBills = () => {
           </p>
           <p>
             This will calculate each student's share of the total mess expenses for the month,
-            taking into account attendance and approved leaves.
+            taking into account attendance and approved reductions.
           </p>
           <p>
             Are you sure you want to proceed?

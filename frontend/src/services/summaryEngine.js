@@ -39,7 +39,7 @@ export const buildAttendanceSummary = (stats) => {
     cards,
     navPath: '/attendance',
     navLabel: 'View Attendance',
-    suggestions: ['Show absentees', 'Pending leaves', 'Students outside', 'Today dashboard'],
+    suggestions: ['Show absentees', 'Students outside', 'Today dashboard'],
   };
 };
 
@@ -77,33 +77,7 @@ export const buildComplaintSummary = (stats) => {
     cards,
     navPath: '/complaints',
     navLabel: 'View Complaints',
-    suggestions: ['Pending leaves', 'Room occupancy', 'Today dashboard', 'Attendance'],
-  };
-};
-
-export const buildLeaveSummary = (stats) => {
-  const pending = stats.pendingLeaves || 0;
-
-  const text = [
-    `📄 **Leave Requests Summary**`,
-    ``,
-    `• Pending Leave Requests: **${pending}**`,
-    ``,
-    pending > 0
-      ? `There are **${pending}** leave requests awaiting your approval.`
-      : `No pending leave requests. All cleared! ✅`,
-  ].join('\n');
-
-  const cards = [
-    { label: 'Pending Leaves', value: pending, type: pending > 0 ? 'warning' : 'success', icon: 'attendance' },
-  ];
-
-  return {
-    text,
-    cards,
-    navPath: '/leave-requests',
-    navLabel: 'View Leave Requests',
-    suggestions: ['Pending gate passes', 'Complaints', 'Attendance', 'Today dashboard'],
+    suggestions: ['Room occupancy', 'Today dashboard', 'Attendance'],
   };
 };
 
@@ -131,9 +105,9 @@ export const buildOutpassSummary = (stats) => {
   return {
     text,
     cards,
-    navPath: '/outpass-approval',
+    navPath: '/legacy-gate-pass-requests',
     navLabel: 'View Gate Passes',
-    suggestions: ['Attendance', 'Pending leaves', 'Complaints', 'Room occupancy'],
+    suggestions: ['Attendance', 'Complaints', 'Room occupancy'],
   };
 };
 
@@ -164,7 +138,7 @@ export const buildSuspensionSummary = (suspensions) => {
     cards,
     navPath: '/suspensions',
     navLabel: 'View Suspensions',
-    suggestions: ['Complaints', 'Attendance', 'Today dashboard', 'Pending leaves'],
+    suggestions: ['Complaints', 'Attendance', 'Today dashboard'],
   };
 };
 
@@ -287,7 +261,6 @@ export const buildWardenDashboardSummary = (stats) => {
     `• Total Students: **${stats.totalStudents || 0}**`,
     `• Present: **${stats.attendanceStatus?.P || 0}** | Absent: **${stats.attendanceStatus?.A || 0}**`,
     `• Students Outside: **${stats.outpasses?.outside || 0}**`,
-    `• Pending Leaves: **${stats.pendingLeaves || 0}**`,
     `• Pending Gate Passes: **${stats.outpasses?.pending || 0}**`,
     `• Unresolved Complaints: **${stats.pendingComplaints || 0}**`,
   ].join('\n');
@@ -297,7 +270,6 @@ export const buildWardenDashboardSummary = (stats) => {
     { label: 'Present ✅', value: stats.attendanceStatus?.P || 0, type: 'success', icon: 'students' },
     { label: 'Absent ❌', value: stats.attendanceStatus?.A || 0, type: stats.attendanceStatus?.A > 0 ? 'danger' : 'success', icon: 'students' },
     { label: 'Outside 🏃', value: stats.outpasses?.outside || 0, type: 'warning', icon: 'students' },
-    { label: 'Pending Leaves', value: stats.pendingLeaves || 0, type: stats.pendingLeaves > 0 ? 'warning' : 'success', icon: 'attendance' },
     { label: 'Complaints', value: stats.pendingComplaints || 0, type: stats.pendingComplaints > 0 ? 'danger' : 'success', icon: 'complaints' },
   ];
 
@@ -306,7 +278,7 @@ export const buildWardenDashboardSummary = (stats) => {
     cards,
     navPath: '/dashboard',
     navLabel: 'Open Full Dashboard',
-    suggestions: ['Attendance', 'Complaints', 'Gate passes', 'Leave requests'],
+    suggestions: ['Attendance', 'Complaints', 'Gate passes'],
   };
 };
 
@@ -320,14 +292,12 @@ export const buildStudentDashboardSummary = (d) => {
     ``,
     `• Pending Mess Bills: **${d.pendingBills || 0}**`,
     `• Pending Complaints: **${d.pendingComplaints || 0}**`,
-    `• Total Leaves: **${d.totalLeaves || 0}**`,
     `• Facility Usages: **${d.facilityUsageCount || 0}**`,
   ].join('\n');
 
   const cards = [
     { label: 'Pending Bills', value: d.pendingBills || 0, type: d.pendingBills > 0 ? 'danger' : 'success', icon: 'money' },
     { label: 'Complaints', value: d.pendingComplaints || 0, type: d.pendingComplaints > 0 ? 'warning' : 'success', icon: 'complaints' },
-    { label: 'Leaves', value: d.totalLeaves || 0, type: 'info', icon: 'attendance' },
     { label: 'Facility Uses', value: d.facilityUsageCount || 0, type: 'info', icon: 'hostels' },
   ];
 
@@ -336,6 +306,6 @@ export const buildStudentDashboardSummary = (d) => {
     cards,
     navPath: '/dashboard',
     navLabel: 'Open Dashboard',
-    suggestions: ['My complaints', 'Pending fees', 'My leaves', 'Gate pass'],
+    suggestions: ['My complaints', 'Pending fees', 'Gate pass'],
   };
 };

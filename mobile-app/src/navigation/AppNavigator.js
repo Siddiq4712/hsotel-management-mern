@@ -17,12 +17,17 @@ import { StudentExitList, StudentExitApply, StudentExitDetail } from '../screens
 import { ExitApprovalsList, ExitApprovalDetail, ExitMovementScreen, ExitStrengthScreen } from '../screens/exit/ExitStaff';
 import { ExitNoticeInbox, ExitNoticeDetail, ExitPreferences } from '../screens/exit/ExitNotices';
 import SettingsScreen from '../screens/SettingsScreen';
+import HostelInformationScreen from '../screens/HostelInformationScreen';
+import { HOSTEL_INFORMATION, screenForView } from '../../../shared/permissions.js';
 import AuthNavigator from '../auth/AuthNavigator';
 import StudentTabNavigator from './StudentTabNavigator';
 import WardenTabNavigator from './WardenTabNavigator';
 import SecurityNavigator from './SecurityNavigator';
 import ParentNavigator from './ParentNavigator';
 import TutorNavigator from './TutorNavigator';
+import ManagementReportsScreen from '../screens/ManagementReportsScreen';
+import ManagementRoomOccupancyScreen from '../screens/ManagementRoomOccupancyScreen';
+import { managementReportRoles } from '../../../shared/managementReports.js';
 import WebAccountScreen from '../screens/WebAccountScreen';
 import { useAuth } from '../hooks/useAuth';
 import { View, ActivityIndicator } from 'react-native';
@@ -133,7 +138,22 @@ const AppNavigator = () => {
               <ScreenPermission screen={exitScreenPermissions(resolvedRole)[scope]}><Component {...props}/></ScreenPermission>
             </ReferenceProvider></PermissionProvider>}
           </Stack.Screen>)}
-        <Stack.Screen name="Settings">{() => <ReferenceProvider><SettingsScreen /></ReferenceProvider>}</Stack.Screen>
+        {user && Object.keys(HOSTEL_INFORMATION).filter(screen => screenForView(screen, resolvedRole) === screen)
+          .map(screen => <Stack.Screen key={screen} name={screen}>
+            {() => <PermissionProvider><ReferenceProvider>
+              <ScreenPermission screen={screen}><HostelInformationScreen screen={screen} /></ScreenPermission>
+            </ReferenceProvider></PermissionProvider>}
+          </Stack.Screen>)}
+        {user && managementReportRoles.includes(resolvedRole) && [
+          ['ManagementReports', 'Reports', 'management-reports', ManagementReportsScreen],
+          ['ManagementRoomOccupancy', 'Room Occupancy Overview', 'room-occupancy', ManagementRoomOccupancyScreen],
+        ].map(([name, title, screen, Component]) => <Stack.Screen key={name} name={name}
+          options={{ headerShown: true, title, header: () => <AppHeader title={title} back notifications={false} settings={false} /> }}>
+          {props => <PermissionProvider><ReferenceProvider>
+            <ScreenPermission screen={screen}><Component {...props} role={resolvedRole} /></ScreenPermission>
+          </ReferenceProvider></PermissionProvider>}
+        </Stack.Screen>)}
+        <Stack.Screen name="Settings">{() => <PermissionProvider><ReferenceProvider><SettingsScreen /></ReferenceProvider></PermissionProvider>}</Stack.Screen>
       </Stack.Navigator>
     </NavigationContainer>
   );

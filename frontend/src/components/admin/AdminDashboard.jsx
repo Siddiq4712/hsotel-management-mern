@@ -18,7 +18,7 @@ ChartJS.register(ArcElement, ChartTooltip, Legend, CategoryScale, LinearScale, B
 const BLUE = '#2454ed';
 const roleColors = { Student: BLUE, Warden: '#7652c6', Mess: '#147d71', Admin: '#c88013', Parent: '#7587a3' };
 
-const adminRoomAssignment = {
+export const adminRoomAssignment = {
   async loadResidents(room) {
     const response = await adminAPI.getAssignableStudents({ hostel_id: room.hostel_id });
     return response.data?.data ?? [];

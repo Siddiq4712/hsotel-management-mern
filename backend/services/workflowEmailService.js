@@ -1,3 +1,4 @@
+import { tutorMailEnabled } from './exitMailConfig.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { sendEmail } from '../utils/emailUtils.js';
@@ -99,7 +100,7 @@ export async function sendTutorApprovalEmail({
         <a href="${rejectUrl}" style="display:inline-block;padding:11px 22px;background:#dc2626;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">Reject Request</a>
       </div>
       <p style="font-size:12px;color:#64748b;margin:16px 0 0;">
-        These single-use links expire in 7 days and ask for quick confirmation before saving. You can also sign in to the <a href="${portalUrl}" style="color:#2563eb;">Tutor Portal</a> with your college Google account.
+        These single-use links expire in 7 days and ask for quick confirmation before saving. ${tutorMailEnabled() ? 'Contact the hostel office if the links expire.' : `You can also sign in to the <a href="${portalUrl}" style="color:#2563eb;">Tutor Portal</a> with your college Google account.`}
       </p>
     </div>
   `;

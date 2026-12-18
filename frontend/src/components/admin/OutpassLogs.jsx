@@ -287,7 +287,7 @@ const OutpassLogs = () => {
                   </div>
                 ))}
                 <Button block icon={<Settings size={14} />} onClick={() => navigate('/workflow-settings?workspace=admin')}>
-                  All Workflow Settings (Leave, Reduction, Tutor & Curfew)
+                  All Workflow Settings (Reduction, Tutor & Curfew)
                 </Button>
               </div>
             </Card>

@@ -48,21 +48,15 @@ function mockImsQueries() {
   };
 }
 
-test('getImsProfile exposes present and permanent address from IMS DB for warden profile view', async () => {
+test('getImsProfile keeps personal details private in the warden profile', async () => {
   mockImsQueries();
 
   const wardenProfile = await getImsProfile('24100001', 'warden');
-  assert.deepEqual(wardenProfile.personal, {
-    presentAddress: '12 College Road, Kovilpatti',
-    permanentAddress: '45 Main Street, Madurai',
-  });
+  assert.equal(wardenProfile.personal, undefined);
   assert.equal(wardenProfile.contact.personalEmail, null);
 
   const sections = Object.fromEntries(imsProfileSections(wardenProfile, value => value));
-  assert.deepEqual(sections['Personal details'], [
-    ['Present address', '12 College Road, Kovilpatti'],
-    ['Permanent address', '45 Main Street, Madurai'],
-  ]);
+  assert.equal(sections['Personal details'], undefined);
 });
 
 test('getImsProfile retains full personal details for student audience', async () => {

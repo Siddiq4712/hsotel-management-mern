@@ -11,7 +11,7 @@ vi.mock('../../services/api', () => ({ default: { get: vi.fn(), put: vi.fn() } }
 // Ant Design rows that make jsdom save-flow tests slow on Windows.
 vi.mock('../../../../shared/permissions.js', async importOriginal => {
   const actual = await importOriginal();
-  return { ...actual, SCREENS: actual.SCREENS.filter(s => ['attendance', 'leave-approvals'].includes(s.id)) };
+  return { ...actual, SCREENS: actual.SCREENS.filter(s => ['attendance', 'complaint-management'].includes(s.id)) };
 });
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -55,7 +55,7 @@ it('renders role columns and saves a reviewed role change with its revision and 
 it('keeps a failed save open and lets the administrator discard the draft', async () => {
   api.put.mockRejectedValue(new Error('Another administrator changed permissions. Reload and review your changes again.'));
   render(<ConfigProvider theme={{ token: { motion: false } }}><ScreenPermissions /></ConfigProvider>);
-  fireEvent.change(screen.getByLabelText('Search screens'), { target: { value: 'Leave Requests' } });
+  fireEvent.change(screen.getByLabelText('Search screens'), { target: { value: 'Complaints' } });
   await waitFor(() => expect(button('Apply to draft')).not.toBeDisabled());
   fireEvent.click(button('Apply to draft'));
   fireEvent.click(button('Review & Save'));

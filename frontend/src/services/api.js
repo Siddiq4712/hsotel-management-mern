@@ -31,7 +31,8 @@ api.interceptors.request.use(async (config) => {
   const token = localStorage.getItem('token');
   const path = (config.url || '').split('?')[0];
   const catalogue = config.workspaceCatalogue && config.method === 'get' && path === '/inventories';
-  const scopedRoute = !catalogue && /^\/(warden|mess|menu-planning|inventories)(?:\/|$)|^\/outpass\/(warden|approve|reject)(?:\/|$)/.test(path);
+  const wardenApproval = workspace === 'warden' && /^\/exit-approvals(?:\/|$)/.test(path);
+  const scopedRoute = !catalogue && (wardenApproval || /^\/(warden|mess|menu-planning|inventories)(?:\/|$)|^\/outpass\/(warden|approve|reject)(?:\/|$)/.test(path));
   if (config.responseType === 'blob' && /\/mess\/.*(report|export)/i.test(path) && !config.reportFormatConfirmed) {
     const format = await requestReportFormat({ title: 'Choose export format', formats: ['xlsx'] });
     if (!format) throw new axios.CanceledError('Report generation cancelled.');
@@ -125,7 +126,7 @@ api.interceptors.response.use(
     }
     const message = error.response?.data?.message || error.message || 'An unexpected error occurred';
     if (requestUrl.startsWith('/oversight/') || requestUrl.startsWith('/outpass/') ||
-        requestUrl.startsWith('/workflow-settings/exit-policy')) return Promise.reject(Object.assign(new Error(message), { status }));
+        requestUrl.startsWith('/student/exit-requests') || requestUrl.startsWith('/exit-movement') || requestUrl.startsWith('/workflow-settings/exit-policy')) return Promise.reject(Object.assign(new Error(message), { status }));
     // Don't add "API Error:" prefix if it's just a 404 (Not Found)
     if (status === 404) {
       return Promise.reject(new Error(message));
@@ -350,11 +351,6 @@ export const wardenAPI = {
   getAttendance: (params) => api.get('/warden/attendance', { params }),
   updateAttendance: (id, data) => api.put(`/warden/attendance/${id}`, data),
 
-  // Leave Management - Complete
-  getLeaveRequests: (params) => api.get('/warden/leave-requests', { params }),
-  getPendingLeaves: () => api.get('/warden/leave-requests/pending'),
-  approveLeave: (id, data) => api.put(`/warden/leave-requests/${id}/approve`, data),
-  updateLeaveStatus: (id, data) => api.put(`/warden/leave-requests/${id}/status`, data),
 
   // Complaint Management - Complete
   getComplaints: (params) => api.get('/warden/complaints', { params }),
@@ -422,9 +418,6 @@ export const studentAPI = {
   // Fee Management
   getMyFees: (params) => api.get('/student/fees', { params }),
 
-  // Leave Management
-  applyLeave: (data) => api.post('/student/leave-requests', data),
-  getMyLeaves: () => api.get('/student/leave-requests'),
 
   // Complaint Management
   createComplaint: (data) => api.post('/student/complaints', data),
@@ -684,9 +677,7 @@ export const outpassAPI = {
 // Parent API
 export const parentAPI = {
   decideOutpass: (id, decision, remarks) => api.put(`/parent/outpasses/${id}/decision`, { decision, remarks }),
-  decideLeave: (id, decision, remarks) => api.put(`/parent/leaves/${id}/decision`, { decision, remarks }),
   decideReduction: (id, decision, remarks) => api.put(`/parent/day-reduction-requests/${id}/decision`, { decision, remarks }),
-  leaveDocument: (id) => api.get(`/parent/leave-requests/${id}/document`, { responseType: 'blob' }),
   reductionDocument: (id) => api.get(`/parent/day-reduction-requests/${id}/document`, { responseType: 'blob' }),
   getStudents: () => api.get('/parent/students'),
   getStudentDashboard: (studentId) => api.get(`/parent/dashboard/${studentId}`),
@@ -699,7 +690,6 @@ export const parentAPI = {
 export const tutorAPI = {
   getDashboard: () => api.get('/tutor/dashboard'),
   decideRequest: (entityType, id, data) => api.put(`/tutor/requests/${entityType}/${id}/decision`, data),
-  leaveDocument: (id) => api.get(`/tutor/leave-requests/${id}/document`, { responseType: 'blob' }),
   reductionDocument: (id) => api.get(`/tutor/day-reduction-requests/${id}/document`, { responseType: 'blob' }),
 };
 
@@ -711,6 +701,7 @@ export const workflowAPI = {
   getMyHostelSettings: (params) => api.get('/workflow-settings/my-hostel', { params }),
   listExitPolicyScopes: signal => api.get('/workflow-settings/exit-policy', { signal }),
   getExitPolicy: (hostelId, scope, signal) => api.get(`/workflow-settings/exit-policy/${hostelId}/${scope}`, { signal }),
+  previewExitPolicy: (id, scope, data) => api.post(`/workflow-settings/exit-policy/${id}/${scope}/preview`, data),
   publishExitPolicy: (hostelId, scope, data) => api.put(`/workflow-settings/exit-policy/${hostelId}/${scope}`, data),
 };
 

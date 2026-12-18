@@ -15,6 +15,7 @@ import Button from '../../components/common/Button';
 import GPSAttendanceScreen from './GPSAttendanceScreen';
 import { StudentExitList } from '../exit/StudentExit';
 import MyComplaintsScreen from './MyComplaintsScreen';
+import { HostelInformationLinks } from '../HostelInformationScreen';
 
 const sections = [
   ['exit', 'Exit requests'],
@@ -112,11 +113,12 @@ export default function StudentWorkflowScreen({ navigation, route }) {
   useEffect(() => {
     const key = route.params?.workflow;
     if (sections.some(([value]) => value === key)) choose(key);
-    if (['leave','reduction','gatepass'].includes(key)) choose('exit');
+    if (['reduction','gatepass'].includes(key)) choose('exit');
   }, [route.params?.workflow, route.params?.view, route.params?.request, choose, navigation]);
   useEffect(() => { if (!allowedSections.some(([key]) => key === section) && allowedSections.length) choose(allowedSections[0][0]); }, [section, allowedSections.map(([key]) => key).join(','), choose]);
   return <View style={styles.page}>
     <Header title="Student services" />
+    <View style={{ paddingHorizontal: 16 }}><HostelInformationLinks /></View>
     <ScrollView
       ref={segmentScroll}
       horizontal

@@ -18,7 +18,7 @@ describe('bulk import helpers', () => {
   it('returns the required bulk import columns for the enrollment template', () => {
     const columns = getRequiredImportColumns();
 
-    expect(columns.map(column => column.key)).toEqual(['name', 'roll_number', 'email', 'erp_batch_year', 'gender', 'room_number']);
+    expect(columns.map(column => column.key)).toEqual(['name', 'roll_number', 'email', 'erp_batch_year', 'gender', 'room_number', 'department']);
     expect(columns.filter(column => !column.optional).map(column => column.key)).toEqual(['name', 'roll_number', 'erp_batch_year', 'gender']);
     expect(columns.find(column => column.key === 'erp_batch_year').aliases).toContain('batch');
   });

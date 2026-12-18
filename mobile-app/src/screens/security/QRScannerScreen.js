@@ -54,6 +54,12 @@ const QRScannerScreen = ({ navigation, route }) => {
 
   const processToken = async (token) => {
     if (!can('gate-scan', 'create')) return;
+    if (/^(GX1|HX1)\./.test(token)) {
+      setManualToken('');
+      navigation.navigate('ExitVerification');
+      AppAlert.alert('Hostel trip', 'Use the exit verification scanner to review and confirm this QR.');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await outpassAPI.scanOutpassQR(token);

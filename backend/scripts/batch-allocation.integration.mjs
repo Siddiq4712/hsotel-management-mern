@@ -47,6 +47,16 @@ try {
   await Session.create({ name: '2097-2098 TEST', erp_batch_year: 2097, gender: 'male', hostel_id: origin.id, start_date: '2097-06-01', end_date: '2098-05-31' }, { transaction });
   // Keep the actual admission controllers and their nested savepoints inside
   // this test's rollback boundary, including controllers using unmanaged transactions.
+  // These manual and spreadsheet candidates do not exist in the external IMS.
+  // Keep real MySQL reads and writes for the hostel application.
+  const query = sequelize.query;
+  sequelize.query = function(sql, options) {
+    if (typeof sql === 'string' && sql.includes('.student_details s') && sql.includes('IN (:rolls)')) {
+      assert.ok(options.replacements.rolls.every(roll => /^98\d+$/.test(roll)));
+      return Promise.resolve([]);
+    }
+    return query.call(this, sql, options);
+  };
   const nativeTransaction = sequelize.transaction.bind(sequelize);
   sequelize.transaction = (options, callback) => typeof options === 'function'
     ? nativeTransaction({ transaction }, options)
@@ -107,7 +117,7 @@ try {
     assert.equal(retag.code, 400);
     assert.match(retag.body.message, /active students/);
     console.log('PASS: matching, role scope, stale previews, allocation, historical bills, single admission and mixed-hostel bulk import');
-  } finally { sequelize.transaction = nativeTransaction; }
+  } finally { sequelize.query = query; sequelize.transaction = nativeTransaction; }
 } finally {
   await transaction.rollback();
   await sequelize.close();

@@ -1,5 +1,5 @@
 import { usePermissions } from '../../context/PermissionContext';
-import { screenForView } from '../../../../shared/permissions.js';
+import { HOSTEL_INFORMATION, screenForView } from '../../../../shared/permissions.js';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Button, Drawer, Empty, Input, Menu } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -16,7 +16,9 @@ import {
 const oversightReports = [
   { id: 'academics-overview', label: 'Academics Overview', icon: BarChart2 },
   { id: 'mess-overview', label: 'Mess Overview', icon: ChefHat },
-  { id: 'students-and-reports', label: 'Students and Reports', icon: Users },
+  { id: 'students-and-reports', label: 'Students', icon: Users },
+  { id: 'reports', label: 'Reports', icon: FileText },
+  { id: 'room-occupancy', label: 'Room Occupancy Overview', icon: Bed },
 ];
 const principalMenu = [{ title: 'Workspace', items: [
   { id: 'dashboard', label: 'Hostel Overview', icon: Building2 }, ...oversightReports,
@@ -51,6 +53,7 @@ const MENU_STRUCTURE = {
         { id: 'students', label: 'Manage Residents', icon: Users },
         { id: 'manage-inventories', label: 'Manage Inventories', icon: Database },
         { id: 'room-management', label: 'Manage Rooms', icon: Bed },
+        { id: 'room-occupancy', label: 'Room Occupancy Overview', icon: Bed },
         { id: 'sessions', label: 'Manage Batches', icon: Calendar },
         { id: 'monthly-attendance-import', label: 'Monthly Attendance Import', icon: ClipboardCheck },
       ]
@@ -66,12 +69,9 @@ const MENU_STRUCTURE = {
     {
       title: 'Reports',
       items: [
-        {
-          id: 'admin-reports',
-          label: 'Mess Reports',
-          icon: FileText,
-          searchLabels: ['Monthly Mess Report', 'Daily Rate Report', 'Mess Expense Details', 'Additional Food Report'],
-        },
+        { id: 'reports', label: 'Reports', icon: FileText, searchLabels: [
+          'Student Report', 'Mess Expense Report', 'Attendance Report', 'Monthly Mess Bill', 'Inventory & Purchase',
+        ] },
       ]
     },
     {
@@ -122,7 +122,7 @@ const MENU_STRUCTURE = {
       title: 'Miscellaneous',
       items: [
         { id: 'holidays', label: 'Holidays', icon: CalendarDays },
-        { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen },
+        { id: 'legacy-gate-pass-requests', label: 'Legacy Gate Pass Requests', icon: Clipboard },
         { id: 'exit-movement', label: 'Hostel Checkout and Check-in', icon: DoorOpen },
         { id: 'workflow-settings', label: 'Workflow Settings', icon: Settings },
         { id: 'rebate', label: 'Legacy Rebates', icon: CreditCard },
@@ -131,9 +131,8 @@ const MENU_STRUCTURE = {
     {
       title: 'Requests',
       items: [
-        { id: 'leave-requests', label: 'Leave Requests', icon: Calendar },
+        { id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen, searchLabels: ['Gate Pass Requests', 'Checkout approvals'] },
         { id: 'warden-day-red', label: 'Mess Reductions', icon: FileText },
-        { id: 'outpass-approval', label: 'Gate Pass Requests', icon: Clipboard },
         { id: 'approve-room-requests', label: 'Room Requests', icon: Building },
         { id: 'complaints', label: 'Complaints', icon: MessageCircle },
       ]
@@ -162,7 +161,6 @@ const MENU_STRUCTURE = {
       title: 'Requests',
       items: [
         { id: 'exit-requests', label: 'Hostel Exit Requests', icon: DoorOpen },
-        { id: 'my-leaves', label: 'My Leaves', icon: Calendar },
         { id: 'day-reduction', label: 'Mess Reductions', icon: FileText },
         { id: 'outpass', label: 'Gate Pass', icon: Clipboard },
         { id: 'view-rooms', label: 'Rooms & Requests', icon: Building },
@@ -233,7 +231,7 @@ const MENU_STRUCTURE = {
 
 const Sidebar = ({ currentView, setCurrentView, isOpen, setIsOpen, isCollapsed, workspace, onCollapse }) => {
   const { user, logout } = useAuth();
-  const { can } = usePermissions();
+  const { can, policy } = usePermissions();
   const navigate = useNavigate();
   const { search: currentSearch } = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
@@ -249,18 +247,23 @@ const Sidebar = ({ currentView, setCurrentView, isOpen, setIsOpen, isCollapsed, 
 
   const filteredMenu = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    const sections = MENU_STRUCTURE[role] || [];
+    const sections = role === 'tutor' && policy?.tutorEmail
+      ? [{ title: 'Workspace', items: [{ id: 'exit-approvals', label: 'Exit Approvals', icon: DoorOpen }] }]
+      : MENU_STRUCTURE[role] || [];
     const notices = {title:'Communication',items:[{
       id:'exit-notices',label:'Notices',icon:MessageCircle,
       screens:['notifications','oversight-hostel'],
     }]};
-    return [...sections, notices].map(section => ({
+    const information = { title: 'Hostel information', items: Object.entries(HOSTEL_INFORMATION)
+      .filter(([, { roles }]) => roles.includes(role) && user?.role !== 'admin')
+      .map(([id, { label }]) => ({ id, label, icon: id === 'published-menu' ? ChefHat : CalendarDays })) };
+    return [...sections, information, notices].map(section => ({
       ...section,
       items: section.items.filter(item => (!item.adminOnly || user?.role === 'admin')
         && (item.screens || [screenForView(item.id, role)]).some(screen => can(screen))
         && (!query || [item.label, ...(item.searchLabels || [])].some(label => label.toLowerCase().includes(query)))),
     })).filter(section => section.items.length);
-  }, [role, searchQuery, user?.role, can]);
+  }, [role, searchQuery, user?.role, can, policy?.tutorEmail]);
 
   const items = filteredMenu.map(section => ({
     key: section.title, type: 'group', label: section.title,
@@ -285,12 +288,14 @@ const Sidebar = ({ currentView, setCurrentView, isOpen, setIsOpen, isCollapsed, 
     'hostel-overview': 'dashboard',
     'create-hostel': 'hostels',
     items: 'inventory',
+    'outpass-approval': 'legacy-gate-pass-requests',
     stock: 'inventory',
     'inventory-transactions': 'inventory',
     'purchase-by-store': 'purchase-orders',
-    'admin-reports/daily-rate': 'admin-reports',
-    'admin-reports/expenses': 'admin-reports',
-    'admin-reports/additional': 'admin-reports',
+    'admin-reports': 'reports',
+    'admin-reports/daily-rate': 'reports',
+    'admin-reports/expenses': 'reports',
+    'admin-reports/additional': 'reports',
   }[currentView] || currentView;
 
   const navigation = (collapsed, mobile = false) => <>
@@ -307,7 +312,7 @@ const Sidebar = ({ currentView, setCurrentView, isOpen, setIsOpen, isCollapsed, 
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No matching pages" />}
     </nav>
     <div className="workspace-sidebar-footer">
-      {role !== 'admin' &&role!== 'mess' && <Button type="text" block icon={<Smartphone size={18} />} aria-label="Download Mobile App"
+      {role !== 'admin' && <Button type="text" block icon={<Smartphone size={18} />} aria-label="Download Mobile App"
         href={role === 'parent' ? '/download-mobile-app' : undefined}
         aria-current={currentView === 'download-mobile-app' ? 'page' : undefined}
         title={collapsed ? 'Download Mobile App' : undefined}

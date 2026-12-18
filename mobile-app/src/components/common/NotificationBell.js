@@ -389,7 +389,7 @@ export function AccountNotifications({ userId, inline=false }) {
                   <Text style={styles.emptySubtitle}>
                     {offline
                       ? 'Connect to the internet to receive new notifications.'
-                      : 'Updates about mess bills, dining, leaves and campus notices will appear here.'}
+                      : 'Updates about mess bills, dining, exits and campus notices will appear here.'}
                   </Text>
                 </View>
               ) : (

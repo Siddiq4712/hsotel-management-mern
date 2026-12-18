@@ -6,9 +6,9 @@ import { normalizeChatRole } from '../config/chatRoleActions';
 export const ChatbotContext = createContext(undefined);
 
 const quickActions = {
-  student: ['🏠 My Room', "🍛 Today's Menu", '📋 My Leave', '💰 My Fees', '🔧 My Complaints'],
-  parent: ['👨‍🎓 Student Details', '🏠 Room', '📋 Leave Status', '💰 Fee Status', '📢 Notices'],
-  warden: ['🔎 Search Student', '🏠 Room Status', '📋 Leave Requests', '👥 Attendance', '🔧 Complaints'],
+  student: ['🏠 My Room', "🍛 Today's Menu", '📋 My exits', '💰 My Fees', '🔧 My Complaints'],
+  parent: ['👨‍🎓 Student Details', '🏠 Room', '💰 Fee Status', '📢 Notices'],
+  warden: ['🔎 Search Student', '🏠 Room Status', '📋 Exit approvals', '👥 Attendance', '🔧 Complaints'],
   admin: ['👥 Students', '🏠 Occupancy', '🔧 Complaints', '💰 Fees', '📊 Hostel Summary'],
   mess: ["🍛 Today's Menu", "📋 Tomorrow's Menu", '📝 Feedback', '⚠️ Food Complaint', '👥 Meal Attendance'],
 };

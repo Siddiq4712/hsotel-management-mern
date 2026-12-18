@@ -1,3 +1,4 @@
+import { collegeGuide,approvalGuide } from '../../../../shared/exitGuidance';
 import ExitRequests from './ExitRequests';
 import { defaults, residents, simulate } from '../workflow/simulation';
 import { purposes } from '../workflow/Editors';
@@ -9,12 +10,13 @@ function published(){
   return JSON.parse(localStorage.getItem('workflow-preview-v1:NEC · Boys Hostel 1')||'{}').versions?.[0]?.config || defaults();
 }
 const client={
-  load:()=>({...read(),studentName:residents[0].name,scope:'NEC · Boys Hostel 1 · '+residents[0].name,ready:true,presence:'Inside hostel',
+  guide:trip=>approvalGuide(published(),trip,residents[0]),
+  load:()=>({...read(),collegeGuide:collegeGuide(published()),studentName:residents[0].name,scope:'NEC · Boys Hostel 1 · '+residents[0].name,ready:true,presence:'Inside hostel',
     purposes:[...new Set([...purposes,...published().categories])]}),
   evaluate(trip){
     const result=simulate(published(),{...trip,student:0,used:0});
     if(result.error)throw Error(result.error);
-    return {...result,version:JSON.parse(localStorage.getItem('workflow-preview-v1:NEC · Boys Hostel 1')||'{}').versions?.length || 1};
+    return {...result,guide:approvalGuide(published(),trip,residents[0],result),version:JSON.parse(localStorage.getItem('workflow-preview-v1:NEC · Boys Hostel 1')||'{}').versions?.length || 1};
   },
   submit(trip,version,optional){
     const data=read();

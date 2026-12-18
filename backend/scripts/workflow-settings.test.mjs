@@ -253,10 +253,10 @@ test('tutor and workflow-settings permissions and notification policies work cle
   assert.equal(can(grants, 'tutor', 'tutor-portal', 'approve'), true);
   assert.equal(can(grants, 'student', 'tutor-portal', 'approve'), false);
   assert.equal(canCallApi(grants, 'tutor', '/api/tutor/dashboard', 'GET'), true);
-  assert.equal(canCallApi(grants, 'tutor', '/api/tutor/requests/leave/1/decision', 'PUT'), true);
+  assert.equal(canCallApi(grants, 'tutor', '/api/tutor/requests/leave/1/decision', 'PUT'), false);
   assert.equal(canCallApi(grants, 'student', '/api/tutor/dashboard', 'GET'), false);
   assert.equal(canCallApi(grants, 'student', '/api/workflow-settings/my-hostel', 'GET'), true);
-  assert.equal(canCallApi(grants, 'parent', '/api/parent/leaves/1/decision', 'PUT'), true);
+  assert.equal(canCallApi(grants, 'parent', '/api/parent/leaves/1/decision', 'PUT'), false);
   assert.equal(canCallApi(grants, 'parent', '/api/parent/day-reduction-requests/1/decision', 'PUT'), true);
 
   assert.deepEqual(
@@ -470,7 +470,7 @@ test('hostel Warden clears a late return and the resident can submit another pas
   assert.equal(canCallApi(defaultPermissions(), 'student', '/api/outpass/clear-late-return/42', 'PUT'), false);
 });
 
-test('Warden summary counts legacy and all current pending leave stages', async t => {
+test('Warden summary excludes retired leave metrics', async t => {
   t.mock.method(Role, 'findAll', async () => [{ roleId: 4 }]);
   t.mock.method(User, 'findOne', async () => resident);
   t.mock.method(Attendance, 'count', async () => 0);
@@ -482,7 +482,8 @@ test('Warden summary counts legacy and all current pending leave stages', async 
   });
   const summary = { status() { return this; }, json(data) { this.body = data; } };
   await getStudentSummaryForWarden({ user: warden, params: { student_id: resident.userId } }, summary);
-  assert.deepEqual(summary.body.data?.leaves, { totalLeaves: 6, pendingLeaves: 4 });
+  assert.ok(summary.body.data);
+  assert.equal('leaves' in summary.body.data,false);
 });
 
 test('standalone workflow upgrade installs both status updates and late-return clearance once', async t => {
@@ -587,10 +588,10 @@ test('an unavailable workflow policy leaves an outpass pending until a successfu
 test('Tutor approval stays pending during an IMS outage and succeeds after recovery', async t => {
   mockWorkflowPolicy(t, {});
   const tutor = { userId: 51, userMail: 'tutor@example.invalid', role: 'tutor' };
-  const leave = fixtureRow({ id: 42, student_id: resident.userId, hostel_id: 3, status: 'pending_tutor' });
+  const pass = fixtureRow({ id: 42, student_id: resident.userId, hostel_id: 3, status: 'pending' });
   const step = fixtureRow({ id: 61, stage: 'tutor', stage_order: 1, status: 'pending' });
   let unavailable = true;
-  t.mock.method(Leave, 'findByPk', async () => leave);
+  t.mock.method(Outpass, 'findByPk', async () => pass);
   t.mock.method(User, 'findByPk', async () => resident);
   t.mock.method(WorkflowApprovalStep, 'findAll', async () => [step]);
   t.mock.method(sequelize, 'query', async (_sql, { replacements }) => {
@@ -598,16 +599,16 @@ test('Tutor approval stays pending during an IMS outage and succeeds after recov
     return replacements.roll ? [{ staffId: 50 }] : [{ email: tutor.userMail }];
   });
   const decide = () => callController((req, res) => {
-    req.params.entityType = 'leave';
+    req.params.entityType = 'outpass';
     return decideTutorRequest(req, res);
   }, tutor, { decision: 'approved' });
   assert.equal((await decide()).code, 503);
-  assert.equal(leave.status, 'pending_tutor');
+  assert.equal(pass.status, 'pending');
   assert.equal(step.status, 'pending');
 
   unavailable = false;
   assert.equal((await decide()).code, 200);
-  assert.equal(leave.status, 'pending_warden');
+  assert.equal(pass.status, 'pending');
   assert.equal(step.status, 'approved');
 });
 

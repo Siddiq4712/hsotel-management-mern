@@ -442,16 +442,26 @@ export const bulkEnrollStudents = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Select between 1 and 250 students.' });
     }
     const results = { successful: 0, skipped: 0, roomsAllocated: 0, unassignedStudents: [], errors: [] };
-    let orderedStudents = students;
-    let imsRows;
-    if (studentOrder !== 'default' || departmentOrder !== 'none') {
+    const eligibleStudents = students.filter(student => {
       try {
-        imsRows = await findImsStudentsByRolls(students.map(student => student?.roll_number));
+        assertAdmissionSource(req.body.college, 'ims');
+        assertAdmissionSource(student?.college, 'ims');
+        return true;
+      } catch (error) {
+        results.errors.push({ name: normalizeRoll(student?.roll_number), error: error.message });
+        return false;
+      }
+    });
+    let orderedStudents = eligibleStudents;
+    let imsRows;
+    if (eligibleStudents.length && (studentOrder !== 'default' || departmentOrder !== 'none')) {
+      try {
+        imsRows = await findImsStudentsByRolls(eligibleStudents.map(student => student?.roll_number));
       } catch (error) {
         console.error('Unable to load IMS students for room allocation:', error.message);
         return res.status(500).json({ success: false, message: 'Unable to load IMS students for import.' });
       }
-      orderedStudents = orderStudentsForAllocation(students.map((student, index) => {
+      orderedStudents = orderStudentsForAllocation(eligibleStudents.map((student, index) => {
         const roll = normalizeRoll(student?.roll_number);
         const row = imsRows.get(roll);
         return { student, student_id: index + 1, roll_number: roll, name: row?.name, department: row?.department };
@@ -1359,25 +1369,6 @@ export const getDashboardStats = async (req, res) => {
         availableBeds,
       } = roomAnalysis.summary;
 
-      // Leave Request Stats for Chart
-      const leaveCounts = await Leave.findAll({
-         attributes: ['status', [sequelize.fn('COUNT', sequelize.col('Leave.id')), 'count']],
-         include: [{
-            model: User,
-            as: 'Student',
-            where: { hostel_id },
-            attributes: [],
-            required: true
-         }],
-         group: ['status'],
-         raw: true
-      });
-      const leaveStatus = leaveCounts.reduce((acc, curr) => {
-         acc[curr.status] = parseInt(curr.count) || 0;
-         return acc;
-      }, { pending: 0, approved: 0, rejected: 0 });
-      const totalLeaves = leaveCounts.reduce((sum, curr) => sum + (parseInt(curr.count) || 0), 0);
-
       // Complaint Status Stats for Chart
       const complaintCounts = await Complaint.findAll({
          attributes: ['status', [sequelize.fn('COUNT', sequelize.col('Complaint.id')), 'count']],
@@ -1398,24 +1389,8 @@ export const getDashboardStats = async (req, res) => {
       const totalComplaints = complaintCounts.reduce((sum, curr) => sum + (parseInt(curr.count) || 0), 0);
 
       // Quick Actions
-      const pendingLeaves = PENDING_LEAVE_STATUSES.reduce((sum, key) => sum + (leaveStatus[key] || 0), 0);
       const pendingComplaints = (complaintStatus.submitted || 0) + (complaintStatus.in_progress || 0);
 
-      const recentLeaves = await Leave.findAll({
-         where: { 
-            createdAt: { [Op.gte]: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) }
-         },
-         include: [{ 
-            model: User, 
-            as: 'Student', 
-            where: { hostel_id },
-            attributes: ['userId', 'userName'], 
-            required: true 
-         }],
-         order: [['createdAt', 'DESC']],
-         limit: 5
-      });
-      
       const recentComplaints = await Complaint.findAll({
          where: { 
             createdAt: { [Op.gte]: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) }
@@ -1499,16 +1474,12 @@ export const getDashboardStats = async (req, res) => {
             occupiedBeds,
             availableBeds,
             
-            pendingLeaves,
             pendingReductions,
-            totalLeaves,
-            leaveStatus,
 
             pendingComplaints,
             totalComplaints,
             complaintStatus,
 
-            recentLeaves,
             recentComplaints,
 
             attendanceStatus,
@@ -2962,9 +2933,7 @@ export async function readStudentProfileRecords({ hostel_id, student_id, allowed
   const nextMonth = monthStart.clone().add(1, 'month');
   const scoped = { hostel_id, student_id };
   const billingPeriod = { ...scoped, year: today.year(), month: today.month() + 1 };
-  const leaveScope = enrollment ? { student_id, hostel_id } : { student_id };
   const lookups = [
-    ['leaves', 'leave-approvals', Leave, leaveScope, ['id', 'status', 'leave_type', 'from_date', 'to_date']],
     ['outpasses', 'outpass-approvals', Outpass, scoped, ['id', 'status', 'purpose', 'destination', 'from_date', 'to_date', 'exit_time', 'return_time']],
     ['suspensions', 'suspensions', Suspension, { student_id }, ['id', 'status', 'start_date', 'end_date']],
     ['complaints', 'complaint-management', Complaint, { student_id }, ['id', 'status', 'subject', 'createdAt']],
@@ -2973,7 +2942,6 @@ export async function readStudentProfileRecords({ hostel_id, student_id, allowed
     ['messBills', 'mess-fees', MessBill, billingPeriod, ['id', 'status', 'amount', 'due_date']],
   ];
   const metrics = [
-    ['pendingLeaves', 'leave-approvals', () => Leave.count({ where: { ...leaveScope, status: { [Op.in]: PENDING_LEAVE_STATUSES } } })],
     ['pendingGatePasses', 'outpass-approvals', () => Outpass.count({ where: { ...scoped, status: 'pending' } })],
     ['openComplaints', 'complaint-management', () => Complaint.count({ where: { student_id, status: { [Op.in]: ['submitted', 'in_progress'] } } })],
     ['pendingRoomRequests', 'room-requests', () => RoomRequest.count({ where: { ...scoped, status: 'pending' } })],
@@ -2983,8 +2951,6 @@ export async function readStudentProfileRecords({ hostel_id, student_id, allowed
       where: { ...scoped, active: true, date: { [Op.gte]: monthStart.format('YYYY-MM-DD'), [Op.lt]: nextMonth.format('YYYY-MM-DD') } } })],
     ['currentGatePass', 'outpass-approvals', () => Outpass.findOne({ where: { ...scoped, status: 'outside' },
       attributes: ['purpose', 'to_date'], order: [['exit_time', 'DESC']], raw: true })],
-    ['currentLeave', 'leave-approvals', () => Leave.findOne({ where: { ...leaveScope, status: 'approved',
-      from_date: { [Op.lt]: tomorrow }, to_date: { [Op.gte]: today.toDate() } }, attributes: ['to_date'], order: [['to_date', 'DESC']], raw: true })],
     ['currentSuspension', 'suspensions', () => Suspension.findOne({ where: { student_id, status: 'active', start_date: { [Op.lt]: tomorrow },
       [Op.or]: [{ end_date: null }, { end_date: { [Op.gte]: today.toDate() } }] }, attributes: ['end_date'], order: [['start_date', 'DESC']], raw: true })],
   ];
@@ -3071,11 +3037,6 @@ export const getStudentSummaryForWarden = async (req, res) => {
     const totalComplaints = await Complaint.count({ where: { student_id, hostel_id } });
     const pendingComplaints = await Complaint.count({ where: { student_id, hostel_id, status: 'Pending' } });
     
-    // 3. Leaves / Outpasses
-    const leaveScope = { student_id, [Op.or]: [{ hostel_id }, { hostel_id: null }] };
-    const totalLeaves = await Leave.count({ where: leaveScope });
-    const pendingLeaves = await Leave.count({ where: { ...leaveScope, status: { [Op.in]: PENDING_LEAVE_STATUSES } } });
-
     // 4. Room
     const activeRoomAllotment = await RoomAllotment.findOne({
       where: { student_id, is_active: true },
@@ -3091,7 +3052,6 @@ export const getStudentSummaryForWarden = async (req, res) => {
       data: {
         attendance: { presentDays, totalDays },
         complaints: { totalComplaints, pendingComplaints },
-        leaves: { totalLeaves, pendingLeaves },
         room: roomDetails,
       }
     });

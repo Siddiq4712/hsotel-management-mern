@@ -21,15 +21,17 @@ const STATUS_FILTERS = [
   ['full', 'Full'],
   ['partial', 'Partial'],
   ['empty', 'Empty'],
+  ['unavailable', 'Unavailable'],
 ];
 
 const STATUS_BADGE = {
+  unavailable: { label: 'Unavailable', bg: colors.warningSoft, fg: colors.warning },
   full: { label: 'Full', bg: colors.primarySoft, fg: colors.primary },
   partial: { label: 'Partial', bg: colors.warningSoft, fg: colors.warning },
   empty: { label: 'Empty', bg: colors.successSoft, fg: colors.success },
 };
 
-export default function RoomOccupancyDetailsModal({ visible, onClose, stats, navigation }) {
+export default function RoomOccupancyDetailsModal({ visible, onClose, stats, navigation, fetchRoomDetails = wardenAPI.getRoomOccupancy, renderRoomActions = null }) {
   const analysis = stats?.roomAnalysis;
   const summary = analysis?.summary || stats || {};
   const byRoomType = analysis?.byRoomType || [];
@@ -51,14 +53,14 @@ export default function RoomOccupancyDetailsModal({ visible, onClose, stats, nav
       if (nextStatus !== 'all') params.status = nextStatus;
       if (nextTypeId !== 'all') params.room_type_id = nextTypeId;
       if (nextSearch.trim()) params.search = nextSearch.trim();
-      const res = await wardenAPI.getRoomOccupancy(params);
+      const res = await fetchRoomDetails(params);
       setRooms(res?.data?.data || []);
     } catch (error) {
       setRoomsError(error?.response?.data?.message || 'Unable to load room occupancy details.');
     } finally {
       setRoomsLoading(false);
     }
-  }, [statusFilter, roomTypeFilter.id, search]);
+  }, [statusFilter, roomTypeFilter.id, search, fetchRoomDetails]);
 
   useEffect(() => {
     if (visible && activeTab === 'rooms') {
@@ -239,6 +241,7 @@ export default function RoomOccupancyDetailsModal({ visible, onClose, stats, nav
                         Occupants: {room.occupants.map((o) => (o.roll_number ? `${o.roll_number} (${o.userName})` : o.userName)).join(', ')}
                       </Text>
                     )}
+                    {renderRoomActions?.(room, loadRooms)}
                   </Card>
                 );
               })}

@@ -1,5 +1,4 @@
 import { uploadReductionDocument, reductionDocument, reviseReduction, decideReduction } from '../controllers/reductionController.js';
-import { getLeaveDocument } from '../controllers/studentController.js';
 import { getComplaintPhoto } from '../utils/complaintPhotos.js';
 import express from 'express';
 import { previewWardenRooms, createWardenRooms, deleteWardenRooms } from '../controllers/bulkRoomsController.js';
@@ -9,8 +8,6 @@ import {
   enrollStudent, getStudents, getAvailableRooms, allotRoom, getDashboardStats, getWardenRoomOccupancyDetails, getSessions,
   // Attendance Management
   markAttendance, getAttendance,
-  // Leave Management
-  getLeaveRequests, getPendingLeaves, approveLeave,
   // Complaint Management
   getComplaints, getPendingComplaints, updateComplaint,
   // Suspension Management
@@ -93,12 +90,6 @@ router.post('/attendance/bulks', bulkMonthEndMandays);
 router.get('/attendance', getAttendance);
 router.put('/attendance/:id', updateAttendance);
 
-/* ---------- LEAVE MANAGEMENT ---------- */
-router.get('/leave-requests', getLeaveRequests);
-router.get('/leave-requests/pending', getPendingLeaves);
-router.get('/leave-requests/:id/document', getLeaveDocument);
-router.put('/leave-requests/:id/approve', approveLeave);
-router.put('/leave-requests/:id/status', approveLeave);
 
 /* ---------- COMPLAINT MANAGEMENT ---------- */
 router.get('/complaints', getComplaints);

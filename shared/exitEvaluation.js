@@ -1,6 +1,9 @@
+import {evaluateV2} from './exitWorkflowV2.js';
 export const purposes=['Home visit','Outing','Medical','Emergency','Internship'];
 
 export const items = ['Checkout', 'Leave letter', 'Gate pass', 'Mess reduction'];
+// Published policies and historical snapshots retain their original column indices.
+export const requestItems = items.filter((_, index) => index !== 1);
 export const roles = ['Parent', 'Tutor', 'Associate Warden', 'Warden', 'Admin', 'Principal'];
 export const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 export const periods = ['Weekday · before hours','Weekday · working hours','Weekday · after hours','Saturday · working hours','Saturday · evening','Sunday · outing','Holiday / vacation'];
@@ -51,7 +54,44 @@ export function sequence(matrix, mode, active) {
     ...approvers.filter(r=>!['Parent','Tutor'].includes(r))].filter(Boolean).join(' → ');
   return approvers.join(mode==='Parallel'?' + ':' → ');
 }
+// Both intervals are half-open. Compare local college dates, independent of device time zone.
+function firstWorkingDay(config, input, dayType) {
+  const last = Date.parse(input.returnAt.slice(0,10)+'T00:00Z');
+  for (let cursor = Date.parse(input.depart.slice(0,10)+'T00:00Z'); cursor <= last; cursor += 86400000) {
+    const date = new Date(cursor).toISOString().slice(0,10);
+    if (dayType(date) !== 'Working day') continue;
+    const until = new Date(cursor).getUTCDay() === 6 ? config.saturday : config.end;
+    if (config.start < until && input.depart < date+'T'+until && input.returnAt > date+'T'+config.start)
+      return date;
+  }
+  return null;
+}
+
+export function checkoutMatrix(matrix, required) {
+  return matrix.map((row,i) => i !== roles.indexOf('Tutor') ? row :
+    [required ? 'Approve' : row[0] === 'Approve' ? 'Hidden' : row[0], ...row.slice(1)]);
+}
+
 export function evaluateExit(config, input, student, now = Date.now()) {
+  const outcome = evaluatePolicy(config,input,student,now);
+  if (outcome.error) return outcome;
+  outcome.items = outcome.items.filter(item => requestItems.includes(item.name));
+  outcome.result = outcome.items.map(item => item.status);
+  // Removing the only configured approval must never silently authorize checkout.
+  if (!outcome.blocked && !outcome.tutorDate) {
+    const source = config.rules.find(rule => rule.id === outcome.ruleId) || config;
+    const tutorOnly = outcome.resolved
+      ? outcome.resolved.plans.Checkout.stages.length === 0
+      : source.matrix[roles.indexOf('Tutor')][0] === 'Approve' &&
+        !source.matrix.some((row,i) => roles[i] !== 'Tutor' && row[0] === 'Approve');
+    if (tutorOnly) outcome.blocked = 'No checkout approver is configured outside college hours. Contact your hostel office.';
+  }
+  if (outcome.resolved) outcome.resolved.requirements = outcome.result;
+  return outcome;
+}
+
+function evaluatePolicy(config, input, student, now) {
+  if(config.schemaVersion===2)return evaluateV2(config,input,student,now,evaluatePolicy);
   const start = Date.parse(input.depart + '+05:30');
   const end = Date.parse(input.returnAt + '+05:30');
   const hours = (end-start)/3600000;
@@ -79,13 +119,9 @@ export function evaluateExit(config, input, student, now = Date.now()) {
   const eligible=hours>config.minimum*24 && config.categories.includes(input.purpose);
   const result=['Required',...(weekly?.requirements||['Disabled','Disabled']),eligible?config.reduction:'Ineligible'];
   rule?.requirements.forEach((v,i)=>{if(i && v!=='Inherit' && (i!==3||eligible)) result[i]=v;});
-  for (let cursor=Date.parse(day+'T00:00:00Z')+86400000; cursor<end+19800000; cursor+=86400000) {
-    const nextDay=new Date(cursor).toISOString().slice(0,10);
-    if (dayType(nextDay)==='Working day' && nextDay+'T'+config.start<input.returnAt) {
-      result[1]='Required';
-      reasons.push('Leave required for working hours on '+nextDay+'.');
-    }
-  }
+  result[1]='Disabled';
+  const tutorDate=firstWorkingDay(config,input,dayType);
+  if (tutorDate) reasons.push('Checkout needs tutor approval because this trip overlaps college hours on '+tutorDate+'.');
   reasons.push(eligible?'Reduction duration and category match.':'Reduction needs an eligible purpose and more than '+config.minimum+' days.');
   let restrictionMessage='';
   for (const restriction of restrictions) {
@@ -100,6 +136,7 @@ export function evaluateExit(config, input, student, now = Date.now()) {
     reasons.push(target+' restricted from '+restriction.from+' through '+restriction.until+'.');
   }
   const policy=rule||config;
+  const matrix=checkoutMatrix(policy.matrix,!!tutorDate);
   const gate=key=>rule?.[key] && rule[key]!=='Inherit'?rule[key]:config[key];
   const enabled=result.map(v=>['Required','Automatic'].includes(v));
   const blocked=restrictionMessage || (hours>config.limit*24?'Maximum duration exceeded':
@@ -109,10 +146,10 @@ export function evaluateExit(config, input, student, now = Date.now()) {
   const documents=papers.filter((doc,i)=>doc && enabled[i]);
   const requests=items.map((name,i)=>({
     name,status:result[i],document:papers[i],
-    approvers:sequence(i===3?config.matrix:policy.matrix,i===3?config.mode:policy.mode,items.map((_,j)=>i===j)),
+    approvers:sequence(i===3?config.matrix:matrix,i===3?config.mode:policy.mode,items.map((_,j)=>i===j)),
   }));
-  return {blocked, reasons, result, items:requests, ruleId:rule?.id, days:Math.min(config.cap,Math.floor(hours/24)), details:{
-    'Departure approval':sequence(policy.matrix,policy.mode,[...enabled.slice(0,3),false]),
+  return {tutorDate,blocked, reasons, result, items:requests, ruleId:rule?.id, days:Math.min(config.cap,Math.floor(hours/24)), details:{
+    'Departure approval':sequence(matrix,policy.mode,[...enabled.slice(0,3),false]),
     'Reduction approval':eligible && !['Disabled','Blocked'].includes(result[3])?sequence(config.matrix,config.mode,[false,false,false,true]):'Not applicable',
     'Required documents':documents.join(', ')||'None',
     'Hostel checkout':config.checkout,'Campus exit':gate('exit'),'Campus return':gate('entry'),'Hostel check-in':config.checkin,

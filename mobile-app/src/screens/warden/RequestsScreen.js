@@ -18,7 +18,7 @@ import RoomRequestsScreen from './RoomRequestsScreen';
 import colors from '../../theme/colors';
 import { radius, spacing } from '../../theme/layout';
 
-export const requestAliases = { Leaves: 'exit', MessReductions: 'exit', GatePasses: 'exit', Complaints: 'complaints' };
+export const requestAliases = { MessReductions: 'exit', GatePasses: 'exit', Complaints: 'complaints' };
 const sections = [
   ['exit', 'Exits', 'exit-approvals'],
   ['complaints', 'Complaints', 'complaint-management'],

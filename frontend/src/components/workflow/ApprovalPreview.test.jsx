@@ -11,19 +11,19 @@ test('review assigned applications and advance one trip without changing the nex
     render(<ApprovalPreview/>);
     fireEvent.click(screen.getAllByText('Review')[0]);
     const box=within(await screen.findByRole('dialog'));
-    expect(box.getByText('Request EX-1042')).toBeVisible();
+    expect(box.getByText('Request 1042')).toBeVisible();
     fireEvent.click(box.getByLabelText('Gate pass'));
     fireEvent.click(box.getByText(/Approve selected/));
     fireEvent.click(await screen.findByText('Confirm approval'));
     await waitFor(()=>expect(box.getByText(/Approve & next/)).toHaveTextContent('(1)'));
     fireEvent.click(box.getByText(/Approve & next/));
     fireEvent.click(await screen.findByText('Confirm approval'));
-    await screen.findByText('Request EX-1043');
+    await screen.findByText('Request 1043');
     const rows=JSON.parse(localStorage.getItem('approval-demo-v1'));
     expect(rows[0].status).toBe('Approved');
     expect(rows[1].status).toBe('Pending');
     fireEvent.click(box.getByText('Open full page'));
-    await screen.findByRole('heading',{name:'Request EX-1043'});
+    await screen.findByRole('heading',{name:'Request 1043'});
     const main=within(screen.getByRole('main'));
     fireEvent.click(main.getByText('Request correction'));
     const save=await screen.findByText('Save correction');
@@ -42,18 +42,23 @@ test('review assigned applications and advance one trip without changing the nex
 test('live queue uses only server requests and submits the selected revision',async()=>{
   vi.stubGlobal('matchMedia',()=>({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){}}));
   vi.stubGlobal('ResizeObserver',class {observe(){} unobserve(){} disconnect(){}});
-  const row={id:321,name:'Test Reviewer Trip',dept:'CSE',room:'101',hostel:'Test Hostel',roll:'T1',batch:2025,
+  const row={id:321,tutorMail:{label:'Delivery failed',canResend:true},name:'Test Reviewer Trip',dept:'CSE',room:'101',hostel:'Test Hostel',roll:'T1',batch:2025,
     start:Date.now()+3600000,submitted:Date.now(),status:'Pending',events:[],revision:3,
     trip:{depart:'2099-05-05T09:00',returnAt:'2099-05-05T18:00',destination:'Salem',purpose:'Medical'},
     items:[{title:'Checkout',status:'Pending'},{title:'Gate pass',status:'Awaiting Parent'}]};
   const reply=data=>({data:{role:'Warden',hostels:['Test Hostel'],data}});
-  const get=vi.spyOn(api,'get').mockResolvedValueOnce(reply([row])).mockResolvedValue(reply([]));
+  const get=vi.spyOn(api,'get').mockResolvedValueOnce(reply([row])).mockResolvedValueOnce(reply([{...row,tutorMail:{label:'Queued',canResend:false}}])).mockResolvedValue(reply([]));
   const post=vi.spyOn(api,'post').mockResolvedValue({data:{success:true}});
   try{
     render(<ApprovalPreview live/>);
     fireEvent.click(await screen.findByText('Review'));
     const box=within(await screen.findByRole('dialog'));
     expect(box.getByLabelText('Gate pass')).toBeDisabled();
+    expect(box.getByText('Delivery failed')).toBeVisible();
+    fireEvent.click(box.getByText('Resend tutor email'));
+    await box.findByText('Queued');
+    expect(post).toHaveBeenCalledWith('/exit-approvals/321/resend-tutor');
+    expect(box.queryByText('Resend tutor email')).toBeNull();
     fireEvent.click(box.getByText(/Approve & next/));
     fireEvent.click(await screen.findByText('Confirm approval'));
     await waitFor(()=>expect(post).toHaveBeenCalledWith('/exit-approvals/321/decision',

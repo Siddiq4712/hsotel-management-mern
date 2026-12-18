@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, ScrollView, useWindowDimensions, View } from 'react-native';
+import { AppState, ActivityIndicator, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -107,6 +107,25 @@ export function useExitData(load){
     refresh(controller.signal);
     return ()=>controller.abort();
   },[refresh]));
+  useFocusEffect(useCallback(()=>{
+    const clocks=[...(data?.gates||[]),...(data?.requests||[]).map(r=>r.gate).filter(Boolean)];
+    if(!clocks.length&&!data?.gates&&!(data?.requests||data?.data||[]).some?.(row=>row.campus))return;
+    if(!load)return;
+    const controller=new AbortController();
+    let pending=false;
+    const sync=async()=>{
+      if(pending||AppState.currentState!=='active')return;
+      pending=true;
+      try{
+        const next=await load(controller.signal);
+        if(!controller.signal.aborted){setData(next);setError('');}
+      }catch{if(!controller.signal.aborted)setError('Gate status may be stale. Pull to refresh.');}finally{pending=false;}
+    };
+    const delay=Math.min(30000,...clocks.filter(g=>g.nextTransition).map(g=>g.nextTransition-g.serverTime+150));
+    const timer=setInterval(sync,error?5000:Math.max(delay,500));
+    const listener=AppState.addEventListener('change',state=>{if(state==='active')sync();});
+    return ()=>{controller.abort();clearInterval(timer);listener.remove();};
+  },[load,data,error]));
   return {data,error,loading,refresh};
 }
 export { default as Page } from '../../components/common/DetailPage';

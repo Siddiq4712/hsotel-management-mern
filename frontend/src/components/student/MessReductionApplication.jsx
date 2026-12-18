@@ -81,7 +81,7 @@ export default function MessReductionApplication() {
   });
   const requestForm = <div className="student-request-tab-content">
     <Alert persistent type="info" showIcon message="Documented requests need warden or admin approval"
-      description="Attendance and billing are separate. Only approved operational days reduce food charges. Approval marks the requested dates OD for internship/OD, or Absent for medical leave/study holiday. Water and other charges are unchanged." />
+      description="Attendance and billing are separate. Only approved operational days reduce food charges. Approval marks the requested dates OD for internship/OD, or Absent for medical absence or study holiday. Water and other charges are unchanged." />
     <RequestPanel title={editing ? `Resubmit request #${editing.id}` : 'Apply for a reduction'} padded>
       <form onSubmit={submit} className="student-request-form space-y-4">
         <div className="grid md:grid-cols-2 gap-4">

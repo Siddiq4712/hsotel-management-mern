@@ -11,7 +11,6 @@ const CATEGORY_MAP = {
   stock: { category: 'Inventory', icon: 'package' },
   notice: { category: 'Campus', icon: 'bell' },
   welcome: { category: 'Campus', icon: 'bell' },
-  leave: { category: 'Services', icon: 'calendar' },
   complaint: { category: 'Services', icon: 'wrench' },
   room: { category: 'Housing', icon: 'bed' },
   outpass: { category: 'Outpass', icon: 'door' },
@@ -106,12 +105,16 @@ export async function readNotificationCache(storage, userId) {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed?.items)) return null;
-    return {
-      items: parsed.items,
-      unreadCount: Number(parsed.unreadCount) || 0,
-      total: Number(parsed.total) || parsed.items.length,
+    const removed = parsed.items.filter(item => item?.type === 'leave');
+    const items = parsed.items.filter(item => item?.type !== 'leave');
+    const result = {
+      items,
+      unreadCount: Math.max(0, (Number(parsed.unreadCount) || 0) - removed.filter(item => item.status === 'unread').length),
+      total: Math.max(0, (Number(parsed.total) || parsed.items.length) - removed.length),
       latestId: Number(parsed.latestId) || 0,
     };
+    if (removed.length) await writeNotificationCache(storage, userId, result);
+    return result;
   } catch {
     return null;
   }

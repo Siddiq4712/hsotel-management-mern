@@ -1,4 +1,4 @@
-import { items, roles } from '../../shared/exitEvaluation.js';
+import { items, roles, checkoutMatrix } from '../../shared/exitEvaluation.js';
 import { ExitItem, ExitTask, ExitEvent, ExitRequest } from '../models/exitRequest.js';
 import sequelize from '../config/database.js';
 
@@ -6,11 +6,16 @@ const fail=(message,status=409)=>{throw Object.assign(new Error(message),{status
 export function policyFor(snapshot,name){
   const policy=snapshot?.policy;
   if(!policy)fail('Missing workflow snapshot.');
+  if(snapshot.resolved)return snapshot.resolved.plans[name]||fail("Missing saved approval plan.");
   if(!snapshot.ruleId||name==='Mess reduction')return policy;
   return policy.rules.find(r=>r.id===snapshot.ruleId)||fail('Missing saved rule.');
 }
 export function access(snapshot,name,role){
-  return policyFor(snapshot,name).matrix[roles.indexOf(role)]?.[items.indexOf(name)] || 'Hidden';
+  if(snapshot?.resolved)return snapshot.resolved.plans[name]?.access[role]||"Hidden";
+  let {matrix}=policyFor(snapshot,name);
+  if(name==='Checkout' && role==='Tutor' && typeof snapshot.tutorRequired==='boolean')
+    matrix=checkoutMatrix(matrix,snapshot.tutorRequired);
+  return matrix[roles.indexOf(role)]?.[items.indexOf(name)] || 'Hidden';
 }
 export function advance(item){
   const remaining=item.tasks.filter(t=>!t.done);
@@ -24,8 +29,8 @@ export function prepare(snapshot,entries){
     if(item.tasks)return item;
     if(!items.includes(item.name)||!['Pending','Correction required'].includes(item.status))
       fail('Manual review required for this request.');
-    const {mode}=policyFor(snapshot,item.name);
-    const tasks=roles.flatMap((role,index)=>access(snapshot,item.name,role)==='Approve'?
+    const {mode,stages}=policyFor(snapshot,item.name);
+    const tasks=stages?stages.flatMap((group,stage)=>group.map(role=>({role,stage,done:false}))):roles.flatMap((role,index)=>access(snapshot,item.name,role)==='Approve'?
       [{role,stage:mode==='Parallel'?0:mode==='Mixed'&&index<2?0:index,done:false}]:[]);
     const prepared=advance({...item,tasks,documentVersion:item.document?1:0});
     return item.status==='Correction required'?{...prepared,status:item.status}:prepared;

@@ -10,13 +10,6 @@ import {
   getMessBills,
   getMessBillById,
   getMyMessCharges,
-  applyLeave,
-  uploadLeaveDocument,
-  getLeaveDocument,
-  getMyLeaves,
-  getLeaveById,
-  updateLeave,
-  deleteLeave,
   createComplaint,
   getMyComplaints,
   getComplaintById,
@@ -75,8 +68,9 @@ const createOrderLimiter = rateLimit({
 router.use(auth);
 router.use(authorize(['student']));
 
-import { addExitAction, listExits, previewExit, saveExitDraft, uploadExitFiles, submitExit, cancelExit } from '../controllers/exitRequestController.js';
+import { verifyCampus, addExitAction, listExits, previewExit, saveExitDraft, uploadExitFiles, submitExit, cancelExit } from '../controllers/exitRequestController.js';
 router.get('/exit-requests', listExits);
+router.post('/exit-requests/:id/campus', rateLimit({windowMs:60000,limit:20,keyGenerator:req=>String(req.user.userId)}), verifyCampus);
 router.post('/exit-requests/preview', previewExit);
 router.post('/exit-requests/draft', saveExitDraft);
 router.post('/exit-requests', uploadExitFiles, submitExit);
@@ -107,13 +101,6 @@ router.get('/roommates', getRoommates);
 router.get('/mess-bills', getMessBills);
 router.get('/mess-bills/:id', getMessBillById);
 
-/* ---------- LEAVE MANAGEMENT ---------- */
-router.post('/leave-requests', uploadLeaveDocument, applyLeave);
-router.get('/leave-requests', getMyLeaves);
-router.get('/leave-requests/:id/document', getLeaveDocument);
-router.get('/leave-requests/:id', getLeaveById);
-router.put('/leave-requests/:id', uploadLeaveDocument, updateLeave);
-router.delete('/leave-requests/:id', deleteLeave);
 
 /* ---------- COMPLAINT MANAGEMENT ---------- */
 router.post('/complaints', uploadComplaintPhotos, createComplaint);

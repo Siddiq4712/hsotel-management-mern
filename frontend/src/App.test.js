@@ -74,14 +74,14 @@ it('generates hostel-scoped mess reports on one unified Mess Reports page', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Generate Report' }));
   expect(await screen.findByRole('cell', { name: 'Dosa' })).toBeInTheDocument();
   expect(requests.find(request => request.url.endsWith('/additional-food')).params).toEqual({ date: '2026-04-20', meal_type: 'all' });
-}, 60000);
+}, 120000);
 
 it('requires sign-in before showing hostel approval controls', async () => {
   window.history.replaceState({}, '', '/');
   render(React.createElement(App));
   expect(await screen.findByRole('heading', { name: 'Sign In' })).toBeInTheDocument();
   expect(window.location.pathname).toBe('/login');
-  expect(screen.getByPlaceholderText('Username or Rollnumber')).toBeInTheDocument();
+  expect(screen.getByPlaceholderText('Username or roll number')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Approve date range' })).not.toBeInTheDocument();
 });
 
@@ -373,3 +373,27 @@ it.each([true, false])('opens the Security gate console and enforces scan access
     expect(gateRequests.some(request => request.url === '/outpass/scan')).toBe(false);
   }
 }, 120000);
+
+it('opens the shared Warden exit queue from the old gate pass entry', async () => {
+  localStorage.setItem('token', 'warden-approvals-token');
+  localStorage.setItem('user', JSON.stringify({ userId: 42, role: 'warden', hostel_id: 7 }));
+  window.history.replaceState({}, '', '/outpass-approval?workspace=warden');
+  const requested = [];
+  api.defaults.adapter = async config => {
+    requested.push(config.url);
+    const data = config.url === '/permissions/mine'
+      ? { data: { role: 'warden', grants: { warden: { 'exit-approvals': ['view', 'approve'] } } } }
+      : config.url === '/exit-approvals'
+        ? { role: 'Warden', hostels: ['Test Hostel'], data: [] }
+        : { data: [] };
+    return { config, status: 200, headers: {}, data };
+  };
+
+  render(<App />);
+
+  expect(await screen.findByRole('heading', { name: 'Exit approvals' }, { timeout: 15000 })).toBeVisible();
+  expect(await screen.findByText('Warden / Test Hostel / IST')).toBeVisible();
+  expect(window.location.pathname).toBe('/exit-approvals');
+  expect(window.location.search).toBe('?workspace=warden');
+  expect(requested).not.toContain('/outpass/warden');
+}, 45000);

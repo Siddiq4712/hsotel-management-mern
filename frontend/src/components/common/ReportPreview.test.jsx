@@ -8,7 +8,11 @@ import { exportWorkbook, printTables } from '../../utils/reportExport';
 vi.mock('../../utils/reportExport', () => ({ exportWorkbook: vi.fn(), printTables: vi.fn() }));
 vi.mock('antd', () => {
   const Wrap = ({ children }) => <div>{children}</div>;
-  return { Space: Wrap, Modal: Wrap, Typography: { Text: Wrap, Paragraph: Wrap },
+  return { Space: Wrap, Modal: Wrap,
+    Dropdown: ({ children, menu }) => <div>{children}
+      <div role="menu">{menu.items.map(item => <button key={item.key} role="menuitem" onClick={() => menu.onClick(item)}>{item.label}</button>)}</div>
+    </div>,
+    Typography: { Text: Wrap, Paragraph: Wrap },
     Input: ({ value, onChange, 'aria-label': label }) => <input aria-label={label} value={value} onChange={onChange} />,
     Select: ({ mode, options, value, onChange, 'aria-label': label }) => <select aria-label={label} multiple={mode === 'multiple'} value={value ?? ''}
       onChange={event => onChange(mode === 'multiple' ? [...event.target.selectedOptions].map(option => option.value) : event.target.value)}>
@@ -58,4 +62,18 @@ it('combines per-column filters, prints their values, follows header sorting, an
   expect(screen.getByText(/25 of 25 rows/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Search report'), { target: { value: 'Nothing matches' } });
   expect(screen.getByRole('button', { name: 'Print' })).toBeDisabled();
+});
+
+it('offers one download menu and passes the active preview to the chosen format', () => {
+  const downloadReport = vi.fn();
+  render(<ReportPreview rows={rows} title="Consumption" downloadReport={downloadReport} />);
+  expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Print' })).toBeNull();
+  expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Excel', 'PDF', 'CSV']);
+  fireEvent.change(screen.getByLabelText('Search report'), { target: { value: 'Rice' } });
+  fireEvent.change(screen.getByLabelText('Cost min'), { target: { value: '10' } });
+  fireEvent.change(screen.getByLabelText('Sort report by'), { target: { value: 'Cost' } });
+  fireEvent.click(screen.getByRole('menuitem', { name: 'PDF' }));
+  expect(downloadReport).toHaveBeenCalledWith('pdf', { search: 'Rice', filters: { Cost: { min: '10' } },
+    sort: { field: 'Cost', order: 'ascend' } });
 });

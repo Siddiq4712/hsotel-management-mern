@@ -20,16 +20,13 @@ describe('Admin workspace switcher',()=>{
     useAuth.mockReturnValue({ user: { role: 'admin' } });
     render(<Header workspace={workspace} />);
     expect(screen.getByRole('img', { name: 'National Engineering College logo' })).toBeInTheDocument();
-    expect(screen.getByText(`${workspace} portal`)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^${workspace} portal$`, 'i'))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Workspace' })).toBeInTheDocument();
   });
-  it('shows assigned staff and dispatches the account ID',async()=>{
+  it('selects a hostel and dispatches the confirmed warden scope',async()=>{
     useAuth.mockReturnValue({user:{role:'admin',username:'admin'}});
     const change=vi.fn();
-    render(<Header workspace="admin" onWorkspaceChange={change} workspaceChoices={[
-      { id: 17, name: 'Warden 1', role: 'warden', hostel: { id: 5, name: 'Boys Hostel' } },
-      { id: 25, name: 'Mess 2', role: 'mess', hostel: { id: 6, name: 'LAPC Hostel' }, inventory: { id: 10, name: 'Boys Inventory' } },
-    ]} />);
+    render(<Header workspace="admin" onWorkspaceChange={change} workspaceHostelOptions={[{ id: 5, name: 'Boys Hostel' }]} />);
     const picker=screen.getByRole('button',{name:'Workspace'});
     expect(picker).toHaveAttribute('aria-expanded','false');
     fireEvent.click(picker);
@@ -37,7 +34,10 @@ describe('Admin workspace switcher',()=>{
     expect(screen.getAllByRole('menuitem')).toHaveLength(4);
     expect(picker).toHaveAttribute('aria-expanded','true');
     fireEvent.click(warden);
-    expect(change).toHaveBeenCalledWith('17');
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('radio',{name:/Boys Hostel/}));
+    fireEvent.click(screen.getByRole('button',{name:'Switch to Warden'}));
+    expect(change).toHaveBeenCalledWith({workspace:'warden',hostelId:5});
     expect(picker).toHaveAttribute('aria-expanded','false');
   });
   it('logs out from the bottom of the Workspace menu without switching workspace',async()=>{

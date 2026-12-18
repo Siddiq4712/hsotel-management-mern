@@ -208,8 +208,7 @@ const WardenDashboard = () => {
     return { pathname: `/${view}`, search: query.toString() };
   };
   const queues = [
-    { view: 'leave-requests', status: 'pending', label: 'Pending leave requests', count: stats.pendingLeaves, icon: FileText },
-    { view: 'outpass-approval', label: 'Pending outpasses', count: stats.outpasses?.pending, icon: DoorOpen },
+    { view: 'legacy-gate-pass-requests', label: 'Pending legacy gate passes', count: stats.outpasses?.pending, icon: DoorOpen },
     { view: 'complaints', status: 'open', label: 'Open complaints', count: stats.pendingComplaints, icon: MessageSquare },
     { view: 'warden-day-red', label: 'Mess reductions to review', count: stats.pendingReductions, icon: Utensils },
   ].filter(queue => can(screenForView(queue.view, 'warden')));
@@ -320,7 +319,7 @@ const WardenDashboard = () => {
             { label: 'Enroll Resident', icon: UserPlus, view: 'enroll-student' },
             { label: 'Rooms', icon: DoorOpen, view: 'create-room' },
             { label: 'Attendance', icon: CheckSquare, view: 'attendance' },
-            { label: 'Leaves', icon: Calendar, view: 'leave-requests' },
+            { label: 'Exit approvals', icon: Calendar, view: 'exit-approvals' },
           ].filter(action => can(screenForView(action.view, 'warden'))).map(action => (
             <Link key={action.view} className="warden-panel" to={dashboardLink(action.view)}>
               <span><action.icon size={19} aria-hidden="true" /></span><strong>{action.label}</strong>
@@ -374,8 +373,7 @@ const WardenDashboard = () => {
         <div className="warden-stat-grid">
           {[
             { title: 'Complaint Progress', labels: ['New', 'In progress', 'Resolved', 'Closed'], values: ['submitted', 'in_progress', 'resolved', 'closed'].map(status => stats.complaintStatus?.[status] ?? 0) },
-            { title: 'Leave Requests Status', labels: ['Pending', 'Approved', 'Rejected'], values: ['pending', 'approved', 'rejected'].map(status => stats.leaveStatus?.[status] ?? 0) },
-          ].map(chart => <Card key={chart.title} className="warden-dashboard-chart" title={chart.title}>
+          ].map(chart => <Card key={chart.title} className="warden-dashboard-chart" style={{gridColumn:"1 / -1"}} title={chart.title}>
             <div className="warden-chart-height">
               <Bar aria-label={chart.title} options={{ ...SHARED_CHART_OPTIONS, plugins: { ...SHARED_CHART_OPTIONS.plugins, legend: { display: false } } }}
                 data={{ labels: chart.labels, datasets: [{ data: chart.values, backgroundColor: '#6591ef', borderRadius: 5 }] }} />

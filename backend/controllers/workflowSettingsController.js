@@ -1,3 +1,5 @@
+import {describeTarget,publishOperations} from '../services/exitPublication.js';
+import {enabledFor} from '../services/exitRollout.js';
 import {
   getHostelWorkflowSettings,
   listWorkflowSettingsHistory,
@@ -106,6 +108,7 @@ const handleExitPolicy = action => async (req, res) => {
     if (!scope) return res.status(404).json({ success: false, message: 'Workflow scope is unavailable.' });
     const { scope: key, role } = scope;
     const ids = scope.hostelIds || [scope.id];
+    if(action==='preview'||action==='publish'&&req.body?.operations)return res.json({success:true,data:await publishOperations(scope,req.body||{},req.user,action==='preview',listSecurityOfficers)});
     const targets = await Promise.all(ids.map(id => getHostelWorkflowSettings(id)));
     const entryOf = target => target.configuration.hostel_exit?.[key];
     // Prefer an existing publication to an empty default when assignments change.
@@ -127,6 +130,7 @@ const handleExitPolicy = action => async (req, res) => {
     if (action === 'publish') {
       if (!scope.canEdit) return res.status(403).json({ success: false, message: 'This workflow is view only.' });
       const { policy, reason, expectedRevision } = req.body || {};
+      if(policy?.schemaVersion===2||targets.some(t=>entryOf(t)?.policy.schemaVersion===2||entryOf(t)?.lastGatePolicy))return res.status(409).json({message:'Use the versioned workflow editor.'});
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
         return res.status(400).json({ success: false, message: 'A workflow revision is required.' });
       }
@@ -176,13 +180,15 @@ const handleExitPolicy = action => async (req, res) => {
     }
     const [students, history, security] = await Promise.all([
       User.findAll({ where: { userId: { [Op.in]: [...enrollmentById.keys()] }, hostel_id: { [Op.in]:ids }, resident_type: 'student' },
-        attributes: ['userId', 'userName', 'roll_number', 'department_name'], order: [['userName', 'ASC']], raw: true }),
+        attributes: ['userId', 'userName', 'roll_number', 'department_name','hostel_id'], order: [['userName', 'ASC']], raw: true }),
       listWorkflowSettingsHistory(id, 50),
       role === 'admin' ? listSecurityOfficers() :
         listSecurityOfficers(Object.keys(currentEntry?.policy?.officers || {}).map(Number)),
     ]);
     const visible = entry => !entry || role !== 'principal' ? entry : {
-      ...entry, policy:{...entry.policy,rules:entry.policy.rules.filter(rule =>
+      reason:entry.reason, policy:{...entry.policy,
+        ...(entry.policy.exceptions&&{exceptions:entry.policy.exceptions.filter(e=>!e.students?.length||e.students.every(n=>enrollmentById.has(Number(n))))}),
+        rules:entry.policy.rules.filter(rule =>
         rule.student === 'All' || enrollmentById.has(Number(rule.student)))},
     };
     const versions = history.filter((row, i) => {
@@ -191,8 +197,18 @@ const handleExitPolicy = action => async (req, res) => {
     }).map(row => ({
       ...visible(row.configuration.hostel_exit[key]), revision: row.revision, by: row.actor_name, at: row.createdAt,
     }));
+    const managed=targets.every(t=>entryOf(t)?.policy);
+    const editorEnabled=targets.every(t=>enabledFor('EDITOR',t.hostel_id));
+    const published=managed?await Promise.all(targets.map(async t=>{
+      const versionsForHostel=t.hostel_id===id?history:await listWorkflowSettingsHistory(t.hostel_id,50);
+      return {...describeTarget(t,Date.now()),policy:visible(entryOf(t)).policy,versions:versionsForHostel.filter(row=>entryOf(row)).map(row=>({
+        reason:entryOf(row).reason,revision:row.revision,by:row.actor_name,at:row.createdAt
+      }))};
+    })):null;
     res.json({ success: true, data: {
-      ...scope, revision, entry: visible(currentEntry), versions, security,
+      supportedSchema:2,serverTime:Date.now(),revisions,
+      ...(managed&&{targets:published,conversionEnabled:editorEnabled}),
+      ...scope,canEdit:scope.canEdit&&((managed&&editorEnabled)||!targets.some(t=>entryOf(t)?.policy?.schemaVersion===2||entryOf(t)?.lastGatePolicy)), revision, entry: visible(currentEntry), versions, security,
       ...(scope.hostelIds && {
         revisions, referenceId:id, referenceHostel:current.hostel_name,
         differingHostels:targets.filter(target => {
@@ -201,7 +217,7 @@ const handleExitPolicy = action => async (req, res) => {
         }).map(target=>target.hostel_name),
       }),
       residents: students.map(student => ({
-        id: String(student.userId), name: student.userName, roll: student.roll_number,
+        hostelId:student.hostel_id,id: String(student.userId), name: student.userName, roll: student.roll_number,
         dept: enrollmentById.get(student.userId)?.department || student.department_name || '',
         batch: String(enrollmentById.get(student.userId)?.erp_batch_year || ''),
       })),
@@ -214,3 +230,4 @@ const handleExitPolicy = action => async (req, res) => {
 export const listExitPolicyScopes = handleExitPolicy('scopes');
 export const getExitPolicy = handleExitPolicy('load');
 export const publishExitPolicy = handleExitPolicy('publish');
+export const previewExitPolicy = handleExitPolicy('preview');

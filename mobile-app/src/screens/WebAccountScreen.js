@@ -11,12 +11,16 @@ import { Text } from '../components/common/ReferenceDesign';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../hooks/useAuth';
 import { API_BASE_URL } from '../api/api';
+import { usePermissions } from '../auth/PermissionContext';
+import { managementReportRoles } from '../../../shared/managementReports.js';
 import { normalizeRole } from '../utils/role';
+import { HostelInformationLinks } from './HostelInformationScreen';
 
 export default function WebAccountScreen() {
   const confirmSignOut = useConfirmSignOut();
   const { user } = useAuth();
   const navigation = useNavigation();
+  const { can, ready } = usePermissions();
   const role = normalizeRole(user?.role) || 'unassigned';
   const webUrl = process.env.EXPO_PUBLIC_WEB_URL ||
     API_BASE_URL.replace(/:\d+\/api\/?$/, ':3000');
@@ -30,6 +34,10 @@ export default function WebAccountScreen() {
   };
 
   const actions = [
+    ...(managementReportRoles.includes(role) && ready ? [
+      ...(can('management-reports') ? [{ label: 'Reports', icon: Monitor, onPress: () => navigation.navigate('ManagementReports') }] : []),
+      ...(can('room-occupancy') ? [{ label: 'Room occupancy', icon: Monitor, onPress: () => navigation.navigate('ManagementRoomOccupancy') }] : []),
+    ] : []),
     ...(['associate_warden','principal','admin','mess'].includes(role)?
       [{ label:'Exit services',icon:Monitor,onPress:()=>navigation.navigate('ExitServices') }]:[]),
     { label: 'Settings', icon: Settings, onPress: () => navigation.navigate('Settings') },
@@ -43,9 +51,10 @@ export default function WebAccountScreen() {
         <Text style={styles.title}>You are signed in</Text>
         <Text style={styles.account}>{user?.username || 'Your account'} · {role}</Text>
         <Text style={styles.description}>
-          Open Exit services for the mobile tools available to this account. Use the web dashboard for other operations.
+          Use the account actions to open your available tools.
         </Text>
         <QuickActionsRow title="Account actions" actions={actions} style={{ marginVertical: 12 }} />
+        <HostelInformationLinks />
         <Text style={styles.hint}>The web app must be running. Sign in again in the browser.</Text>
 
       </View>

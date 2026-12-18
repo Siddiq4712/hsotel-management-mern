@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
 import ExcelJS from 'exceljs';
 import sequelize from '../config/database.js';
+import { Hostel } from '../models/index.js';
 import { Inventory, InventoryHostel } from '../models/inventory.js';
 import { exportUnitRateCalculation } from '../controllers/messController.js';
 
@@ -15,6 +16,11 @@ test('unit-rate export preserves the inventory query scope, worksheet values and
     assert.equal(id, 10);
     return { id, name: 'Boys Inventory' };
   });
+  t.mock.method(InventoryHostel, 'findAll', async ({where}) => {
+    assert.equal(where.inventory_id, 10);
+    return [{hostel_id:2}];
+  });
+  t.mock.method(Hostel, 'findAll', async () => [{id:2,name:'Boys Hostel'}]);
   t.mock.method(sequelize, 'query', async (sql, { replacements }) => {
     if (sql.includes('tbl_historicalmessinputs')) {
       assert.deepEqual(replacements, { inventoryId: 10, month: '7', year: '2026' });

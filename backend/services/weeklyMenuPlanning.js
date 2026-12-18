@@ -87,6 +87,28 @@ export async function resolvedMeals(scopeOrHostelId, date, transaction, settings
     source_key: `${meal.source_key}:settings:${settings.revision}` }));
 }
 
+export async function publishedMenuForHostel(hostelId, dates) {
+  const context = await messInventoryContext({ user: { hostel_id: hostelId } });
+  const where = inventoryOwnedWhere(context);
+  const [plans, records] = await Promise.all([
+    WeeklyMenuPlan.findAll({ where: { ...where, effective_from: { [Op.lte]: dates.at(-1) } }, raw: true }),
+    PlannedDailyMeal.findAll({ where: { ...where, date: dates }, order: [['id', 'DESC']], raw: true }),
+  ]);
+  // Match the staff menu when more than one daily record exists for a slot.
+  records.sort((first, second) => Number(second.status === 'served') - Number(first.status === 'served'));
+  return dates.map(date => ({
+    date,
+    meals: resolveDay(plans, records.filter(record => record.date === date), DEFAULT_CONFIGURATION, date)
+      .filter(meal => meal.configured && (meal.dishes || meal.status === 'skipped'))
+      .map(meal => ({
+        label: meal.slot.label,
+        time: meal.slot.time,
+        dishes: meal.status === 'skipped' ? '' : meal.dishes,
+        skipped: meal.status === 'skipped',
+      })),
+  }));
+}
+
 async function audit(req, scope, action, reason, details, transaction) {
   await MenuPlanningChange.create({
     hostel_id: scope.hostel_id,

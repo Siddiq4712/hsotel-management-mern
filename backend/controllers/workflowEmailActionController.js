@@ -64,7 +64,7 @@ export const getEmailActionPage = async (req, res) => {
   const decoded = verifyTutorActionToken(token);
   const normalized = decision === 'rejected' ? 'rejected' : decision === 'approved' ? 'approved' : null;
   if (!decoded || !normalized) {
-    const page = renderPage('Invalid Approval Link', '<h1>Invalid or Expired Link</h1><p>This approval link is no longer valid. Please sign in to the Tutor Portal to review pending requests.</p>', 400);
+    const page = renderPage('Invalid Approval Link', '<h1>Invalid or Expired Link</h1><p>This approval link is no longer valid. Check your latest approval email or contact the hostel office.</p>', 400);
     return res.status(page.status).type('html').send(page.html);
   }
 

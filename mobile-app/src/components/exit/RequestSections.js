@@ -1,13 +1,13 @@
 import React from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
-import { ClipboardCheck, DoorOpen, FileText, Route, Utensils } from 'lucide-react-native';
+import { ClipboardCheck, DoorOpen, Route, Utensils } from 'lucide-react-native';
 import { Text } from '../common/ReferenceDesign';
 import Card from '../common/Card';
 import StatusPill from '../common/StatusPill';
 import Touchable from '../common/Touchable';
 import colors from '../../theme/colors';
 
-const icons = { 'Checkout': DoorOpen, 'Leave letter': FileText, 'Gate pass': Route, 'Mess reduction': Utensils };
+const icons = { 'Checkout': DoorOpen, 'Gate pass': Route, 'Mess reduction': Utensils };
 export const applicationIcon = name => icons[name] || ClipboardCheck;
 
 // Shared section header: one title size for every section on a request page.

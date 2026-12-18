@@ -26,7 +26,6 @@ import WorkspacePageHeader from '../common/WorkspacePageHeader';
 import WorkflowNotice from '../workflow/WorkflowNotice';
 import {
   DEFAULT_WORKFLOW_SETTINGS,
-  LEAVE_TYPES,
   REDUCTION_CATEGORY_KEYS,
   normalizeWorkflowSettings,
 } from '../../../../shared/workflowSettings.js';
@@ -39,13 +38,8 @@ const sequenceOptions = [
   { value: 'tutor_then_parent', label: 'Sequential: Tutor first, then Parent' },
 ];
 
-const leaveTypeOptions = LEAVE_TYPES.map(value => ({
-  value,
-  label: value.charAt(0).toUpperCase() + value.slice(1),
-}));
-
 const reductionCategoryOptions = [
-  { value: 'medical', label: 'Medical leave' },
+  { value: 'medical', label: 'Medical absence' },
   { value: 'od', label: 'OD (NSS/NCC/Event)' },
   { value: 'internship', label: 'Internship' },
   { value: 'study_holiday', label: 'Study holiday' },
@@ -220,7 +214,6 @@ export default function WorkflowSettings() {
     });
   };
   const o = config.outpass;
-  const l = config.leave;
   const r = config.reduction;
 
   return (
@@ -400,108 +393,6 @@ export default function WorkflowSettings() {
               ),
             },
             {
-              key: 'leave',
-              label: <TabLabel icon={CalendarDays} text="Leave Requests" />,
-              children: (
-                <Row gutter={[16, 16]}>
-                  <Col xs={24} lg={12}>
-                    <Card title={<CardHeading icon={ShieldCheck} text="Leave Approval Stages" />} className="rounded-surface h-full">
-                      <SettingSwitchRow
-                        title="Require Parent Consent"
-                        description="Leave enters pending_parent until linked parent approves or declines."
-                        checked={l.require_parent_approval}
-                        onChange={val => updateSection('leave', { require_parent_approval: val })}
-                      />
-                      <SettingSwitchRow
-                        title="Require Tutor Approval"
-                        description="Leave enters pending_tutor and emails the assigned IMS tutor."
-                        checked={l.require_tutor_approval}
-                        onChange={val => updateSection('leave', { require_tutor_approval: val })}
-                      />
-                      {l.require_tutor_approval && (
-                        <div className="my-2 pl-4 pr-3 py-3 border-l-2 border-blue-200 bg-slate-50 rounded-r-lg space-y-3">
-                          <div>
-                            <Text strong className="block text-xs mb-1">Leave Types Requiring Tutor Approval</Text>
-                            <Checkbox.Group
-                              options={leaveTypeOptions}
-                              value={l.tutor_required_types}
-                              onChange={vals => updateSection('leave', { tutor_required_types: vals })}
-                            />
-                          </div>
-                          <div>
-                            <Text strong className="block text-xs mb-1">Only Above Duration (Days, 0 = all)</Text>
-                            <InputNumber className="w-full" min={0} max={366} value={l.tutor_required_only_above_days} onChange={val => updateSection('leave', { tutor_required_only_above_days: val ?? 0 })} />
-                          </div>
-                        </div>
-                      )}
-                      {l.require_parent_approval && l.require_tutor_approval && (
-                        <div className="my-2 pl-4 pr-3 py-3 border-l-2 border-blue-200 bg-slate-50 rounded-r-lg">
-                          <Text strong className="block mb-1">Approval Sequence</Text>
-                          <Select
-                            className="w-full"
-                            value={l.approval_sequence}
-                            options={sequenceOptions}
-                            onChange={val => updateSection('leave', { approval_sequence: val })}
-                          />
-                        </div>
-                      )}
-                      <SettingSwitchRow
-                        title="Allow Warden Override"
-                        description="Warden can finalize pending_parent / pending_tutor leaves in emergencies with a reason."
-                        checked={l.allow_warden_override}
-                        onChange={val => updateSection('leave', { allow_warden_override: val })}
-                      />
-                    </Card>
-                  </Col>
-                  <Col xs={24} lg={12}>
-                    <Card title={<CardHeading icon={FileCheck} text="Leave Rules & Gate Pass Automation" />} className="rounded-surface h-full">
-                      <SettingSwitchRow
-                        title="Auto-Create Gate Pass on Leave Approval"
-                        description="Automatically issues an approved QR Gate Pass when a Leave is approved (if no active pass exists)."
-                        checked={l.auto_create_outpass_on_approve}
-                        onChange={val => updateSection('leave', { auto_create_outpass_on_approve: val })}
-                      />
-                      <SettingSwitchRow
-                        title="Block Suspended Students"
-                        checked={l.block_if_suspended}
-                        onChange={val => updateSection('leave', { block_if_suspended: val })}
-                      />
-                      <div className="py-3 border-b border-slate-100 space-y-3">
-                        <div>
-                          <Text strong className="block text-xs mb-1">Require Supporting Document for Leave Types</Text>
-                          <Checkbox.Group
-                            options={leaveTypeOptions}
-                            value={l.require_document_types}
-                            onChange={vals => updateSection('leave', { require_document_types: vals })}
-                          />
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <Text strong className="block text-xs mb-1">Require Document Above (Days, 0 = off)</Text>
-                            <InputNumber className="w-full" min={0} max={366} value={l.require_document_above_days} onChange={val => updateSection('leave', { require_document_above_days: val ?? 0 })} />
-                          </div>
-                          <div>
-                            <Text strong className="block text-xs mb-1">Max Backdate Days</Text>
-                            <InputNumber className="w-full" min={0} max={366} value={l.max_backdate_days} onChange={val => updateSection('leave', { max_backdate_days: val ?? 7 })} />
-                          </div>
-                        </div>
-                      </div>
-                      <SettingSwitchRow
-                        title="Notify Parent on Submission"
-                        checked={l.notify_parent_on_submit}
-                        onChange={val => updateSection('leave', { notify_parent_on_submit: val })}
-                      />
-                      <SettingSwitchRow
-                        title="Notify Parent on Final Decision"
-                        checked={l.notify_parent_on_decision}
-                        onChange={val => updateSection('leave', { notify_parent_on_decision: val })}
-                      />
-                    </Card>
-                  </Col>
-                </Row>
-              ),
-            },
-            {
               key: 'reduction',
               label: <TabLabel icon={Utensils} text="Mess Reductions" />,
               children: (
@@ -623,8 +514,6 @@ export default function WorkflowSettings() {
                             <Space wrap size={[4, 4]}>
                               {c.outpass?.require_parent_approval && <Tag color="purple">Outpass: Parent</Tag>}
                               {c.outpass?.require_tutor_approval && <Tag color="cyan">Outpass: Tutor</Tag>}
-                              {c.leave?.require_parent_approval && <Tag color="purple">Leave: Parent</Tag>}
-                              {c.leave?.require_tutor_approval && <Tag color="cyan">Leave: Tutor</Tag>}
                               {c.reduction?.require_parent_approval && <Tag color="purple">Reduction: Parent</Tag>}
                               {c.reduction?.require_tutor_approval && <Tag color="cyan">Reduction: Tutor</Tag>}
                               {c.reduction?.staff_approval_mode === 'warden_then_admin' && <Tag color="gold">Reduction: 2-tier</Tag>}

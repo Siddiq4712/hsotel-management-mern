@@ -1,12 +1,19 @@
+import { ExitRequest } from '../models/exitRequest.js';
+import { activeCampus, campusSummary } from '../services/campusPresence.js';
+import { expectedReturn, lastHostelEvent, movementStatus } from '../services/exitMovement.js';
+import { access } from '../services/exitApprovals.js';
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
+import { managementReports, managementFormats, managementReportRoles } from '../../shared/managementReports.js';
+import { getDetailedRoomOccupancyAnalysis, listRoomOccupancyDetails } from '../services/roomOccupancy.js';
+import { studentReport, attendanceReport, managementPeriod, financeReport, exportReportTables, reportWorkbook, reportCsv, reportPdf } from '../services/managementReports.js';
 import { Op } from 'sequelize';
 import { auth, authorize } from '../middleware/auth.js';
 import {
   Attendance, Complaint, DailyConsumption, DayReductionRequest, Enrollment, GPSAttendance, GPSAttendanceSession, Hostel, HostelRoom,
-  Inventory, Item, ItemCategory, ItemStock, Leave, MessBill, Outpass, OutpassParentDecision, Role, RoomAllotment, RoomType, Session, UOM, User,
+  Inventory, Item, ItemCategory, ItemStock, MessBill, Outpass, OutpassParentDecision, Role, RoomAllotment, RoomRequest, RoomType, Session, UOM, User,
 } from '../models/index.js';
 import { OVERSIGHT_COLLEGES, OVERSIGHT_ROLES, normalizeRole } from '../../shared/roles.js';
-import { PENDING_LEAVE_STATUSES } from '../../shared/workflowSettings.js';
 import { datePeriod, hostelPolicy, schoolToday } from '../services/inventoryBilling.js';
 import { loadDailyRateReport } from '../services/dailyRateReport.js';
 import { rateBreakdown } from '../services/messRateBreakdown.js';
@@ -22,7 +29,6 @@ import { oversightCollegeMap } from '../services/oversightAssignments.js';
 import { compareConsumptionPrices } from '../services/consumptionPrices.js';
 
 const router = Router();
-router.use(auth, authorize(OVERSIGHT_ROLES));
 const within = values => ({ [Op.in]: values });
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const residentStatuses = ['active', 'suspended'];
@@ -76,7 +82,7 @@ async function residents(scope, studentId) {
   const ids = [...new Set(enrollments.map(row => row.student_id))];
   const [users, activeEnrollments] = await Promise.all([
     User.findAll({
-      attributes: ['userId', 'userName', 'roll_number', 'department_name', 'hostel_id'],
+      attributes: ['userId', 'userName', 'roll_number', 'department_name', 'hostel_id', 'gender'],
       where: { userId: within(ids), status: true, resident_type: 'student' },
       include: [{ model: Role, as: 'role', attributes: ['roleName'], required: true }],
     }),
@@ -96,7 +102,7 @@ async function residents(scope, studentId) {
       id: user.userId, name: user.userName, roll: row.roll_number || user.roll_number, college: row.college,
       hostelId: row.hostel_id, hostel: names.get(row.hostel_id), department: row.department || user.department_name,
       batch: row.erp_batch_year || row.Session?.erp_batch_year || row.Session?.name || null, status: row.status,
-      enrolledOn: row.enrollment_date, session: row.Session?.name,
+      enrolledOn: row.enrollment_date, gender: user.gender, session: row.Session?.name,
     }];
   }).sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
 }
@@ -221,6 +227,129 @@ const read = handler => async (req, res) => {
 };
 const json = (res, data) => res.json({ success: true, data });
 
+async function managementScope(req) {
+  if (req.staffWorkspace) throw fail('Open this page in the Admin workspace.', 403);
+  if (req.user.role !== 'admin') return loadScope(req.user);
+  const hostels = await Hostel.findAll({ attributes: ['id', 'name'], order: [['name', 'ASC']], raw: true });
+  return { hostels, colleges: OVERSIGHT_COLLEGES };
+}
+
+function management(handler) {
+  return [auth, authorize(managementReportRoles), async (req, res) => {
+    try {
+      const access = await managementScope(req);
+      await handler(req, res, access);
+    } catch (error) {
+      if (!error.status) console.error('Management report:', error);
+      res.status(error.status || 500).json({ message: error.status ? error.message : 'Unable to load the report. Try again.' });
+    }
+  }];
+}
+
+router.get('/reports', ...management((req, res, access) => json(res, { ...access, today: schoolToday() })));
+
+async function loadManagementReport(req, access) {
+  const config = managementReports.find(report => report.id === req.params.kind);
+  if (!config) throw fail('Report not found.', 404);
+  const query = req.query;
+  const scope = selectScope(access, query);
+  const summary = [];
+  if (config.id === 'students') {
+    const rows = await studentReport(scope, roomNumbers);
+    const counts = new Map();
+    for (const row of rows.filter(row => row.Status !== 'inactive')) {
+      const group = row.Hostel + ' · ' + row.College;
+      counts.set(group, (counts.get(group) || 0) + 1);
+    }
+    return { ...config, rows, summary: [...counts].map(([group, count]) => [group + ' · Current residents', count]) };
+  }
+  if (config.id === 'attendance') {
+    const rows = await attendanceReport(scope, await residents(scope), query, roomNumbers);
+    if (query.view === 'monthly') summary.push(['Attendance basis', 'Present and on duty divided by present, on duty and absent']);
+    const counts = new Map();
+    const statuses = ['Present', 'Absent', 'Approved leave', 'On duty', 'Unmarked'];
+    for (const row of rows) {
+      for (const status of statuses) {
+        const key = row.Hostel + ' · ' + status;
+        counts.set(key, (counts.get(key) || 0) + (query.view === 'monthly' ? Number(row[status]) : Number(row.Status === status)));
+      }
+    }
+    summary.push(...counts);
+    return { ...config, rows, summary };
+  }
+  const period = managementPeriod(query.month);
+  const checkScope = ids => req.user.role === 'admin' || allowedMessHostels(access, access, ids);
+  const rows = [], groups = new Set(), notes = new Set();
+  const totals = [['Month', query.month]];
+  for (const hostel of scope.hostels) {
+    let report;
+    try {
+      report = await financeReport(config.id, hostel, period, checkScope, req.user.role === 'principal');
+    } catch (error) {
+      if (!query.hostel && error.status === 403) {
+        notes.add('Some shared billing groups are outside your assignment.');
+        continue;
+      }
+      throw error;
+    }
+    if (groups.has(report.group)) continue;
+    groups.add(report.group);
+    const group = access.hostels.filter(row => report.coveredIds.includes(row.id)).map(row => row.name).join(' + ') || hostel.name;
+    rows.push(...report.rows.map(row => ({ 'Billing scope': group, ...row })));
+    totals.push(...report.summary.map(([label, value]) => [group + ' · ' + label, value]));
+    if (report.note) notes.add(report.note);
+  }
+  return { ...config, rows, summary: totals, note: [...notes].join(' ') };
+}
+
+function reportVersion(report) {
+  return createHash('sha256').update(JSON.stringify(report)).digest('hex');
+}
+
+router.get('/reports/:kind', ...management(async (req, res, access) => {
+  const report = await loadManagementReport(req, access);
+  json(res, { ...report, version: reportVersion(report) });
+}));
+
+router.post('/reports/:kind/download', ...management(async (req, res, access) => {
+  const { format, version, ...view } = req.body || {};
+  if (!managementFormats.some(([value]) => value === format)) throw fail('Choose Excel, PDF or CSV.');
+  const report = await loadManagementReport(req, access);
+  if (version !== reportVersion(report)) throw fail('The report changed. Refresh the preview before downloading.', 409);
+  const tables = exportReportTables(report, view);
+  const buffer = format === 'xlsx' ? await reportWorkbook(tables)
+    : format === 'pdf' ? await reportPdf(tables, report.title) : reportCsv(tables);
+  const filename = report.title.replaceAll(' ', '-') + '.' + format;
+  const mime = { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', csv: 'text/csv' }[format];
+  if (req.query.encoding === 'base64') return json(res, { filename, mime, base64: buffer.toString('base64') });
+  res.attachment(filename).type(mime).send(buffer);
+}));
+
+const occupancyModels = { Hostel, HostelRoom, RoomType, RoomAllotment, Enrollment, User, RoomRequest, Session };
+router.get('/room-occupancy/scope', ...management((req, res, access) => json(res, access.hostels)));
+router.get('/room-occupancy', ...management(async (req, res, access) => {
+  const hostel = req.query.hostel_id === 'all' ? undefined : req.query.hostel_id;
+  const scope = selectScope(access, { hostel });
+  const hostelIds = scope.hostels.map(row => row.id);
+  const colleges = req.user.role === 'admin' ? null : scope.colleges;
+  if (req.query.summary === '1') {
+    return json(res, { roomAnalysis: await getDetailedRoomOccupancyAnalysis({ ...occupancyModels, hostelIds, colleges }) });
+  }
+  const { floor, room_type_id, status, search, category, availability } = req.query;
+  const result = await listRoomOccupancyDetails({ ...occupancyModels, hostelIds, floor, roomTypeId: room_type_id, status, search, category, availability });
+  if (colleges) {
+    const allowed = new Set((await residents(scope)).map(row => row.id));
+    for (const room of result.rooms) {
+      room.occupants = room.occupants.filter(person => allowed.has(person.userId));
+      room.unavailable_by = null;
+      room.unavailable_by_name = null;
+      room.unavailable_reason = null;
+    }
+  }
+  res.json({ success: true, data: result.rooms, summary: result.summary });
+}));
+
+router.use(auth, authorize(OVERSIGHT_ROLES));
 router.get('/scope', read((req, res, scope) => json(res, scope)));
 router.get('/academics', read(async (req, res, scope) => {
   const month = reportMonth(req.query.month);
@@ -349,7 +478,7 @@ router.get('/hostel', read(async (req, res, scope) => {
   const studentFilter = { student_id: within([...byStudent.keys()]) };
   const hostelFilter = { hostel_id: within(scope.hostels.map(hostel => hostel.id)) };
   if (period.date > schoolToday()) throw fail('Choose today or an earlier date.');
-  const [attendance, exits, leave, reductions, complaints, allotments, sessions, gpsMarks] = await Promise.all([
+  const [attendance, exits, reductions, complaints, allotments, sessions, gpsMarks] = await Promise.all([
     Attendance.findAll({ where: { ...studentFilter, ...hostelFilter, [Op.or]: [{ is_monthly: false }, { is_monthly: null }],
       date: { [Op.between]: [period.start, period.date] } }, attributes: ['id', 'student_id', 'hostel_id', 'date', 'status'], order: [['id', 'DESC']], raw: true }),
     Outpass.findAll({ where: { ...studentFilter, ...hostelFilter, [Op.or]: [
@@ -357,8 +486,6 @@ router.get('/hostel', read(async (req, res, scope) => {
       { status: 'late_return', return_time: { [Op.between]: [start, end] } },
     ] }, attributes: ['id', 'student_id', 'hostel_id', 'status', 'purpose', 'destination', 'from_date', 'exit_time', 'to_date', 'return_time',
       'approved_by', 'approved_date', 'late_return_cleared_at', 'late_return_cleared_by', 'late_return_clearance_reason'], raw: true }),
-    Leave.findAll({ where: { ...studentFilter, [Op.or]: [hostelFilter, { hostel_id: null }], status: within(PENDING_LEAVE_STATUSES) },
-      attributes: ['id', 'student_id', 'hostel_id', 'status', 'leave_type', 'from_date', 'to_date', 'reason'], raw: true }),
     DayReductionRequest.findAll({ where: { ...studentFilter, ...hostelFilter, status: within(['pending_admin', 'needs_correction']) },
       attributes: ['id', 'student_id', 'hostel_id', 'status'], raw: true }),
     Complaint.findAll({ where: { ...studentFilter, status: within(['submitted', 'in_progress']) },
@@ -400,6 +527,12 @@ router.get('/hostel', read(async (req, res, scope) => {
   });
   const outside = exits.filter(row => row.exit_time && !row.return_time && inResidentHostel(row));
   const now = new Date();
+  const trips=await ExitRequest.findAll({where:{...studentFilter,...hostelFilter,college:within(scope.colleges),
+    status:['Currently outside','Overdue']}});
+  const campusTrips=trips.filter(row=>inResidentHostel(row)&&activeCampus(row)&&
+    ['View','Notify','Approve'].includes(access(row.snapshot,'Checkout',ROLE_LABELS[req.user.role])))
+    .map(row=>({...entry(row,'checkout','Hostel checkout'),campus:campusSummary(row),
+      exit:lastHostelEvent(row).at,due:new Date(expectedReturn(row)),status:movementStatus(row,+now)}));
   const pastDue = outside.filter(row => new Date(row.to_date) < now);
   const graceMinutes = new Map(await Promise.all([...new Set(pastDue.map(row => row.hostel_id))].map(async id => {
     const { configuration } = await getHostelWorkflowSettings(id);
@@ -431,16 +564,14 @@ router.get('/hostel', read(async (req, res, scope) => {
     date: period.date, asOf: now, attendance: [...trend.values()].sort((a, b) => a.date.localeCompare(b.date)),
     occupied: rows.filter(row => occupied.has(row.id)).map(withRoom), residents: rows.length,
     unmarked: unmarked.map(withRoom), unmarkedSessions,
-    outside: outside.map(row => ({ ...entry(row, 'outpass', 'Gate pass'), ...gatePass(row) })),
+    outside: outside.map(row => ({ ...entry(row, 'outpass', 'Gate pass'), ...gatePass(row) })).concat(campusTrips),
     overdue: pastDue.filter(row => now.getTime() > new Date(row.to_date).getTime() + graceMinutes.get(row.hostel_id) * 60000)
-      .map(row => ({ ...entry(row, 'outpass', 'Return deadline passed'), ...gatePass(row) })),
+      .map(row => ({ ...entry(row, 'outpass', 'Return deadline passed'), ...gatePass(row) })).concat(campusTrips.filter(t=>t.status==='Overdue')),
     late: exits.filter(row => row.status === 'late_return' && inResidentHostel(row))
       .map(row => ({ ...entry(row, 'outpass', 'Late return'), ...gatePass(row) })),
     pending: [
       ...exits.filter(row => row.status === 'pending' && inResidentHostel(row))
         .map(row => ({ ...entry(row, 'outpass', 'Gate pass'), ...gatePass(row) })),
-      ...leave.filter(inResidentHostel).map(row => ({ ...entry(row, 'leave', 'Leave'),
-        leaveType: row.leave_type, from: row.from_date, reason: row.reason })),
       ...reductions.filter(inResidentHostel).map(row => entry(row, 'reduction', 'Mess reduction')),
     ],
     complaints: complaints.map(row => ({ ...entry(row, 'complaint', row.subject), ...complaintDetails(row) })),

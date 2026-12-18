@@ -1,3 +1,4 @@
+import { CampusStatus } from './CampusPresence';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Input, Modal, Tag } from 'antd';
 import api from '../../services/api';
@@ -64,15 +65,20 @@ export default function ExitMovement() {
       setRows(data.data);
       setHostels(data.hostels);
       setStaff(data);
-    } catch(error) {setMessage({type:'error',title:error.message});}
+    } catch(error) {setStaff(old=>({...old,stale:true}));setMessage({type:'error',title:error.message});}
     finally{setLoading(false);}
   },[]);
   useEffect(()=>{
     refresh();
-    const timer=setInterval(()=>{if(!document.hidden)refresh();},30000);
-    return ()=>clearInterval(timer);
+    window.addEventListener('focus',refresh);
+    return ()=>window.removeEventListener('focus',refresh);
   },[refresh]);
 
+  useEffect(()=>{
+    const delay=Math.min(30000,...(staff.gates||[]).filter(g=>g.nextTransition).map(g=>g.nextTransition-g.serverTime+100));
+    const timer=setTimeout(()=>{if(!document.hidden)refresh();},Math.max(delay,300));
+    return ()=>clearTimeout(timer);
+  },[refresh,staff]);
   const lookup=useCallback(async value=>{
     setScanMode('');
     setMessage(null);
@@ -90,7 +96,7 @@ export default function ExitMovement() {
     setScanMode('');
     setBusy(true);
     try{
-      const {data}=await api.post('/exit-movement/verify',{code:value,checkpoint:key,revision,decision,note});
+      const {data}=await api.post('/exit-movement/verify',{code:value,checkpoint:key,revision,decision,note,gateDecision:trip?.gateDecision});
       const receipt=data.data;
       setCheckpoint('');
       setReason('');
@@ -100,18 +106,21 @@ export default function ExitMovement() {
         title:receipt.rejected?'Checkout rejected':key==='checkin'&&receipt.duplicate?'Already checked in':
           receipt.event.action+(receipt.duplicate?' already recorded':' verified')+' · '+timestamp(receipt.event.at)+' IST',
         description:receipt.event?.note});
-    }catch(error){setMessage({type:'error',title:error.message});setCheckpoint('');}
+    }catch(error){
+      if(error.status===409&&trip?.gateDecision)await lookup(value);
+      setMessage({type:'error',title:error.message});setCheckpoint('');
+    }
     finally{setBusy(false);}
-  },[lookup,refresh]);
+  },[lookup,refresh,trip]);
   const warden=staff.role==='warden';
   const onScan=useCallback(value=>{
     if(scanMode==='checkin')return verify(value,'checkin');
-    if(!value.trim().startsWith(warden?'HX1.':'GX1.')) {
+    if(!value.trim().startsWith(warden?'HX1.':'GX1.')&&!(staff.hostelSecurity&&value.trim().startsWith('HX1.'))) {
       cameraError(warden?'Scan the hostel QR.':'Scan the college gate pass QR.');
       return;
     }
     return lookup(value);
-  },[scanMode,verify,lookup,warden,cameraError]);
+  },[scanMode,verify,lookup,warden,cameraError,staff.hostelSecurity]);
   const mayConfirm=warden?can('outpass-approvals','approve'):can('gate-scan','create');
   const canCheckIn=mayConfirm&&(warden||staff.hostelSecurity);
   const hasCamera=typeof window.BarcodeDetector==='function';
@@ -120,7 +129,9 @@ export default function ExitMovement() {
   const outside=row=>['Currently outside','Outside campus','Overdue'].includes(row.status);
   const returned=row=>['Completed','Campus return recorded'].includes(row.status);
   const visible=rows.filter(row=>(!hostel||Number(hostel)===row.hostelId)&&({
-    'Awaiting departure':['Pending','Correction required','Ready for checkout','Ready at college gate'].includes(row.status),
+    'Awaiting departure':['Pending','Correction required','Ready for checkout','Awaiting approved campus departure','Ready at college gate'].includes(row.status),
+    'GPS verified':row.campus?.expiresAt>Date.now(),
+    'Unverified overdue':row.status==='Overdue'&&!(row.campus?.expiresAt>Date.now())&&row.campus?.state!=='gate',
     Outside:outside(row),
     'Expected returns':outside(row)&&row.returnAt.startsWith(date),
     Overdue:row.status==='Overdue'||(row.status==='Outside campus'&&Date.parse(row.returnAt+'+05:30')<Date.now()),
@@ -132,10 +143,13 @@ export default function ExitMovement() {
   return <main className="ap-root">
     <header className="ap-top"><div><h1>{warden?'Hostel Checkout and Check-in':'College Gate Pass Verification'}</h1>
       <p>{hostels.length?hostels.map(entry=>entry.name).join(' · '):'No authorized hostel'} · IST</p>
+      <div aria-live="polite">{staff.stale?'Gate information may be out of date.':staff.gates?.map(g=><p key={g.hostelId}>
+        <strong>{hostelName(g.hostelId)} · Exit {g.exit.mode} · Return {g.entry.mode}</strong>
+        {g.nextTransition&&' · Changes '+timestamp(g.nextTransition)+' IST'} · Scan to confirm eligibility</p>)}</div>
       {warden&&<p><strong>{staff.currentCount}</strong> students currently in hostel</p>}</div>
       <Button onClick={refresh} loading={loading}>Refresh</Button></header>
     <section className="ap-panel">
-      <nav aria-label="Movement queues">{tabs.map(label=>
+      <nav aria-label="Movement queues">{(warden?[...tabs,'GPS verified','Unverified overdue']:tabs).map(label=>
         <button key={label} aria-pressed={label===tab} onClick={()=>setTab(label)}>{label}</button>)}</nav>
       <form className="ap-tools" onSubmit={event=>{event.preventDefault();lookup(code);}}>
         <Input value={code} onChange={event=>setCode(event.target.value)} aria-label="QR or request ID" placeholder="Enter a scanned QR or request ID" required/>
@@ -149,9 +163,10 @@ export default function ExitMovement() {
       </select></label></div>}
       {!trip&&message&&<Alert showIcon {...message} onDismiss={()=>setMessage(null)}/>}
       {visible.map(row=><article className="ap-card" key={row.id}>
-        <header><h3>EX-{row.id}</h3><small>{hostelName(row.hostelId)}</small>
+        <header><h3>{row.id}</h3><small>{hostelName(row.hostelId)}</small>
           <Tag color={row.status==='Overdue'?'red':'blue'}>{row.status}</Tag>
           {row.needsReview&&<Tag color="orange">Review needed</Tag>}</header>
+        <CampusStatus info={row.campus}/>
         <TripSchedule trip={row}/>
         <Button disabled={busy} onClick={()=>lookup(String(row.id))}>Review trip</Button>
       </article>)}
@@ -161,13 +176,14 @@ export default function ExitMovement() {
       footer={null} onCancel={()=>setScanMode('')}>
       {scanMode&&<Camera onCode={onScan} onError={cameraError}/>}
     </Modal>
-    <Modal open={!!trip} title={trip?'EX-'+trip.id+' · '+hostelName(trip.hostelId):''} footer={null}
+    <Modal open={!!trip} title={trip?''+trip.id+' · '+hostelName(trip.hostelId):''} footer={null}
       onCancel={()=>{setTrip(null);setMessage(null);}} width={700}>
       {trip&&<div className="ap-stack">
         {message&&<Alert showIcon {...message} onDismiss={()=>setMessage(null)}/>}
         <div><h3>{trip.student || 'Student unavailable'}</h3>
           <p>{[trip.roll,trip.dept,trip.room&&'Room '+trip.room].filter(Boolean).join(' · ')}</p>
         </div>
+        <CampusStatus info={rows.find(r=>r.id===trip.id)?.campus}/>
         <TripSchedule trip={trip.trip}/>
         <VisitDetails trip={trip.trip}/>
         {!!trip.items?.length&&<section className="ap-card"><h3>Request approvals</h3>
@@ -178,7 +194,7 @@ export default function ExitMovement() {
           {Object.entries(checkpoints).map(([key,label])=>{
             const event=trip.history.find(entry=>entry.checkpoint===key);
             return <div key={key}>
-              <strong>{label}</strong>
+              <strong>{label}{trip.clock&&key.startsWith('campus')?' · '+trip.clock[key==='campusExit'?'exit':'entry'].mode:''}</strong>
               <p>{event ? timestamp(event.at)+' IST · '+event.actorName+' · '+event.method :
                 trip.disabled.includes(key)?'Not recorded · not required':'Not recorded'}</p>
               {event?.note&&<p>{event.note}</p>}
@@ -200,10 +216,10 @@ export default function ExitMovement() {
       verify(lookupCode,checkpoint==='reject'?'checkout':checkpoint,trip?.revision,checkpoint==='reject'?'Rejected':undefined,reason)}
       onCancel={()=>setCheckpoint('')} confirmLoading={busy} okButtonProps={{disabled:checkpoint==='reject'&&!reason.trim()}}
       okText={checkpoint==='reject'?'Reject checkout':checkpoint==='checkout'&&warden?'Approve & Check Out':'Verify movement'}>
-      <p>EX-{trip?.id} · {trip?.student} · {trip?.method}</p>
+      <p>{trip?.id} · {trip?.student} · {trip?.method}</p>
       {checkpoint==='reject'&&<Input.TextArea aria-label="Rejection reason" placeholder="Reason for rejecting checkout" value={reason}
         onChange={event=>setReason(event.target.value)} maxLength={1000}/>}
-      {checkpoint==='checkin'&&<p>Any missing mandatory campus scans will be flagged for review.</p>}
+      {checkpoint==='checkin'&&<p>Missing scans will be shown as “Not recorded”.</p>}
     </Modal>
   </main>;
 }

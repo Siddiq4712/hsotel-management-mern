@@ -10,12 +10,49 @@ import { message } from '../common/workspaceFeedback';
 import { 
   Shield, Key, CheckCircle, LogOut, RefreshCw, Users
 } from 'lucide-react';
-import { outpassAPI } from '../../services/api';
+import api, { outpassAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../context/PermissionContext';
 import moment from 'moment';
 
 const { Title, Text } = Typography;
+
+function GateHours(){
+  const [gates,setGates]=useState([]);
+  const [stale,setStale]=useState(false);
+  useEffect(()=>{
+    let controller,timer;
+    async function update(){
+      clearTimeout(timer);
+      controller?.abort();
+      if(document.hidden)return;
+      controller=new AbortController();
+      const {signal}=controller;
+      try{
+        const {data}=await api.get('/exit-movement/gate-status',{signal});
+        if(signal.aborted)return;
+        setGates(data.data);setStale(false);
+        const delay=Math.min(30000,...data.data.filter(g=>g.nextTransition).map(g=>g.nextTransition-g.serverTime+100));
+        timer=setTimeout(update,Math.max(300,delay));
+      }catch{
+        if(!signal.aborted){setStale(true);timer=setTimeout(update,5000);}
+      }
+    }
+    update();
+    window.addEventListener('focus',update);
+    document.addEventListener('visibilitychange',update);
+    return ()=>{
+      clearTimeout(timer);controller?.abort();window.removeEventListener('focus',update);
+      document.removeEventListener('visibilitychange',update);
+    };
+  },[]);
+  if(stale)return <p role="alert">Gate verification times unavailable. Retrying…</p>;
+  if(!gates.length)return null;
+  return <Card><div aria-live="polite">{gates.map(g=><div key={g.hostelId}>
+    <strong>{g.name} · Campus exit {g.exit.mode} · Return {g.entry.mode}</strong>
+    {g.nextTransition&&<p>Next change {new Date(g.nextTransition).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST</p>}
+  </div>)}</div><Text type="secondary">Scan the student's gate pass to confirm eligibility.</Text></Card>;
+}
 
 const SecurityDashboard = ({ onOpenGatePass }) => {
   const { logout } = useAuth();
@@ -83,6 +120,7 @@ const SecurityDashboard = ({ onOpenGatePass }) => {
     setVerifyLoading(true);
     setScanResult(null);
     try {
+      if(/^(HX1|GX1)\./.test(qrToken.trim())&&onOpenGatePass){setQrToken('');onOpenGatePass();return;}
       const res = await outpassAPI.scanOutpassQR(qrToken.trim());
       if (res.data?.success) {
         message.success(res.data.message || 'Verification successful');
@@ -188,6 +226,7 @@ const SecurityDashboard = ({ onOpenGatePass }) => {
         </WorkspacePageHeader>
 
         <div className="space-y-4">
+            {canViewScanner&&<GateHours/>}
             {/* Manual Verification Form */}
             {canViewScanner && <Card>
               <Title level={4} className="mb-4 flex items-center gap-2">

@@ -14,7 +14,7 @@ const dateRange = (start, end) => [formatDate(start), formatDate(end)].filter(Bo
 const labelWord = value => value?.replaceAll('_', ' ').replace(/^./, character => character.toUpperCase());
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const activityCounts = [
-  ['Pending leaves', 'pendingLeaves'], ['Pending gate passes', 'pendingGatePasses'],
+  ['Pending gate passes', 'pendingGatePasses'],
   ['Open complaints', 'openComplaints'], ['Pending room requests', 'pendingRoomRequests'],
   ['Late gate-pass returns this month', 'lateReturnsThisMonth'],
 ];
@@ -26,7 +26,6 @@ function daysSince(value) {
 }
 
 const recordGroups = [
-  ['leaves', 'Recent leaves', row => [labelWord(row.leave_type), dateRange(row.from_date, row.to_date)]],
   ['outpasses', 'Recent gate passes', row => [row.purpose?.trim() ? `Purpose of visit · ${row.purpose}` : null, row.destination, dateRange(row.from_date, row.to_date),
     row.return_time ? `Returned ${moment(row.return_time).format('DD MMM, h:mm A')}`
       : row.exit_time ? `Exited ${moment(row.exit_time).format('DD MMM, h:mm A')}` : null]],
@@ -131,7 +130,6 @@ export default function StudentProfileContent({ student, hostelName, profileAPI 
   const unassigned = Array.isArray(student.tbl_RoomAllotments) && !allotment && !hasValue(roomNumber);
   const metrics = activity?.metrics;
   const outside = metrics?.currentGatePass;
-  const currentLeave = metrics?.currentLeave;
   const currentSuspension = metrics?.currentSuspension;
   const groups = recordGroups.filter(([key]) => activity?.[key]?.length);
 
@@ -232,19 +230,17 @@ export default function StudentProfileContent({ student, hostelName, profileAPI 
         ['Approval date', ims.admission.approved ? formatDate(ims.admission.approvedAt) : null]
       ]} />}
       {roomId != null && <Roommates roomId={roomId} studentId={studentId} profileAPI={profileAPI} />}
-      {(accountStatus || unassigned || enrollment?.status === 'suspended' || outside || currentLeave || currentSuspension) && <section className="warden-panel warden-panel-padded">
+      {(accountStatus || unassigned || enrollment?.status === 'suspended' || outside || currentSuspension) && <section className="warden-panel warden-panel-padded">
         <h4 className="warden-table-title">Status</h4>
         <div className="warden-profile-status">
           {accountStatus && <Tag color={student.status ? 'success' : 'default'}>Account {accountStatus.toLowerCase()}</Tag>}
           {unassigned && <Tag color="warning">No room assigned</Tag>}
           {enrollment?.status === 'suspended' && <Tag color="error">Enrollment suspended</Tag>}
           {outside && <Tag color="warning">Outside on gate pass</Tag>}
-          {currentLeave && <Tag color="blue">On approved leave</Tag>}
           {currentSuspension && <Tag color="error">Active suspension</Tag>}
         </div>
         {outside?.purpose?.trim() && <p className="warden-record-meta">Purpose of visit · {outside.purpose}</p>}
         {outside?.to_date && <p className="warden-record-meta">Expected return {moment(outside.to_date).format('DD MMM YYYY, h:mm A')}</p>}
-        {currentLeave?.to_date && <p className="warden-record-meta">Leave through {formatDate(currentLeave.to_date)}</p>}
         {currentSuspension?.end_date && <p className="warden-record-meta">Suspension through {formatDate(currentSuspension.end_date)}</p>}
       </section>}
       <ProfileFacts title="Activity at a glance" entries={activityCounts.map(([label, key]) => [label, metrics?.[key]])} />

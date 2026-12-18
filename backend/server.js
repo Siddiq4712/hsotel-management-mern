@@ -35,6 +35,7 @@ import { guestMobileRouter, mobileAccessRouter, staffMobileRouter } from './rout
 import adminRoutes from './routes/admin.js';
 import wardenRoutes from './routes/warden.js';
 import exitNotices from './routes/exitNotices.js';
+import { processTutorMail } from './services/exitTutorMail.js';
 import { processExitNoticeDeliveries } from './services/exitNotices.js';
 import exitMovement from './routes/exitMovement.js';
 import exitApprovals from './routes/exitApprovals.js';
@@ -50,6 +51,7 @@ import workflowPublicRoutes from './routes/workflowPublic.js';
 import chatRoutes from './routes/chat.js';
 import notificationRoutes from './routes/notifications.js';
 import menuPlanningRoutes from './routes/menuPlanning.js';
+import hostelInformationRoutes from './routes/hostelInformation.js';
 import inventoryRoutes from './routes/inventories.js';
 import androidUpdateRoutes from './routes/androidUpdates.js';
 
@@ -107,6 +109,7 @@ app.use('/api/workflow', workflowPublicRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/menu-planning', menuPlanningRoutes);
+app.use('/api/hostel-information', hostelInformationRoutes);
 app.use('/api/inventories', inventoryRoutes);
 
 /* =======================
@@ -195,6 +198,9 @@ configureUserTable(sequelize)
     await createDefaultAdmin();
 
     const dispatchNotices = () => processExitNoticeDeliveries().catch(error=>console.error('Exit notice queue:',error.name));
+    const dispatchTutor = () => processTutorMail().catch(error=>console.error('Tutor email queue:',error.name));
+    dispatchTutor();
+    setInterval(dispatchTutor,30000).unref();
     dispatchNotices();
     setInterval(dispatchNotices,30000).unref();
     app.listen(PORT, () => {

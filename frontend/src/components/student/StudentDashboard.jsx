@@ -8,8 +8,8 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Button, Skeleton, Tag } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import {
-  ArrowUpRight, Bed, CalendarDays, ChevronLeft, ChevronRight, Clock, CreditCard,
-  FileText, Home, LayoutGrid, LogOut, Receipt, RefreshCw, Utensils,
+  ArrowUpRight, Bed, CalendarDays, ChevronLeft, ChevronRight, CreditCard,
+  FileText, Home, LayoutGrid, Receipt, RefreshCw, Utensils,
 } from 'lucide-react';
 import { Bar } from 'react-chartjs-2';
 import {
@@ -17,7 +17,7 @@ import {
   BarElement, Title as ChartTitle, Tooltip as ChartTooltip, Legend
 } from 'chart.js';
 import moment from 'moment';
-import { outpassAPI, studentAPI } from '../../services/api';
+import { studentAPI } from '../../services/api';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, ChartTitle, ChartTooltip, Legend);
 
@@ -43,8 +43,6 @@ const StudentDashboard = () => {
   const { can } = usePermissions();
   const [profile, setProfile] = useState(null);
   const [profileError, setProfileError] = useState('');
-  const [pass, setPass] = useState({ pending: true });
-  const canViewPass = can(screenForView('outpass', 'student'));
   const [loading, setLoading] = useState(true);
   const [chartLoading, setChartLoading] = useState(true);
   const [heatmapLoading, setHeatmapLoading] = useState(true);
@@ -138,16 +136,6 @@ const StudentDashboard = () => {
   }, [selectedYear, selectedMonth]);
 
   useEffect(() => { fetchDashboardData(); }, [fetchDashboardData]);
-  useEffect(() => {
-    if (!canViewPass) return;
-    let active = true;
-    outpassAPI.getCurrentOutpass().then(response => {
-      if (active) setPass({ data: response.data.data });
-    }).catch(() => {
-      if (active) setPass({ error: true });
-    });
-    return () => { active = false; };
-  }, [canViewPass]);
   useEffect(() => { fetchChartData(); }, [fetchChartData]);
   useEffect(() => { fetchHeatmap(); }, [fetchHeatmap]);
 
@@ -176,16 +164,10 @@ const StudentDashboard = () => {
     { label: 'Allotted room', value: profile?.tbl_RoomAllotments?.[0]?.HostelRoom?.room_number || '—', icon: Bed },
     { label: 'Annual fee reminder', value: Number(profile?.Hostel?.show_fee_reminder) === 1 ? 'Active' : 'Off', icon: Receipt },
   ];
-  const passStatus = pass.pending ? 'Loading' : pass.error ? 'Status unavailable' :
-    ({ pending: 'Awaiting approval', approved: 'Approved', outside: 'Checked out' }[pass.data?.status] || 'No active pass');
   const shortcuts = [
-    { label: 'Apply for leave', icon: CalendarDays, view: 'apply-leave' },
-    { label: 'Track leave requests', icon: Clock, view: 'my-leaves' },
     { label: 'Complaints', icon: FileText, view: 'submit-complaint' },
-    { label: 'Mess reductions', icon: Receipt, view: 'day-reduction' },
     { label: 'Additional food', icon: Utensils, view: 'food-order' },
     { label: 'Fees and payments', icon: CreditCard, view: 'hfee' },
-    { label: 'Gate pass', icon: LogOut, view: 'outpass', detail: passStatus },
   ].filter(({ view }) => can(screenForView(view, 'student')));
 
   return (

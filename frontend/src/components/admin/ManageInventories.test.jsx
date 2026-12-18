@@ -54,7 +54,7 @@ it('shows the save reason returned by the API wrapper', async () => {
   await act(async () => {
     await expect(mocks.confirm.mock.calls[0][0].onOk()).rejects.toThrow('Choose a later unused month.');
   });
-  expect(mocks.error).toHaveBeenCalledWith('API Error: Choose a later unused month.');
+  expect(mocks.error).toHaveBeenCalledWith(expect.objectContaining({ content: 'API Error: Choose a later unused month.' }));
 });
 
 it('requires confirmation before deletion and refreshes the list after success', async () => {
@@ -81,6 +81,6 @@ it('shows the backend reason when history blocks deletion', async () => {
   await act(async () => {
     await expect(mocks.confirm.mock.calls[0][0].onOk()).rejects.toBeDefined();
   });
-  expect(mocks.error).toHaveBeenCalledWith('This inventory has stock or history and cannot be deleted.');
+  expect(mocks.error).toHaveBeenCalledWith(expect.objectContaining({ content: 'This inventory has stock or history and cannot be deleted.' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).not.toBeDisabled());
 });

@@ -28,7 +28,7 @@ function initial(scope) {
   const config=defaults();
   const saturday=date(6-new Date().getDay() || 7);
   const example={...newRule(config),name:'Special working Saturday',dept:'CSE',from:saturday,until:saturday};
-  example.matrix[1][1]='Approve';
+
   config.rules=[example];
   return {versions:[{config,by:'Admin',reason:'Initial sample configuration',at:new Date().toISOString()}],draft:config};
 }
@@ -64,10 +64,10 @@ function Preview({data,live,rule,onRun,roster}) {
       [result.draft].map(d=><div key="result" className="wf-stack">
         {d.blocked?<WorkflowNotice key={result.run} type="warning" title={d.blocked}/>:
           <WorkflowNotice key={result.run} type="success" title="Request allowed"/>}
-        <Summary values={{...Object.fromEntries(items.map((item,i)=>[item,d.result[i]])),...d.details}}/>
+        <Summary values={{...Object.fromEntries(d.items.map(item=>[item.name,item.status])),...d.details}}/>
         <details open><summary>Why this result?</summary>{d.reasons.map(reason=><p key={reason}>{reason}</p>)}</details>
         <details><summary>Published outcome</summary><p>{result.current.error||result.current.blocked||'Request allowed'}</p>
-          {!result.current.error && <Summary values={{...Object.fromEntries(items.map((item,i)=>[item,result.current.result[i]])),...result.current.details}}/>}</details>
+          {!result.current.error && <Summary values={{...Object.fromEntries(result.current.items.map(item=>[item.name,item.status])),...result.current.details}}/>}</details>
       </div>)}
   </Block></div>;
 }
@@ -148,7 +148,7 @@ export function Workspace({scope,role,server,roster=residents,onDirty}) {
           {isDraft?'Draft':!r.enabled?'Disabled':r.from>date(0)?'Scheduled':r.until<date(0)?'Expired':'Active period'}</Tag></header>
         <p>{r.dept==='All'?'All departments':r.dept} · {r.batch==='All'?'All batches':r.batch} · {r.student==='All'?'All students':studentName}</p>
         <div>{r.start && <>{r.day==='All'?'Daily':r.day} · {r.start} – {r.end} · </>}{r.from} to {r.until}</div>
-        <div>{block?<Tag color="red">{r.target || 'All requests'}</Tag>:items.map((item,i)=>r.requirements[i]==='Required'&&<Tag color="blue" key={item}>{item}</Tag>)}</div>
+        <div>{block?<Tag color="red">{r.target || 'All requests'}</Tag>:items.map((item,i)=>i===1?null:r.requirements[i]==='Required'&&<Tag color="blue" key={item}>{item}</Tag>)}</div>
         <div className="wf-row"><small>Priority {priority(r)}</small>
           <Button onClick={()=>{setEditor({rule:r,step:4,view:true});test(false);}}>Preview</Button>
           {(block?!readOnly:canBuild)&&<>

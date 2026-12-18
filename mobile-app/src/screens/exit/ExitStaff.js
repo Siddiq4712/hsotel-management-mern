@@ -1,3 +1,4 @@
+import { campusLabel } from '../../../../shared/campusPresence';
 import RequestQueue from '../../components/warden/RequestQueue';
 import WardenRequestCard from '../../components/warden/WardenRequestCard';
 import { SearchField } from '../../components/warden/WardenUI';
@@ -44,6 +45,7 @@ export function WardenExitCard({row,refresh,onReview}){
     name={row.name} meta={[row.roll,row.room&&'Room '+row.room].filter(Boolean).join(' · ')}
     title={row.trip.destination} summary={[row.trip.purpose,assigned.length?'Needs your decision: '+assigned.join(', '):null].filter(Boolean).join(' · ')}
     trip={row.trip}
+    facts={row.campus?[{label:'Campus',value:campusLabel(row.campus)}]:[]}
     attention={soon?'Departs within 24 hours':null} attachments={row.items.filter(item=>item.file).length}
     onReview={onReview} reviewLabel={assigned.length?'Review':'View details'}
     action={quickEligible(row)?<QuickApprove row={row} refresh={refresh}/>:null}/>;
@@ -72,14 +74,16 @@ export function ExitApprovalsList({navigation,initialStudentId,warden=false}){
   const filter=chosen||(['Parent','Principal'].includes(state.data?.role)?'all':'mine');
   const parent=state.data?.role==='Parent';
   const child=initialStudentId?String(initialStudentId):'';
+  const campusFilters=['Principal','Associate Warden','Warden'].includes(state.data?.role)?
+    [['late','Overdue'],['gps','GPS verified']]:[];
   const rows=(state.data?.data||[]).filter(row=>
-    (filter==='all'||needsDecision(row))&&(!child||String(row.studentId)===child)&&
+    (filter==='late'?row.status==='Overdue':filter==='gps'?row.campus?.expiresAt>Date.now():filter==='all'||needsDecision(row))&&(!child||String(row.studentId)===child)&&
     [row.name,row.roll,'EX-'+row.id,row.hostel,row.trip.destination].join(' ').toLowerCase().includes(query.trim().toLowerCase())).sort(byDeparture);
   if(warden||state.data?.role==='Warden'){
     const queue=rows.filter(needsDecision).map(r=>r.id);
     const count=(state.data?.data||[]).filter(needsDecision).length;
     return <RequestQueue data={rows} loading={state.loading} error={state.error} onRefresh={state.refresh}
-      filters={[['mine','Awaiting you · '+count],['all','All']]} value={filter} onChange={setFilter}
+      filters={[['mine','Awaiting you · '+count],['all','All'],...campusFilters]} value={filter} onChange={setFilter}
       searchLabel="Search student, roll no. or destination" query={query} onSearch={search}
       emptyTitle={filter==='mine'?'No exits awaiting you':'No exit requests'}
       emptyBody={filter==='mine'?'Select All to see previous decisions and other approval stages.':undefined}
@@ -94,7 +98,7 @@ export function ExitApprovalsList({navigation,initialStudentId,warden=false}){
         borderRadius:999,paddingHorizontal:10,paddingVertical:5,overflow:'hidden'}}>{waiting} awaiting you</Text>}
     </View>
     {!parent&&<>
-      <Segments items={[['mine','Awaiting you'],['all','All']]} value={filter} onChange={setFilter}/>
+      <Segments items={[['mine','Awaiting you'],['all','All'],...campusFilters]} value={filter} onChange={setFilter}/>
       <SearchField accessibilityLabel="Search requests" placeholder="Search name, roll no. or destination" value={query} onChangeText={search}/>
     </>}
     {!state.loading&&!state.error&&!rows.length&&<Card style={{alignItems:'center',gap:8,paddingVertical:32,paddingHorizontal:16}}>
@@ -150,6 +154,17 @@ export function ExitApprovalDetail({route,navigation}){
       <StudentRequestSummary student row={row} status={eligible.length?'Awaiting you':row.status}/>
       <DetailSchedule trip={row.trip}/>
       <TripContact trip={row.trip}/>
+      {!!row.tutorMail&&<Card>
+        <Text style={heading}>Tutor email · Checkout</Text>
+        <Text>{row.tutorMail.label}</Text>
+        {row.tutorMail.canResend&&<Button variant="secondary" permissionScreen="exit-approvals" permissionAction="approve" loading={busy} onPress={async()=>{
+          if(busy)return;
+          setBusy(true);
+          try{await api.post(approvalPath+'/'+row.id+'/resend-tutor');showNotice('New tutor email queued');}
+          catch(error){showNotice('Could not resend',errorMessage(error));}
+          finally{await state.refresh();setBusy(false);}
+        }}>Resend tutor email</Button>}
+      </Card>}
       <ApplicationList 
         note={warden&&eligible.length>1?(targets.length?'Your decision applies to '+targets.length+' of '+eligible.length+'. Untick any to decide later.':'Tick at least one application to decide.'):null}
         items={row.items.map(item=>{
@@ -157,7 +172,7 @@ export function ExitApprovalDetail({route,navigation}){
           const picked=targets.includes(item.title);
           const pick=()=>setSelected(picked?targets.filter(t=>t!==item.title):[...targets,item.title]);
           return {key:item.title,name:item.title,status:actionable(item)?'Awaiting you':item.status,
-            detail:!actionable(item)&&item.status==='Pending'&&item.approvers?'Awaiting '+item.approvers:null,
+            detail:item.nextStage?.length?'Next · '+item.nextStage.join(' + '):!actionable(item)&&item.status==='Pending'&&item.approvers?'Awaiting '+item.approvers:null,
             feedback:item.feedback,
             leading:warden&&pickable?<Touchable accessibilityRole="checkbox" accessibilityState={{checked:picked}}
               accessibilityLabel={'Include '+item.title} onPress={pick} hitSlop={10}
@@ -235,6 +250,7 @@ function MovementRow({row,onPress,disabled}){
         <StatusPill compact status={row.status}/>
       </View>
       <Text numberOfLines={1} style={{fontSize:13,color:colors.mutedText}}>{[row.roll,'EX-'+row.id].filter(Boolean).join(' · ')}</Text>
+      {!!row.campus&&<Text>{campusLabel(row.campus)}</Text>}
       <Text numberOfLines={1} style={{fontSize:13,color:colors.text}}>{when(row.depart)}  →  {when(row.returnAt)}</Text>
     </View>
     <ChevronRight size={18} color={colors.mutedText}/>
@@ -275,7 +291,7 @@ export function ExitMovementScreen({queueOnly=false}){
     scanInProgress.current=true;
     try{
       if(scanning==='checkin')await verify('checkin',data);
-      else if(data.trim().startsWith(warden?'HX1.':'GX1.'))await lookup(data);
+      else if(data.trim().startsWith(warden?'HX1.':'GX1.')||(state.data?.hostelSecurity&&data.trim().startsWith('HX1.')))await lookup(data);
       else {
         scan('');
         setReceipt({failed:true,title:warden?'Scan the hostel QR':'Scan the college gate pass QR'});
@@ -287,13 +303,13 @@ export function ExitMovementScreen({queueOnly=false}){
     scan('');
     setBusy(true);
     try{
-      const {data}=await api.post('/exit-movement/verify',{code:value,checkpoint,decision,note:reason,revision:trip?.revision});
+      const {data}=await api.post('/exit-movement/verify',{code:value,checkpoint,decision,note:reason,gateDecision:trip?.gateDecision,revision:trip?.revision});
       const receipt=data.data;
       setReceipt({...receipt,title:receipt.rejected?'Checkout rejected':receipt.duplicate?'Movement already recorded':checkpoints[checkpoint]+' verified',
         note:receipt.event?.note||ist(receipt.event?.at)});
       setTrip(null);setRejecting(false);setReason('');setCode('');
       await state.refresh();
-    }catch(error){setReceipt({failed:true,title:'Could not verify movement',note:errorMessage(error)});}
+    }catch(error){if(error.response?.status===409&&trip?.gateDecision)await lookup(value);setReceipt({failed:true,title:'Could not verify movement',note:errorMessage(error)});}
     finally{setBusy(false);}
   }
   async function openScanner(mode){
@@ -340,8 +356,9 @@ export function ExitMovementScreen({queueOnly=false}){
         {(receipt?.student||trip)&&<StudentIdentity person={receipt?.student?receipt:trip}/>}
         {trip&&!receipt&&<>
       {!!trip.blocker&&<Text accessibilityRole="alert" style={notice(colors.danger,colors.dangerSoft)}>{trip.blocker}</Text>}
+      {trip.clock&&<Text style={label}>Campus exit {trip.clock.exit.mode} · Return {trip.clock.entry.mode}</Text>}
       {trip.requiresQr&&<Text style={notice(colors.warning,colors.warningSoft)}>Scan the student's QR for this checkpoint to record the movement.</Text>}
-      <StudentRequestSummary row={{id:trip.id,trip:trip.trip,status:trip.status,name:trip.student}}/>
+      <StudentRequestSummary row={{id:trip.id,campus:trip.campus,trip:trip.trip,status:trip.status,name:trip.student}}/>
       <DetailSchedule trip={trip.trip}/>
       <TripContact trip={trip.trip}/>
       {!!trip.items?.length&&<ApplicationList items={trip.items.map(item=>({key:item.name,name:item.name,status:item.status,
@@ -357,6 +374,9 @@ export function ExitMovementScreen({queueOnly=false}){
   return <Page {...state}>
     {!queueOnly&&<>
       <View style={{gap:4}}>
+        {state.data?.gates?.map(g=><Text key={g.hostelId} accessibilityLiveRegion="polite" style={label}>
+          {state.data.hostels.find(h=>h.id===g.hostelId)?.name} · Exit {g.exit.mode} · Return {g.entry.mode}
+          {g.nextTransition?' · Changes '+ist(g.nextTransition)+' IST':''}</Text>)}
         <Text style={{fontSize:13,color:colors.mutedText}}>{state.data?.hostels.map(hostel=>hostel.name).join(' · ')||'Assigned hostels'}</Text>
         <View style={{flexDirection:'row',gap:8}}>
           {warden&&state.data?.currentCount!=null&&<View style={stat}><Text style={statValue}>{state.data.currentCount}</Text><Text style={statLabel}>In hostel</Text></View>}

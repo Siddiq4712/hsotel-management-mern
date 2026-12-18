@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { CampusCheck, CampusStatus } from '../workflow/CampusPresence';
+import { useEffect, useState, useRef } from 'react';
 import { Button, Checkbox, Input, QRCode, Select, Tag } from 'antd';
 import Alert from '../common/WorkspaceAlert';
 import { ArrowLeft, ArrowRight, CalendarClock, Check, DoorOpen, MapPin, Route, FileText, Utensils, Plus, Clock3, CircleAlert, ChevronDown } from 'lucide-react';
@@ -7,7 +8,7 @@ import './ExitRequests.css';
 const blank = {depart:'',returnAt:'',purpose:'',destination:'',reason:'',contact:''};
 const labels = {depart:'Departure',returnAt:'Expected return',purpose:'Purpose',destination:'Destination',reason:'Reason',contact:'Contact number'};
 const steps=['Trip details','Required items','Review and submit'];
-const icons={'Checkout':DoorOpen,'Gate pass':Route,'Leave letter':FileText,'Mess reduction':Utensils};
+const icons={'Checkout':DoorOpen,'Gate pass':Route,'Mess reduction':Utensils};
 const format = value => value && new Date(value+'+05:30').toLocaleString('en-IN',{
   timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true,
 });
@@ -18,8 +19,48 @@ const duration = trip => {
     .map((n,i)=>n ? n+['d','h','m'][i] : '').filter(Boolean).join(' ') : '—';
 };
 
+function ApprovalGuide({client,hours,trip}) {
+  const {depart,returnAt,purpose}=trip;
+  const [guide,setGuide]=useState(null);
+  const valid=depart && returnAt && returnAt>depart;
+  useEffect(()=>{
+    setGuide(null);
+    if(!valid||!client.guide)return;
+    let active=true;
+    const timer=setTimeout(async()=>{
+      try{
+        const result=await client.guide({depart,returnAt,purpose});
+        if(active)setGuide(result);
+      }catch{if(active)setGuide({error:'Preview unavailable. Continue to check the required approvals.'});}
+    },300);
+    return ()=>{active=false;clearTimeout(timer);};
+  },[client,depart,returnAt,purpose,valid]);
+  if(!hours)return null;
+  return <section aria-label="Approval guide" className="exit-guide">
+    <header><h3><Check size={17} aria-hidden="true"/> Who needs to approve?</h3><small>India time (IST)</small></header>
+    <div aria-live="polite">
+      {guide?.error?<p>{guide.error}</p>:guide?<>
+        <strong>Tutor for checkout · {guide.tutor?'Required':'Not required'}</strong>
+        <p>{guide.tutorReason}</p>
+        {!purpose&&<p>Select a purpose to see all approval steps.</p>}
+        {guide.routes.map(route=><div key={route.name} className="exit-guide-route">
+          <div><strong>{route.name}</strong>{route.optional&&<small> · Optional</small>}</div>
+          <div><b>{route.approvers}</b><p>{route.why}</p></div>
+        </div>)}
+        {guide.linked&&purpose&&<p>Gate pass approval follows checkout.</p>}
+      </>:<p>{valid?'Checking approvals…':depart&&returnAt?'Choose a return after departure.':hours.rule}</p>}
+    </div>
+    <details open={!valid}><summary>When is tutor approval needed?</summary>
+      {valid&&<p>{hours.rule}</p>}
+      <div className="exit-guide-hours"><span>Mon–Fri <b>{hours.weekdays}</b></span><span>Sat <b>{hours.saturday}</b></span></div>
+      <p>{hours.exceptions}</p>
+    </details>
+  </section>;
+}
+
 export default function ExitRequests({client, demo=false,summary=false,canCreate=true,canCancel=true}) {
   const [data,setData]=useState();
+  const revision=useRef(0);
   const [trip,setTrip]=useState(blank);
   const [step,setStep]=useState(-1);
   const [evaluation,setEvaluation]=useState();
@@ -34,7 +75,7 @@ export default function ExitRequests({client, demo=false,summary=false,canCreate
     setError('');
     setNotice('');
     try { await action(); }
-    catch(err){ setError(err.message); }
+    catch(err){ if(err.status===409&&step===2)setStep(0);setError(err.message); }
     finally { setBusy(false); }
   };
   const load=async()=>setData(await client.load());
@@ -65,12 +106,15 @@ export default function ExitRequests({client, demo=false,summary=false,canCreate
       finally{fetching=false;}
     }
     const timer=setInterval(sync,30000);
+    const delay=Math.min(...(data?.requests||[]).filter(r=>r.gate?.nextTransition).map(r=>r.gate.nextTransition-r.gate.serverTime));
+    const boundary=Number.isFinite(delay)?setTimeout(sync,Math.max(300,delay+100)):null;
     window.addEventListener('focus',sync);
-    return ()=>{current=false;clearInterval(timer);window.removeEventListener('focus',sync);};
-  },[client,demo,busy,step]);
+    return ()=>{current=false;clearInterval(timer);clearTimeout(boundary);window.removeEventListener('focus',sync);};
+  },[client,demo,busy,step,data]);
   const selected=evaluation?.items.filter(item=>['Required','Automatic'].includes(item.status)||optional.includes(item.name)) || [];
   const missing=selected.some(item=>item.document&&!files[item.name]);
   const update=(key,value)=>{
+    revision.current++;
     setFiles({});setTrip({...trip,[key]:value});
     setEvaluation(null);
     setOptional([]);
@@ -79,7 +123,9 @@ export default function ExitRequests({client, demo=false,summary=false,canCreate
     event.preventDefault();
     run(async()=>{
       if(step===0){
+        const version=++revision.current;
         const result=await client.evaluate(trip);
+        if(version!==revision.current)return;
         setEvaluation(result);
         setStep(1);
       } else if(step===1) setStep(2);
@@ -89,7 +135,7 @@ export default function ExitRequests({client, demo=false,summary=false,canCreate
         setFilter('All');
         setFiles({});
         setTrip(blank);
-        setNotice('Request EX-'+saved.id+' submitted');
+        setNotice('Request '+saved.id+' submitted');
         await load();
       }
     });
@@ -118,25 +164,29 @@ export default function ExitRequests({client, demo=false,summary=false,canCreate
     {notice&&<Alert type="success" showIcon title={notice}/>}
     {data&&!data.ready&&<Alert type="info" title={data.message||'No published workflow for this hostel.'}/>}
     {summary&&requests.some(row=>row.status==="Correction required")&&<Alert type="warning" title="A request needs corrections"/>}
-    {summary&&active&&<p>EX-{active.id} · {active.status} · {format(active.trip.depart)} → {format(active.trip.returnAt)}</p>}
+    {summary&&<CampusStatus info={requests.find(row=>row.campus)?.campus}/>}
+    {summary&&active&&<p>{active.id} · {active.status} · {format(active.trip.depart)} → {format(active.trip.returnAt)}</p>}
     {!summary&&step<0&&data&&<div className="exit-panel exit-list">
       <header><h3>My requests <span className="exit-count">{visible.length+(showDraft?1:0)}</span></h3><Select size="large" aria-label="Filter requests" value={filter} onChange={setFilter}
         options={['All','Draft','Pending','Correction required','Approved','Ready for checkout','Currently outside','Overdue','Completed','Checkout expired','Rejected','Cancelled'].map(value=>({value,label:value==='All'?'All statuses':value}))}/></header>
       {showDraft&&<p className="exit-draft">Draft · {data.draft.destination||'Trip details incomplete'}</p>}
       {visible.map(row=><details className="exit-record" key={row.id}>
         <TripSummary row={row}/>
-        {row.tripCode&&<details className="exit-rules"><summary>Show hostel QR</summary>
-          <QRCode value={row.tripCode} size={180} type="svg"/><p>Show this to the warden when leaving and returning to the hostel.</p>
-        </details>}
-        {row.gatePassCode&&<details className="exit-rules"><summary>Show college gate pass QR</summary>
-          <QRCode value={row.gatePassCode} size={180} type="svg"/><p>Show this to college gate security after the gate pass is approved.</p>
-        </details>}
+        {row.campus&&canCreate&&client.campus&&<CampusCheck row={row} client={client} reload={load}/>}
+        {row.gate&&row.gatePassCode&&<p aria-live="polite">Now · Campus exit {row.gate.exit.mode} · Return {row.gate.entry.mode}
+          {row.gate.nextTransition&&' · Changes '+format(new Date(row.gate.nextTransition+19800000).toISOString().slice(0,16))+' IST'}</p>}
+        {(['Currently outside','Overdue'].includes(row.status)?['gate','hostel']:['hostel','gate']).map(kind=>kind==='hostel'?
+          row.tripCode&&<details key={kind} className="exit-rules"><summary>Show hostel QR</summary>
+            <QRCode value={row.tripCode} size={180} type="svg"/><p>Show this at hostel checkout and check-in.</p>
+          </details>:row.gatePassCode&&<details key={kind} className="exit-rules"><summary>Show college gate pass QR</summary>
+            <QRCode value={row.gatePassCode} size={180} type="svg"/><p>Show this to college gate security after the gate pass is approved.</p>
+          </details>)}
         <RequestFlow row={row} studentName={data.studentName}/>
         {client.action&&canCreate&&<FollowUp row={row} busy={busy} send={form=>run(async()=>{
           await client.action(row.id,form);await load();setNotice('Sent for review.');
         })}/>}
         {canCancel&&row.status==='Pending'&&<Button danger disabled={busy} onClick={()=>{
-          if(window.confirm('Cancel request EX-'+row.id+' and its linked items?'))run(async()=>{await client.cancel(row.id);await load();});
+          if(window.confirm('Cancel request '+row.id+' and its linked items?'))run(async()=>{await client.cancel(row.id);await load();});
         }}>Cancel request</Button>}
       </details>)}
       {!visible.length&&!showDraft&&<div className="exit-empty">
@@ -152,26 +202,28 @@ export default function ExitRequests({client, demo=false,summary=false,canCreate
           <strong>{name}</strong>
         </li>)}</ol>
       <fieldset disabled={busy}>
-        <div className="exit-schedule">
+        {step===0?<div className="exit-schedule">
           <header><h3><CalendarClock size={19}/> Travel schedule</h3><span>India time (IST)</span></header>
-          {step===0?<div className="exit-fields">{['depart','returnAt'].map(key=>
+          <div className="exit-fields">{['depart','returnAt'].map(key=>
             <label key={key}>{labels[key]}<Input required type="datetime-local" value={trip[key]}
-              onChange={e=>update(key,e.target.value)}/></label>)}</div>:
-            <div className="exit-fields">{['depart','returnAt'].map(key=>
-              <div key={key}><p>{labels[key]}</p><strong>{format(trip[key])}</strong></div>)}</div>}
+              onChange={e=>update(key,e.target.value)}/></label>)}</div>
+          <label>Purpose<select required value={trip.purpose} onChange={e=>update('purpose',e.target.value)}>
+            <option value="">Select purpose</option>{data.purposes.map(value=><option key={value}>{value}</option>)}
+          </select></label>
           <div className="exit-duration" aria-live="polite"><Clock3 size={16}/> Duration
             <strong>{duration(trip)}</strong></div>
-        </div>
+        </div>:<TripSchedule trip={trip}/>}
+        {step===0&&<ApprovalGuide client={client} hours={data.collegeGuide} trip={trip}/>}
         {step===0&&<><h3><MapPin size={19}/> Visit details</h3>
-        <div className="exit-fields">{['purpose','destination','contact','reason'].map(key=>
-          <label key={key}>{labels[key]}
-            {key==='purpose'?<select required value={trip[key]} onChange={e=>update(key,e.target.value)}>
-              <option value="">Select purpose</option>{data.purposes.map(value=><option key={value}>{value}</option>)}
-            </select>:key==='reason'?<Input.TextArea rows={2} placeholder={hints.reason} required maxLength={1000} value={trip[key]} onChange={e=>update(key,e.target.value)}/>:
+        <div className="exit-fields">{['destination','contact','reason'].map(key=>
+          <label key={key} style={key==='reason'?{gridColumn:'1 / -1'}:undefined}>{labels[key]}
+            {key==='reason'?<Input.TextArea rows={2} placeholder={hints.reason} required maxLength={1000} value={trip[key]} onChange={e=>update(key,e.target.value)}/>:
               <Input required placeholder={hints[key]} type={key==='contact'?'tel':'text'}
                 maxLength={key==='contact'?20:200} value={trip[key]} onChange={e=>update(key,e.target.value)}/>}
           </label>)}</div></>}
         {step===1&&evaluation&&<>
+          {evaluation.gateApproval&&<p>Expected campus scans · Exit {evaluation.details['Campus exit']} · Return {evaluation.details['Campus return']}.
+            {evaluation.gateApproval==='Follow checkout'?' Gate approval follows checkout.':''} Security checks the actual time in IST.</p>}
           {evaluation.blocked&&<Alert type="warning" title={evaluation.blocked}/>}
           <header className="exit-check-title">
             <h3>Applications for this trip</h3>
@@ -192,6 +244,8 @@ export default function ExitRequests({client, demo=false,summary=false,canCreate
               <div className="exit-check-copy">
                 <strong>{item.name}</strong>
                 <p>{available ? item.approvers==='No approval stage'?'No approval needed':<>Approval by <b>{item.approvers}</b></> : explanation}</p>
+                {available&&evaluation.guide&&<p>{evaluation.guide.routes.find(r=>r.name===item.name)?.why}</p>}
+                {item.name==='Checkout'&&evaluation.guide?.tutor&&<p>{evaluation.guide.tutorReason}</p>}
               </div>
               <div className="exit-check-state">
                 <Tag color={({Required:'blue',Optional:'cyan',Automatic:'green',Blocked:'red'})[item.status]}>{item.status}</Tag>
@@ -255,9 +309,10 @@ function TripSummary({row}) {
   return <summary>
     <span className="exit-record-title">
       <span className="exit-check-icon"><MapPin size={20} aria-hidden="true"/></span>
-      <span><strong>{trip.destination}</strong><small>EX-{row.id} · {trip.purpose}</small></span>
+      <span><strong>{trip.destination}</strong><small>{row.id} · {trip.purpose}</small></span>
       <Tag color={statusColors[status]||'default'}>{status}</Tag>
     </span>
+    <CampusStatus info={row.campus}/>
     <TripSchedule trip={trip}/>
     <span className="exit-record-footer">
       <small>{waiting?'Awaiting '+routes[0]:row.items.length+(row.items.length===1?' application':' applications')}</small>

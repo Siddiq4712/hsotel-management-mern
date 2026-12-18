@@ -5,7 +5,9 @@ import ExitRequests from './ExitRequests';
 const path = '/student/exit-requests';
 const unwrap = response => response.data.data;
 const client = {
+  campus: (id,fix) => api.post(path+'/'+id+'/campus',fix).then(unwrap),
   load: () => api.get(path).then(unwrap),
+  guide: trip => api.post(path+'/preview',{...trip,guide:true}).then(unwrap),
   evaluate: trip => api.post(path + '/preview', trip).then(unwrap),
   save: trip => api.post(path + '/draft', trip).then(unwrap),
   cancel: id => api.delete(path + '/' + id).then(unwrap),

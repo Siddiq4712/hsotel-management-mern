@@ -1,3 +1,4 @@
+import { CampusStatus } from './CampusPresence';
 import { useEffect, useState } from 'react';
 import { Button, Checkbox, ConfigProvider, Drawer, Input, Modal, Tag } from 'antd';
 import { ArrowLeft, ArrowUpRight, Check, ClipboardCheck, FileText, MapPin, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
@@ -28,9 +29,9 @@ function samples(){
   ].map(([name,dept,destination,purpose,hostel,offset,length,status,reason],i)=>{
     const start=now+offset*hour;
     const submitted=now-(i+2)*hour;
-    const items=['Checkout',length>=24?'Leave letter':'Gate pass',...(length>=48?['Gate pass']:[])].map(title=>({
-      title,status:status==='Correction'&&title!=='Leave letter'?'Approved':status,
-      file:title==='Leave letter'?'Signed leave letter · v1':null,
+    const items=['Checkout','Gate pass'].map(title=>({
+      title,status:status==='Correction'&&title!=='Checkout'?'Approved':status,
+      file:title==='Checkout'?'Supporting document · v1':null,
     }));
     if(length>72)items.push({title:'Mess reduction',status:'Awaiting Admin'});
     const events=[
@@ -59,6 +60,7 @@ const fullId=()=>Number(location.hash.match(/^#request-(\d+)$/)?.[1])||null;
 export default function ApprovalPreview({live=false}){
   const [rows,setRows]=useState(()=>live?[]:readRows());
   const [context,setContext]=useState('');
+  const [emailReview,setEmailReview]=useState(false);
   const [canSendNotice,setCanSendNotice]=useState(false);
   const [subject,setSubject]=useState('');
   const [role,setRole]=useState('');
@@ -68,6 +70,7 @@ export default function ApprovalPreview({live=false}){
     const {data}=await api.get('/exit-approvals');
     setRows(data.data);
     setRole(data.role);
+    setEmailReview(Boolean(data.tutorEmail));
     setCanSendNotice(Boolean(data.canSendNotice));
     setStudents(data.students || []);
     const scope = data.role==='Principal' ? data.colleges || [] : data.hostels;
@@ -119,12 +122,18 @@ export default function ApprovalPreview({live=false}){
     choose(row?pending(row).map(item=>item.title):[]);
     ask('');write('');setDue('');setSubject('');filterActivity('All');setItemFilter('All');
   },[row]);
+  const campusStaff=live&&['Principal','Associate Warden','Warden'].includes(role);
+  useEffect(()=>{
+    if(!campusStaff||activeId||busy)return;
+    const timer=setInterval(()=>{if(!document.hidden)refresh().catch(()=>notify('Could not refresh campus status.'));},30000);
+    return ()=>clearInterval(timer);
+  },[campusStaff,activeId,busy]);
   const today=dateAt(now).slice(0,10);
   const urgent=r=>pending(r).length>0&&r.start>=now&&r.start-now<=2*hour;
   const matches=(r,i)=>[pending(r).length>0,r.trip.depart.startsWith(today),urgent(r),r.items.some(it=>it.status==='Correction required')||r.status==='Correction',
-    r.events.some(e=>e.title==='Approved'&&dateAt(e.at).startsWith(today)),r.status==='Rejected'||r.items.some(it=>it.status==='Rejected'),true][i];
+    r.events.some(e=>e.title==='Approved'&&dateAt(e.at).startsWith(today)),r.status==='Rejected'||r.items.some(it=>it.status==='Rejected'),true,r.status==='Overdue',r.campus?.expiresAt>now,r.status==='Overdue'&&!(r.campus?.expiresAt>now)&&r.campus?.state!=='gate'][i];
   const filtered=rows.filter(r=>Object.entries(filters).every(([key,value])=>!value||(
-    key==='search'?[r.name,r.roll,'EX-'+r.id,r.trip.destination].join(' ').toLowerCase().includes(value.toLowerCase()):
+    key==='search'?[r.name,r.roll,''+r.id,r.trip.destination].join(' ').toLowerCase().includes(value.toLowerCase()):
     key==='date'?r.trip.depart.startsWith(value):key==='item'?r.items.some(it=>it.title===value):
     key==='wait'?pending(r).length>0&&now-r.submitted>=Number(value)*hour:String(r[key])===value)));
   const queue=filtered.filter(r=>matches(r,tab));
@@ -161,7 +170,7 @@ export default function ApprovalPreview({live=false}){
         saved=true;
         ask('');
         await refresh();
-        notify('EX-'+row.id+' · '+(action==='Notice'?'Notice sent':action));
+        notify(''+row.id+' · '+(action==='Notice'?'Notice sent':action));
         if(action==='Approved'&&selected.length===pending(row).length)next();
       }catch(error){
         ask('');
@@ -184,7 +193,7 @@ export default function ApprovalPreview({live=false}){
     const updated=stored.map(r=>r.id===row.id?{...row,items,status,events:[...row.events,event]}:r);
     localStorage.setItem(storage,JSON.stringify(updated));
     setRows(updated);ask('');tick(Date.now());
-    notify('EX-'+row.id+' · '+(noticeOnly?'Sample notice saved':action));
+    notify(''+row.id+' · '+(noticeOnly?'Sample notice saved':action));
     if(action==='Approved'&&!pending({items}).length)next();
   }
   const set=(key,value)=>setFilters({...filters,[key]:value});
@@ -207,7 +216,7 @@ export default function ApprovalPreview({live=false}){
           </select>
         </label>
       </div>}
-      <nav aria-label="Approval queues">{tabs.map((label,i)=><button key={label} aria-pressed={tab===i} onClick={()=>setTab(i)}>{label} <b>{filtered.filter(r=>matches(r,i)).length}</b></button>)}</nav>
+      <nav aria-label="Approval queues">{(campusStaff?[...tabs,'Overdue','GPS verified','Unverified overdue']:tabs).map((label,i)=><button key={label} aria-pressed={tab===i} onClick={()=>setTab(i)}>{label} <b>{filtered.filter(r=>matches(r,i)).length}</b></button>)}</nav>
       <div className="ap-tools"><Input prefix={<Search size={17}/>} placeholder="Search student, roll number, request or place" aria-label="Search requests" allowClear value={filters.search||''} onChange={e=>set('search',e.target.value)}/>
         <Button icon={<SlidersHorizontal size={16}/>} onClick={()=>toggle(!advanced)} aria-expanded={advanced}>Filters</Button>
         {Object.values(filters).some(Boolean)&&<Button type="link" onClick={()=>setFilters({})}>Clear</Button>}</div>
@@ -218,6 +227,7 @@ export default function ApprovalPreview({live=false}){
         {select('status','Status',[...new Set([...Object.keys(colors),...rows.map(r=>r.status)])])}{select('wait','Waiting at least (hours)',[1,2,4,8])}
         <label>Departure date<input type="date" value={filters.date||''} onChange={e=>set('date',e.target.value)}/></label>
       </div>}
+      {emailReview&&role==='Tutor'&&<p>Use the confirmation links in your college email to review checkout requests. Other assigned applications appear here.</p>}
       {!queue.length&&<p className="ap-empty">{live&&!context?'Loading approvals…':tab===0&&rows.length?'Nothing awaiting your decision. Choose All to see other visible requests.':'No matching requests in this queue.'}</p>}
       {queue.map(r=><QueueCard key={r.id} row={r} now={now} urgent={urgent(r)} review={review}/>)}
     </section>
@@ -233,10 +243,23 @@ export default function ApprovalPreview({live=false}){
   const body=row&&<div className={'ap-body exit-requests'+(page?' ap-wide':'')}>
     <div className="ap-stack">{flash}
       <section className="ap-card"><header><Identity row={row}/><Button onClick={()=>ask('Profile')}>Profile</Button></header>
-        <TripSchedule trip={row.trip}/><VisitDetails trip={row.trip}/></section>
+        <CampusStatus info={row.campus}/><TripSchedule trip={row.trip}/><VisitDetails trip={row.trip}/></section>
+      {live&&row.tutorMail&&<section className="ap-card">
+        <h3>Tutor email · Checkout</h3>
+        <p role="status">{row.tutorMail.label}</p>
+        {row.tutorMail.canResend&&<Button loading={busy} onClick={async()=>{
+          setBusy(true);
+          try{
+            await api.post('/exit-approvals/'+row.id+'/resend-tutor');
+            notify('New email queued. The earlier link has expired.');
+          }catch(e){notify(e.message);}
+          finally{await refresh().catch(e=>notify(e.message));setBusy(false);}
+        }}>Resend tutor email</Button>}
+      </section>}
       <section className="ap-card"><h3>Linked applications</h3>
         {row.items.map(it=><div className="ap-item" key={it.title}>
           <Checkbox disabled={it.status!=='Pending'} checked={selected.includes(it.title)} onChange={e=>choose(e.target.checked?[...selected,it.title]:selected.filter(v=>v!==it.title))}>{it.title}</Checkbox>
+          {it.nextStage?.length>0&&<small>Next · {it.nextStage.join(' + ')}</small>}
           {it.file&&<Button type="link" icon={<FileText size={15}/>} onClick={()=>live?download(it):ask('Document')}>{live?'Download':'View letter'}</Button>}
           <Tag color={colors[it.status]}>{it.status==='Pending'?'Awaiting you':it.status}</Tag>
         </div>)}</section>
@@ -259,12 +282,12 @@ export default function ApprovalPreview({live=false}){
   const actionable=decisions.includes(action);
   const confirm=actionable||action==='Reset';
   return <ConfigProvider theme={workspaceTheme}><main className="ap-root">
-    {!page?list:<><header className="ap-top"><Button icon={<ArrowLeft size={16}/>} onClick={close}>Queue</Button><h1>Request EX-{page}</h1>{!live&&<Tag color="blue">Local prototype</Tag>}</header>
+    {!page?list:<><header className="ap-top"><Button icon={<ArrowLeft size={16}/>} onClick={close}>Queue</Button><h1>Request {page}</h1>{!live&&<Tag color="blue">Local prototype</Tag>}</header>
       {body||<p>Sample request unavailable.</p>}{controls}</>}
     <Drawer open={!!drawer&&!!row} onClose={close} size={row?.items.some(it=>it.file)?720:640}
-      title={'Request EX-'+drawer} extra={<Button onClick={()=>fullPage(drawer)} icon={<ArrowUpRight size={16}/>}>Open full page</Button>}
+      title={'Request '+drawer} extra={<Button onClick={()=>fullPage(drawer)} icon={<ArrowUpRight size={16}/>}>Open full page</Button>}
       footer={drawer?controls:null} destroyOnHidden>{drawer&&body}</Drawer>
-    <Modal confirmLoading={busy} open={!!action} title={({Approved:'Approve applications',Correction:'Request correction',Rejected:'Reject applications',Notice:live?'Send notice':'Send sample notice',Reset:'Reset sample requests?',Profile:'Student profile',Document:'Signed leave letter · v1'})[action]}
+    <Modal confirmLoading={busy} open={!!action} title={({Approved:'Approve applications',Correction:'Request correction',Rejected:'Reject applications',Notice:live?'Send notice':'Send sample notice',Reset:'Reset sample requests?',Profile:'Student profile',Document:'Supporting document · v1'})[action]}
       onCancel={()=>{ask('');write('');setDue('');}} footer={confirm?undefined:null}
       okText={({Approved:'Confirm approval',Correction:'Save correction',Rejected:'Confirm rejection',Notice:'Save notice',Reset:'Reset demo'})[action]}
       okButtonProps={{danger:action==='Rejected',disabled:actionable&&action!=='Approved'&&(!note.trim()||action==='Notice'&&live&&!subject.trim())}}
@@ -272,8 +295,8 @@ export default function ApprovalPreview({live=false}){
       {action==='Reset'&&<p>This clears local demo decisions only.</p>}
       {row&&<div className="ap-modal"><Identity row={row}/>
         {action==='Profile'&&<p>{row.hostel} · Batch {row.batch} · {row.roll}</p>}
-        {action==='Document'&&<><p>Sample document · EX-{row.id}</p><p>I request leave to visit {row.trip.destination}. {row.trip.reason}</p><p>Signed by {row.name}</p></>}
-        {actionable&&<><p>EX-{row.id} · {row.trip.destination}</p>
+        {action==='Document'&&<><p>Sample document · {row.id}</p><p>I plan to visit {row.trip.destination}. {row.trip.reason}</p><p>Signed by {row.name}</p></>}
+        {actionable&&<><p>{row.id} · {row.trip.destination}</p>
           {action!=='Notice'&&row.items.filter(it=>selected.includes(it.title)).map(it=><p key={it.title}><Check size={14}/> {it.title} {it.file}</p>)}
           {action==='Notice'&&live&&<Input aria-label="Notice subject" placeholder="Subject" maxLength={140} value={subject} onChange={e=>setSubject(e.target.value)}/>}
           {action!=='Approved'&&<Input.TextArea aria-label="Remarks" placeholder={action==='Correction'?'What should the student correct?':'Enter a message'} rows={3} value={note} onChange={e=>write(e.target.value)}/>}
@@ -287,7 +310,7 @@ export default function ApprovalPreview({live=false}){
 function QueueCard({row,now,urgent,review}) {
   const count=pending(row).length;
   const year=Number(row.batch)?Number(dateAt(now).slice(0,4))-row.batch+1:'Unavailable';
-  return <section className="ap-card ap-trip" aria-label={'Request EX-'+row.id}>
+  return <section className="ap-card ap-trip" aria-label={'Request '+row.id}>
     <header>
       <span className="ap-avatar" aria-hidden="true">{row.name.split(' ').map(word=>word[0]).join('')}</span>
       <div className="ap-student">
@@ -302,6 +325,7 @@ function QueueCard({row,now,urgent,review}) {
         <Tag color={colors[row.status]}>{row.status}</Tag>
       </div>
     </header>
+    <CampusStatus info={row.campus}/>
     <div className="ap-trip-info">
       <div className="ap-place"><MapPin size={20} aria-hidden="true"/>
         <div><strong>{row.trip.destination}</strong><small>{row.trip.purpose}</small></div>
@@ -309,7 +333,7 @@ function QueueCard({row,now,urgent,review}) {
       <TripSchedule trip={row.trip}/>
     </div>
     <div className="ap-foot">
-      <span className="ap-trip-id">EX-{row.id}</span>
+      <span className="ap-trip-id">{row.id}</span>
       {count>0?<><strong>{count} {count===1?'item':'items'} awaiting you</strong>
         <span>Waiting {Math.max(0,Math.floor((now-row.submitted)/hour))}h</span></>:
         <span>{row.items.length} applications</span>}

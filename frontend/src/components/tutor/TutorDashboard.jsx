@@ -13,7 +13,7 @@ const { Text } = Typography;
 
 export default function TutorDashboard() {
   const { message } = useWorkspaceFeedback();
-  const [data, setData] = useState({ students: [], outpasses: [], leaves: [], reductions: [] });
+  const [data, setData] = useState({ students: [], outpasses: [], reductions: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [modal, setModal] = useState(null);
@@ -25,7 +25,7 @@ export default function TutorDashboard() {
     setError('');
     try {
       const res = await tutorAPI.getDashboard();
-      setData(res.data?.data || { students: [], outpasses: [], leaves: [], reductions: [] });
+      setData(res.data?.data || { students: [], outpasses: [], reductions: [] });
     } catch (err) {
       setError(err.message || 'Unable to load tutor approvals.');
     } finally {
@@ -51,8 +51,6 @@ export default function TutorDashboard() {
         createdAt: row.createdAt,
         summary: entityType === 'outpass'
           ? `${row.purpose} · To ${row.destination}`
-          : entityType === 'leave'
-            ? `${row.leave_type} leave · ${row.reason}`
             : `${categoryInfo(row.category)?.label || row.category} · ${row.reason}`,
         period: entityType === 'outpass'
           ? `${moment(row.from_date).format('DD MMM, h:mm A')} → ${moment(row.to_date).format('DD MMM, h:mm A')}`
@@ -61,7 +59,6 @@ export default function TutorDashboard() {
     };
     return [
       ...data.outpasses.map(r => mapRow('outpass', r)),
-      ...data.leaves.map(r => mapRow('leave', r)),
       ...data.reductions.map(r => mapRow('reduction', r)),
     ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }, [data]);
@@ -70,7 +67,7 @@ export default function TutorDashboard() {
 
   const openDocument = async (entityType, id, name) => {
     try {
-      const res = entityType === 'leave' ? await tutorAPI.leaveDocument(id) : await tutorAPI.reductionDocument(id);
+      const res = await tutorAPI.reductionDocument(id);
       const url = URL.createObjectURL(res.data);
       window.open(url, '_blank', 'noopener,noreferrer');
       setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -103,7 +100,7 @@ export default function TutorDashboard() {
       title: 'Type',
       dataIndex: 'entityType',
       width: 120,
-      render: t => <Tag color={t === 'outpass' ? 'blue' : t === 'leave' ? 'purple' : 'cyan'}>{t === 'outpass' ? 'Gate Pass' : t === 'leave' ? 'Leave' : 'Reduction'}</Tag>,
+      render: t => <Tag color={t === 'outpass' ? 'blue' : 'cyan'}>{t === 'outpass' ? 'Gate Pass' : 'Reduction'}</Tag>,
     },
     {
       title: 'Student',
@@ -159,7 +156,7 @@ export default function TutorDashboard() {
       <WorkspacePageHeader
         id="tutor-title"
         title="Tutor Approvals"
-        description="Review Gate Pass, Leave, and Mess Reduction requests from your assigned IMS hostellers."
+        description="Review Gate Pass and Mess Reduction requests from your assigned IMS hostellers."
       >
         <Button icon={<RefreshCw size={15} />} onClick={load} loading={loading}>Refresh</Button>
       </WorkspacePageHeader>

@@ -1,10 +1,14 @@
+import { campusSummary } from '../services/campusPresence.js';
+import { movementStatus } from '../services/exitMovement.js';
 import express from 'express';
 import { Op } from 'sequelize';
 import { auth } from '../middleware/auth.js';
 import { Hostel, User, HostelRoom, RoomAllotment, ParentStudent, sequelize } from '../models/index.js';
 import { ExitRequest, ExitDocument } from '../models/exitRequest.js';
-import { queueExitNotice, queueTripAlert, queueApproverAlerts } from '../services/exitNotices.js';
-import { access, eligible, decide, indexRequest } from '../services/exitApprovals.js';
+import { queueExitNotice } from '../services/exitNotices.js';
+import { tutorMailEnabled } from '../services/exitMailConfig.js';
+import { activeCheckout, mailStatus, resendTutorMail, recordDecision } from '../services/exitTutorMail.js';
+import { access, eligible, indexRequest } from '../services/exitApprovals.js';
 import { resolveAssignedStudents, verifyTutorOwnsStudent } from '../controllers/tutorController.js';
 import { ROLE_LABELS, can } from '../../shared/permissions.js';
 import { OVERSIGHT_COLLEGES } from '../../shared/roles.js';
@@ -91,30 +95,37 @@ router.get('/',handle(async(req,res,actor,where)=>{
     const name=student?.userName||'Unavailable';
     const list=visible(row,actor.role);
     const items=list.map(item=>{
-      const mine=actor.approve&&eligible(row,item,actor.role);
+      const emailOnly=actor.role==='Tutor' && item.name==='Checkout' && tutorMailEnabled();
+      const mine=!emailOnly&&actor.approve&&eligible(row,item,actor.role);
       const status=mine?'Pending':item.status==='Pending'?
         (['Rejected','Cancelled'].includes(row.status)?'Closed':'Awaiting '+item.current?.join(' + ')):item.status;
-      return {title:item.name,status,canDecide:mine,file:files.find(f=>f.request_id===row.id&&f.item===item.name)?.name};
+      const stages=row.snapshot.resolved?.plans[item.name]?.stages;
+      const stage=stages?.findIndex(group=>group.some(role=>item.current?.includes(role)));
+      const nextStage=stage>=0&&item.status==='Pending'?stages[stage+1]:undefined;
+      return {title:item.name,status,canDecide:mine,nextStage,file:files.find(f=>f.request_id===row.id&&f.item===item.name)?.name};
     });
+    const showCampus=['Warden','Principal','Associate Warden','Admin'].includes(actor.role)&&list.some(i=>i.name==='Checkout');
     const submitted=+row.createdAt;
     const events=[{title:'Submitted',actor:name,at:submitted},...(row.history||[])
-      .filter(e=>(!e.noticeId||['Admin','Warden','Associate Warden'].includes(actor.role))&&
+      .filter(e=>(!e.campus||showCampus)&&(!e.noticeId||['Admin','Warden','Associate Warden'].includes(actor.role))&&
         (!e.item||list.some(i=>i.name===e.item)))
-      .map(e=>({title:e.action,actor:[e.actorName,e.actorRole].filter(Boolean).join(' · ')||'Student',
+      .map(e=>({title:e.action,actor:[e.actorName,e.actorRole,e.channel==='email'?'Email':''].filter(Boolean).join(' · ')||'Student',
         at:Date.parse(e.at),items:e.item?[e.item]:[],note:e.note,due:e.due,
         documents:e.documentVersion?['Document v'+e.documentVersion]:[]}))];
     if(row.cancelledAt)events.push({title:'Cancelled',actor:name,at:+row.cancelledAt});
-    return {id:row.id,studentId:row.student_id,college:row.college?.toUpperCase(),name,roll:student?.roll_number||'—',dept:row.snapshot.student.dept||'—',
+    const tutorMail=actor.approve && ['Admin','Warden','Associate Warden'].includes(actor.role)
+      && list.some(i=>i.name==='Checkout') && activeCheckout(row) ? mailStatus(row) : undefined;
+    return {tutorMail,id:row.id,studentId:row.student_id,college:row.college?.toUpperCase(),name,roll:student?.roll_number||'—',dept:row.snapshot.student.dept||'—',
       batch:row.snapshot.student.batch||'—',hostel:hostels.find(h=>h.id===row.hostel_id)?.name,
       room:rooms.find(a=>a.student_id===row.student_id&&a.HostelRoom?.hostel_id===row.hostel_id)?.HostelRoom.room_number||'—',
       submitted,start:Date.parse(row.trip.depart+'+05:30'),trip:row.trip,items,events,revision:row.history?.length||0,
-      status:row.status==='Correction required'?'Correction':row.status};
+      campus:showCampus?campusSummary(row):undefined,status:row.status==='Correction required'?'Correction':movementStatus(row)};
   });
   const students = actor.role === 'Parent' ? users.map(user => ({
     id: user.userId, name: user.userName, roll: user.roll_number,
   })) : [];
   const colleges = Array.isArray(where.college) ? where.college.map(college=>college.toUpperCase()) : [];
-  res.json({data,canSendNotice:actor.approve&&['Admin','Warden','Associate Warden'].includes(actor.role),role:actor.role,hostels:hostels.map(h=>h.name),students,colleges});
+  res.json({data,tutorEmail:tutorMailEnabled(),canSendNotice:actor.approve&&['Admin','Warden','Associate Warden'].includes(actor.role),role:actor.role,hostels:hostels.map(h=>h.name),students,colleges});
 }));
 router.get('/:id/document',handle(async(req,res,actor,where)=>{
   const row=await ExitRequest.findOne({where});
@@ -128,20 +139,24 @@ function visibleItem(row,role,name){
   return row&&visible(row,role).find(item=>item.name===name);
 }
 router.post('/:id/decision',handle(async(req,res,actor,where)=>{
+  if(actor.role==='Tutor'&&tutorMailEnabled()&&req.body?.selected?.includes?.('Checkout'))
+    return res.status(403).json({message:'Use the latest checkout email to confirm your decision.'});
   if(!actor.approve || (actor.role==='Parent' && req.body?.action==='Correction'))return res.sendStatus(403);
   await sequelize.transaction(async transaction=>{
     const row=await ExitRequest.findOne({where,transaction,lock:transaction.LOCK.UPDATE});
     if(!row||!visible(row,actor.role).length||!await hasCurrentAssignment(req,row,actor,transaction))throw Object.assign(Error('Request unavailable.'),{status:404});
-    const previous=row.items;
-    await row.update(decide(row,actor,req.body),{transaction});
-    await indexRequest(row,transaction);
-    const setting=({Approved:'Approved',Rejected:'Declined',Correction:'Correction requested'})[req.body.action];
-    await queueTripAlert(row,{setting,category:req.body.action==='Correction'?'correction':'decision',
-      eventKey:'decision:'+row.history.length,subject:setting+' · EX-'+row.id,
-      body:'Open Exit Requests to see the latest decision on '+req.body.selected.join(', ')+'.'},transaction);
-    if(req.body.action==='Approved')await queueApproverAlerts(row,previous,transaction);
+    await recordDecision(row,actor,req.body,transaction);
   });
   res.json({success:true});
+}));
+router.post('/:id/resend-tutor',handle(async(req,res,actor,where)=>{
+  if(!actor.approve||!['Admin','Warden','Associate Warden'].includes(actor.role))return res.sendStatus(403);
+  await sequelize.transaction(async transaction=>{
+    const row=await ExitRequest.findOne({where,transaction,lock:transaction.LOCK.UPDATE});
+    if(!visibleItem(row,actor.role,'Checkout'))throw Object.assign(Error('Request unavailable.'),{status:404});
+    await resendTutorMail(row,actor,transaction);
+  });
+  res.status(202).json({success:true});
 }));
 router.post('/:id/notice',handle(async(req,res,actor,where)=>{
   if (!actor.approve || !['Admin','Warden','Associate Warden'].includes(actor.role))return res.sendStatus(403);

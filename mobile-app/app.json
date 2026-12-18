@@ -33,6 +33,14 @@
       "expo-web-browser",
       "expo-font",
       ["expo-image-picker", {"photosPermission":"Choose photos to attach to a hostel complaint.","cameraPermission":"Take a photo for a complaint or scan a hostel pass.","microphonePermission":false}],
+      "expo-background-task",
+      ["expo-location", {
+        "locationWhenInUsePermission": "Confirm campus presence and GPS attendance.",
+        "locationAlwaysAndWhenInUsePermission": "Recheck campus presence and detect campus exits during your active hostel checkout.",
+        "isAndroidBackgroundLocationEnabled": true,
+        "isAndroidForegroundServiceEnabled": false,
+        "isIosBackgroundLocationEnabled": true
+      }],
       "expo-notifications"
     ]
   }

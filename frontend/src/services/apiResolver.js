@@ -51,14 +51,6 @@ export const fetchWardenComplaints = async (params = {}) => {
   return [];
 };
 
-export const fetchWardenLeaves = async (params = {}) => {
-  const res = await wardenAPI.getLeaveRequests(params);
-  if (res?.data) {
-    const data = Array.isArray(res.data) ? res.data : (res.data.data || []);
-    return data;
-  }
-  return [];
-};
 
 export const fetchWardenOutpasses = async (params = {}) => {
   const res = await outpassAPI.getWardenOutpasses(params);
@@ -115,7 +107,6 @@ export const fetchWardenTodayHighlights = async () => {
     absent: stats.attendanceStatus?.A || 0,
     od: stats.attendanceStatus?.OD || 0,
     outpassStudents: stats.outpasses?.outside || 0,
-    pendingLeaves: stats.pendingLeaves || 0,
     pendingGatePasses: stats.outpasses?.pending || 0,
     pendingComplaints: stats.pendingComplaints || 0,
     urgentComplaints: stats.urgentComplaints || 0,

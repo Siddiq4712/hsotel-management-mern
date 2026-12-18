@@ -13,7 +13,7 @@ const POPULAR_QUESTIONS = {
     "📅 Today's Attendance",
     "📋 Pending Complaints",
     "🚪 Gate Pass Summary",
-    "📄 Leave Requests",
+    "Exit approvals",
     "🎉 Holiday List",
     "🚫 Suspensions",
     "🍽 Mess Rebates",
@@ -24,7 +24,7 @@ const POPULAR_QUESTIONS = {
   student: [
     "My Complaints",
     "Pending Fees",
-    "My Leaves",
+    "My exits",
     "Gate Pass",
     "Mess Menu",
     "Room Details",
@@ -32,7 +32,6 @@ const POPULAR_QUESTIONS = {
   parent: [
     'Student Details',
     'Room',
-    'Leave Status',
     'Fee Status',
     'Notices',
   ],

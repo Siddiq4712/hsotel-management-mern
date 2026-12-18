@@ -38,7 +38,6 @@ export const detectFollowUpTopic = (input) => {
   const TOPIC_MAP = [
     { topic: 'attendance', patterns: ['attendance', 'attendence', 'present', 'absent', 'od', 'onduty'] },
     { topic: 'complaint', patterns: ['complaint', 'complaints', 'issue', 'problem', 'grievance'] },
-    { topic: 'leave', patterns: ['leave', 'leaves', 'leave request', 'leave history'] },
     { topic: 'gatepass', patterns: ['gate pass', 'gatepass', 'outpass', 'outside', 'outing'] },
     { topic: 'fee', patterns: ['fee', 'fees', 'bill', 'bills', 'payment', 'pending fee'] },
     { topic: 'room', patterns: ['room', 'bed', 'room no', 'room number', 'allotment'] },

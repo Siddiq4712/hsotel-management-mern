@@ -3,6 +3,10 @@ import { normalizeRole } from './roles.js';
 export const ROLE_LABELS = { admin: 'Admin', principal: 'Principal', associate_warden: 'Associate Warden', warden: 'Warden', mess: 'Mess', student: 'Student', parent: 'Parent', tutor: 'Tutor', security: 'Security', staff: 'Staff', guest: 'Guest' };
 export const ACTION_LABELS = { view: 'View', create: 'Add / submit', edit: 'Edit', delete: 'Delete / cancel', approve: 'Approve / decide', export: 'Export / print', generate: 'Generate / publish' };
 export const normalizePermissionRole = normalizeRole;
+export const HOSTEL_INFORMATION = {
+  'published-menu': { label: 'Published Menu', roles: ['student', 'parent'] },
+  'holiday-calendar': { label: 'Holiday Calendar', roles: ['student', 'parent', 'tutor', 'mess', 'security'] },
+};
 const crud = ['view', 'create', 'edit', 'delete'];
 const students = ['student'];
 const screen = (id, label, group, roles, actions = ['view'], views = [], note = '') => ({ id, label, group, roles: ['admin', ...roles.filter(r => r !== 'admin')], actions, views, note });
@@ -17,6 +21,8 @@ export const SCREENS = [
   screen('oversight-academics', 'Academics Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['academics-overview']),
   screen('oversight-hostel', 'Hostel Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['dashboard', 'today', 'hostel-overview']),
   screen('oversight-mess', 'Mess Overview', 'Oversight', ['principal', 'associate_warden'], ['view'], ['mess-overview']),
+  screen('management-reports', 'Reports', 'Oversight', ['principal', 'associate_warden'], ['view', 'export'], ['reports']),
+  screen('room-occupancy', 'Room Occupancy', 'Rooms', ['principal', 'associate_warden'], ['view'], ['room-occupancy']),
   screen('oversight-students', 'Students and Reports', 'Oversight', ['principal', 'associate_warden'], ['view', 'export'], ['students-and-reports']),
   screen('users', 'Manage User', 'Administration', [], crud, ['create-user', 'staff-access']),
   screen('sessions', 'Manage Batches', 'Administration', [], crud, ['sessions']),
@@ -36,13 +42,13 @@ export const SCREENS = [
   screen('guest-attendance', 'Guest Attendance (Mobile)', 'Guest services', ['guest'], ['view', 'create']),
   screen('guest-complaints', 'Guest Complaints (Mobile)', 'Guest services', ['guest'], ['view', 'create']),
   screen('gps-attendance', 'GPS Attendance', 'Students', ['warden', ...students], ['view', 'create', 'edit']),
-  screen('leave-approvals', 'Leave Requests', 'Students', ['warden'], ['view', 'approve'], ['leave-requests']),
   screen('complaint-management', 'Complaints', 'Students', ['warden'], ['view', 'edit'], ['complaints']),
   screen('suspensions', 'Suspensions', 'Students', ['warden'], ['view', 'create', 'edit'], ['suspensions']),
   screen('holidays', 'Holidays', 'Students', ['warden'], crud, ['holidays']),
+  ...Object.entries(HOSTEL_INFORMATION).map(([id, { label, roles }]) => screen(id, label, 'Hostel information', roles, ['view'], [id])),
   screen('warden-reductions', 'Mess Reductions (Warden)', 'Students', ['warden'], ['view', 'approve'], ['warden-day-red']),
   screen('rebate-approvals', 'Legacy Rebates', 'Students', ['warden'], ['view', 'approve'], ['rebate']),
-  screen('outpass-approvals', 'Outpass Approval', 'Students', ['warden'], ['view', 'approve'], ['outpass-approval','exit-movement']),
+  screen('outpass-approvals', 'Outpass Approval', 'Students', ['warden'], ['view', 'approve'], ['outpass-approval','legacy-gate-pass-requests','exit-movement']),
   screen('warden-rooms', 'Manage Rooms / Layout (Warden)', 'Rooms', ['warden'], crud, ['create-room', 'view-layout']),
   screen('room-allotment', 'Room Allotment', 'Rooms', ['warden'], ['view', 'create'], ['room-allotment']),
   screen('room-requests', 'Room Requests', 'Rooms', ['warden'], ['view', 'approve'], ['approve-room-requests']),
@@ -66,7 +72,6 @@ export const SCREENS = [
   screen('credit-tokens', 'Credit Tokens / Concerns', 'Reports & billing', ['mess'], crud, ['sister-bill-concern']),
   screen('my-profile', 'My Profile', 'Student services', students, ['view', 'edit'], ['profile']),
   screen('my-exit-requests', 'Hostel Exit Requests', 'Student services', students, ['view', 'create', 'delete'], ['exit-requests']),
-  screen('my-leaves', 'My Leaves / Apply Leave', 'Student services', students, crud, ['my-leaves', 'apply-leave']),
   screen('my-complaints', 'My Complaints / Submit Complaint', 'Student services', students, crud, ['my-complaints', 'submit-complaint']),
   screen('my-reductions', 'My Mess Reductions', 'Student services', students, ['view', 'create', 'edit', 'delete'], ['day-reduction']),
   screen('my-rooms', 'View Room / Room Requests', 'Student services', students, ['view', 'create', 'delete'], ['view-rooms']),
@@ -77,7 +82,7 @@ export const SCREENS = [
   screen('my-facilities', 'Facility Usage', 'Student services', students, crud, ['facilities']),
   screen('my-outpass', 'My Outpass', 'Student services', students, ['view', 'create', 'delete'], ['outpass']),
   screen('parent-portal', 'Linked Student / Attendance / Profile', 'Parent services', ['parent'], ['view', 'edit'], [], 'Parent overview and attendance share the linked-student response.'),
-  screen('tutor-portal', 'Tutor Approvals / Assigned Students', 'Tutor services', ['tutor'], ['view', 'approve'], ['tutor-approvals', 'exit-approvals'], 'Tutors can review and decide assigned students’ outpass, leave, and mess reduction requests.'),
+  screen('tutor-portal', 'Tutor Approvals / Assigned Students', 'Tutor services', ['tutor'], ['view', 'approve'], ['tutor-approvals', 'exit-approvals'], 'Tutors can review and decide assigned students’ checkout, outpass, and mess reduction requests.'),
   screen('gate-activity', 'Gate Activity / Students Outside', 'Security', ['security'], ['view']),
   screen('gate-scan', 'Scan / Verify Gate Pass', 'Security', ['security'], ['view', 'create'], ['exit-movement']),
 ];
@@ -93,6 +98,9 @@ export function can(grants, role, id, action = 'view') {
 }
 export function screenForView(view, workspace) {
   workspace = normalizePermissionRole(workspace);
+  if (Object.hasOwn(HOSTEL_INFORMATION, view)) {
+    return HOSTEL_INFORMATION[view].roles.includes(workspace) ? view : null;
+  }
   if (workspace === 'parent') return 'parent-portal';
   return SCREENS.find(s => s.views.includes(view) && s.roles.includes(workspace))?.id || null;
 }

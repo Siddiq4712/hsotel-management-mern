@@ -38,7 +38,7 @@ export function requestStatus(row) {
 }
 
 export function requestTimeline(kind, row) {
-  const events = [{ key: 'submitted', title: kind === 'leave' ? 'Application submitted' : 'Request submitted', at: row.createdAt, tone: 'success' }];
+  const events = [{ key: 'submitted', title: 'Request submitted', at: row.createdAt, tone: 'success' }];
   const labels = { submit: 'Request submitted', submitted: 'Request submitted', revise: 'Request resubmitted', resubmit: 'Request resubmitted', resubmitted: 'Request resubmitted', approve: 'Approved', reject: 'Rejected', return: 'Returned for correction', cancel: 'Cancelled' };
   if (kind === 'reduction') {
     const decisions = [...(row.Decisions || [])].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt) || Number(a.id) - Number(b.id));

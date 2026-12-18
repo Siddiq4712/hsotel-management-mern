@@ -1,13 +1,14 @@
 import { PermissionButton as Button } from './PermissionControls';
 import React, { useMemo, useState } from 'react';
-import { Input, Select, Table, Typography } from 'antd';
+import { Dropdown, Input, Select, Table, Typography } from 'antd';
 import { ChevronDown, Download, Printer, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { exportWorkbook, printTables } from '../../utils/reportExport';
 import { reportFieldType, reportKeys, reportText, reportView, reportViewDescription } from '../../utils/reportView';
+import { managementFormats } from '../../../../shared/managementReports.js';
 import './ReportPreview.css';
 
-export default function ReportPreview({ rows, title, metadata = [], label = key => key, filename = 'Report.xlsx', disabled = false, compact = false, formatValue = reportText, searchPlaceholder = 'Search report', initialSearch = '' }) {
+export default function ReportPreview({ rows, title, metadata = [], label = key => key, filename = 'Report.xlsx', disabled = false, compact = false, formatValue = reportText, searchPlaceholder = 'Search report', initialSearch = '', downloadReport = null, downloading = false, canDownload = true }) {
   const [search, setSearch] = useState(initialSearch);
   const [filters, setFilters] = useState({});
   const [sort, setSort] = useState({});
@@ -39,8 +40,16 @@ export default function ReportPreview({ rows, title, metadata = [], label = key 
       <div className="report-preview-search"><Input aria-label="Search report" prefix={<Search size={16} aria-hidden="true" />} placeholder={searchPlaceholder} allowClear value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /></div>
       <div className="report-preview-actions">
         <span className="report-entry-count">{visible.length} <span>of {rows.length} entries</span></span>
-        <Button permissionAction="export" icon={<Printer size={15} />} disabled={disabled || !visible.length} onClick={() => printTables(tables(), title)}>Print</Button>
-        <Button permissionAction="export" type="primary" icon={<Download size={15} />} disabled={disabled || !visible.length} onClick={exportRows}>Export</Button>
+        {downloadReport ? (canDownload && <Dropdown trigger={['click']} menu={{
+          items: managementFormats.map(([key, label]) => ({ key, label })),
+          onClick: ({ key }) => downloadReport(key, { search, filters, sort }),
+        }}>
+          <Button type="primary" loading={downloading} disabled={disabled || !visible.length}
+            icon={<Download size={15} />}>Download <ChevronDown size={14} /></Button>
+        </Dropdown>) : <>
+          <Button permissionAction="export" icon={<Printer size={15} />} disabled={disabled || !visible.length} onClick={() => printTables(tables(), title)}>Print</Button>
+          <Button permissionAction="export" type="primary" icon={<Download size={15} />} disabled={disabled || !visible.length} onClick={exportRows}>Export</Button>
+        </>}
       </div>
     </div>
     {!compact && <div className="report-sort-controls report-standalone-sort">{sortingControls}</div>}
@@ -65,7 +74,7 @@ export default function ReportPreview({ rows, title, metadata = [], label = key 
         })}
       </div>
     </details>
-    {!compact && <Typography.Paragraph className="report-preview-note" type="secondary">{`${visible.length} of ${rows.length} rows. Print and export include every matching row in the selected order, across all pages.`}</Typography.Paragraph>}
+    {!compact && <Typography.Paragraph className="report-preview-note" type="secondary">{`${visible.length} of ${rows.length} rows. ${downloadReport ? 'Downloads include' : 'Print and export include'} every matching row in the selected order, across all pages.`}</Typography.Paragraph>}
     <Table size="middle" rowKey={row => rowKeys.get(row)} dataSource={visible} scroll={{ x: 'max-content' }}
       columns={keys.map(key => ({ title: label(key), key, dataIndex: key, align: compact && reportFieldType(rows, key) === 'number' ? 'right' : undefined, render: (value, row) => formatValue(value, key, row), sorter: true, sortOrder: sort.field === key ? sort.order : null }))}
       pagination={{ current: page, pageSize, showSizeChanger: true }}
